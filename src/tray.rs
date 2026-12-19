@@ -24,8 +24,8 @@ use crate::ipc::{self, BridgeMessage};
 use crate::sprite::Sprite;
 
 pub const TRAY_TOOLTIP: &str = "Mascota virtual";
-pub const MENU_LABEL_CHOOSE_PETS: &str = "Choose pets…";
-pub const MENU_LABEL_EXIT: &str = "Exit";
+pub const MENU_LABEL_CHOOSE_PETS: &str = "Elegir mascotas…";
+pub const MENU_LABEL_EXIT: &str = "Salir";
 pub const MENU_ID_CHOOSE_PETS: u32 = 1;
 pub const MENU_ID_EXIT: u32 = 2;
 pub const ICON_SIZE: u32 = 32;
@@ -400,8 +400,8 @@ mod tests {
     #[test]
     fn tray_texts_match_spec() {
         assert_eq!(TRAY_TOOLTIP, "Mascota virtual");
-        assert_eq!(MENU_LABEL_CHOOSE_PETS, "Choose pets…");
-        assert_eq!(MENU_LABEL_EXIT, "Exit");
+        assert_eq!(MENU_LABEL_CHOOSE_PETS, "Elegir mascotas…");
+        assert_eq!(MENU_LABEL_EXIT, "Salir");
     }
 
     #[test]

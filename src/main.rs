@@ -115,8 +115,8 @@ fn main() {
                 std::process::exit(1);
             }
         }
-        CliAction::Run { count } => {
-            if let Err(message) = run(count) {
+        CliAction::Run { count, pets } => {
+            if let Err(message) = run(count, pets) {
                 write_output(&format!("error: {message}\n"), true);
                 std::process::exit(1);
             }
@@ -157,7 +157,7 @@ fn enable_dpi_awareness() {
     }
 }
 
-fn run(count: Option<usize>) -> Result<(), String> {
+fn run(count: Option<usize>, pets: Option<Vec<Species>>) -> Result<(), String> {
     enable_dpi_awareness();
     let _main_instance = match ipc::acquire_instance_mutex(ipc::main_mutex_name())? {
         Some(guard) => guard,
@@ -177,17 +177,18 @@ fn run(count: Option<usize>) -> Result<(), String> {
         });
     }
 
-    let show_selector_on_start = count.is_none();
-    let initial_species = match count {
-        Some(count) => vec![Species::Cat; count],
-        None => config::load_selection().species_list(),
-    };
-
     let now_seed = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos() as u64)
         .unwrap_or(0x1234_5678_9abc_def0);
     let mut rng = Xorshift64::new(now_seed);
+
+    let show_selector_on_start = count.is_none() && pets.is_none();
+    let initial_species = match (count, pets) {
+        (_, Some(pets)) => pets,
+        (Some(count), None) => (0..count).map(|_| random_species(&mut rng)).collect(),
+        (None, None) => config::load_selection().species_list(),
+    };
 
     let mut pets = Vec::with_capacity(initial_species.len());
     for (index, species) in initial_species.into_iter().enumerate() {
@@ -295,6 +296,11 @@ fn run(count: Option<usize>) -> Result<(), String> {
         }
         Ok(true)
     })
+}
+
+fn random_species(rng: &mut Xorshift64) -> Species {
+    let index = (rng.next_u64() % Species::ALL.len() as u64) as usize;
+    Species::ALL[index]
 }
 
 fn spawn_pet(

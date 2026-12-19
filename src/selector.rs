@@ -1,17 +1,46 @@
 use std::time::Duration;
 
 use eframe::egui;
+use egui::{Color32, Margin, Rounding, Stroke};
 
 use crate::behavior::BehaviorState;
 use crate::config::{self, Selection};
 use crate::ipc::{self, BridgeMessage};
-use crate::sprite::{self, Image, Species, SPRITE_SCALE};
+use crate::sprite::{self, Image, Species};
 
-pub const SELECTOR_TITLE: &str = "Mascota virtual — Choose your pets";
-pub const APPLY_LABEL: &str = "Release pets";
-const PREVIEW_SIZE: f32 = 96.0;
+pub const SELECTOR_TITLE: &str = "Mascota virtual — Elegí tus mascotas";
+pub const APPLY_LABEL: &str = "Soltar mascotas";
+pub const SELECTOR_HEADING: &str = "Elegí tus mascotas";
+pub const FOOTER_HINT: &str = "Podés arrastrar a tus mascotas con el mouse";
+const HEADER_SUBTITLE: &str = "Elegí cuántas mascotas querés soltar en tu pantalla";
+const WINDOW_WIDTH: f32 = 640.0;
+const WINDOW_HEIGHT: f32 = 560.0;
+const PREVIEW_SCALE: u32 = 4;
+const PREVIEW_SIZE: f32 = 128.0;
+const CARD_WIDTH: f32 = 176.0;
+const CARD_HEIGHT: f32 = 194.0;
+const CARD_COLUMNS: usize = 3;
+const CARD_SPACING: f32 = 14.0;
+const ROW_GAP: f32 = 12.0;
 const ANIMATION_FPS: f64 = 8.0;
 const REPAINT_INTERVAL_MS: u64 = 100;
+
+const BG: Color32 = Color32::from_rgb(250, 244, 236);
+const FOOTER_BG: Color32 = Color32::from_rgb(247, 237, 226);
+const TEXT_DARK: Color32 = Color32::from_rgb(74, 54, 48);
+const TEXT_MUTED: Color32 = Color32::from_rgb(142, 114, 100);
+const CARD_SURFACE: Color32 = Color32::from_rgb(255, 252, 246);
+const CARD_HOVER: Color32 = Color32::from_rgb(255, 247, 233);
+const CARD_BORDER: Color32 = Color32::from_rgb(235, 219, 205);
+const CARD_BORDER_HOVER: Color32 = Color32::from_rgb(242, 176, 142);
+const ACCENT: Color32 = Color32::from_rgb(236, 132, 100);
+const ACCENT_HOVER: Color32 = Color32::from_rgb(226, 112, 82);
+const ACCENT_ACTIVE: Color32 = Color32::from_rgb(202, 94, 66);
+const BUTTON_SOFT: Color32 = Color32::from_rgb(255, 232, 214);
+const BUTTON_HOVER: Color32 = Color32::from_rgb(255, 214, 188);
+const BUTTON_ACTIVE: Color32 = Color32::from_rgb(246, 190, 158);
+const BUTTON_DISABLED: Color32 = Color32::from_rgb(244, 236, 228);
+const BORDER: Color32 = Color32::from_rgb(232, 214, 198);
 
 pub fn run() -> Result<(), String> {
     let _selector_instance = match ipc::acquire_instance_mutex(ipc::selector_mutex_name())? {
@@ -21,9 +50,12 @@ pub fn run() -> Result<(), String> {
     let selection = config::load_selection();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([460.0, 620.0])
-            .with_min_inner_size([420.0, 520.0])
+            .with_inner_size([WINDOW_WIDTH, WINDOW_HEIGHT])
+            .with_min_inner_size([WINDOW_WIDTH, WINDOW_HEIGHT])
+            .with_resizable(false)
+            .with_maximized(false)
             .with_title(SELECTOR_TITLE),
+        centered: true,
         ..Default::default()
     };
     eframe::run_native(
@@ -41,6 +73,7 @@ struct SelectorApp {
 
 impl SelectorApp {
     fn new(cc: &eframe::CreationContext<'_>, selection: Selection) -> Self {
+        configure_style(&cc.egui_ctx);
         let mut preview_frames = Vec::with_capacity(Species::ALL.len());
         for species in Species::ALL {
             let frames = sprite::frames_for(species, BehaviorState::Walk);
@@ -48,10 +81,10 @@ impl SelectorApp {
                 .iter()
                 .enumerate()
                 .map(|(index, frame)| {
-                    let rendered = frame.render_premultiplied_bgra(SPRITE_SCALE);
+                    let rendered = frame.render_premultiplied_bgra(PREVIEW_SCALE);
                     let color_image = bgra_premultiplied_to_color_image(&rendered);
                     cc.egui_ctx.load_texture(
-                        format!("preview-{}-{index}", species.label()),
+                        format!("preview-{}-{index}", species.keyword()),
                         color_image,
                         egui::TextureOptions::NEAREST,
                     )
@@ -83,85 +116,204 @@ impl SelectorApp {
     }
 }
 
+fn configure_style(ctx: &egui::Context) {
+    let mut style = (*ctx.style()).clone();
+    let mut visuals = egui::Visuals::light();
+    visuals.override_text_color = Some(TEXT_DARK);
+    visuals.panel_fill = BG;
+    visuals.window_fill = BG;
+    visuals.window_stroke = Stroke::new(1.0_f32, BORDER);
+    visuals.window_rounding = Rounding::same(18.0);
+    visuals.extreme_bg_color = Color32::from_rgb(255, 249, 240);
+    visuals.faint_bg_color = Color32::from_rgb(253, 246, 236);
+    visuals.window_shadow = egui::epaint::Shadow {
+        offset: egui::vec2(0.0, 4.0),
+        blur: 16.0,
+        spread: 0.0,
+        color: Color32::from_rgba_unmultiplied(120, 86, 70, 50),
+    };
+    visuals.popup_shadow = visuals.window_shadow;
+    visuals.interact_cursor = Some(egui::CursorIcon::PointingHand);
+
+    let widgets = &mut visuals.widgets;
+    widgets.noninteractive.bg_fill = BUTTON_DISABLED;
+    widgets.noninteractive.weak_bg_fill = BUTTON_DISABLED;
+    widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, BORDER);
+    widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, TEXT_DARK);
+    widgets.noninteractive.rounding = Rounding::same(14.0);
+
+    widgets.inactive.bg_fill = BUTTON_SOFT;
+    widgets.inactive.weak_bg_fill = BUTTON_SOFT;
+    widgets.inactive.bg_stroke = Stroke::new(1.0_f32, BORDER);
+    widgets.inactive.fg_stroke = Stroke::new(1.5_f32, TEXT_DARK);
+    widgets.inactive.rounding = Rounding::same(14.0);
+
+    widgets.hovered.bg_fill = BUTTON_HOVER;
+    widgets.hovered.weak_bg_fill = BUTTON_HOVER;
+    widgets.hovered.bg_stroke = Stroke::new(1.5_f32, ACCENT);
+    widgets.hovered.fg_stroke = Stroke::new(1.5_f32, TEXT_DARK);
+    widgets.hovered.rounding = Rounding::same(14.0);
+
+    widgets.active.bg_fill = BUTTON_ACTIVE;
+    widgets.active.weak_bg_fill = BUTTON_ACTIVE;
+    widgets.active.bg_stroke = Stroke::new(1.5_f32, ACCENT_ACTIVE);
+    widgets.active.fg_stroke = Stroke::new(1.5_f32, TEXT_DARK);
+    widgets.active.rounding = Rounding::same(14.0);
+
+    widgets.open = widgets.hovered;
+
+    style.visuals = visuals;
+    style.spacing.item_spacing = egui::vec2(8.0, 8.0);
+    style.spacing.button_padding = egui::vec2(14.0, 8.0);
+    style.spacing.interact_size = egui::vec2(32.0, 32.0);
+    style.text_styles.insert(
+        egui::TextStyle::Heading,
+        egui::FontId::new(26.0, egui::FontFamily::Proportional),
+    );
+    style.text_styles.insert(
+        egui::TextStyle::Body,
+        egui::FontId::new(15.0, egui::FontFamily::Proportional),
+    );
+    style.text_styles.insert(
+        egui::TextStyle::Button,
+        egui::FontId::new(16.0, egui::FontFamily::Proportional),
+    );
+    ctx.set_style(style);
+}
+
 impl eframe::App for SelectorApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let preview_frames = &self.preview_frames;
+        let time = ctx.input(|input| input.time);
         let mut selection = self.selection;
         let mut apply = false;
 
-        egui::CentralPanel::default().show(ctx, |ui| {
-            ui.add_space(8.0);
-            ui.heading("Choose your pets");
-            ui.add_space(8.0);
-            egui::ScrollArea::vertical()
-                .max_height(440.0)
-                .show(ui, |ui| {
-                    for (row, species) in Species::ALL.iter().copied().enumerate() {
-                        let frames = &preview_frames[row];
-                        let frame_index = ((ctx.input(|input| input.time) * ANIMATION_FPS)
-                            as usize)
-                            % frames.len().max(1);
-                        let texture_id = frames[frame_index].id();
-                        ui.group(|ui| {
-                            ui.horizontal(|ui| {
-                                ui.add(egui::Image::new((
-                                    texture_id,
-                                    egui::vec2(PREVIEW_SIZE, PREVIEW_SIZE),
-                                )));
-                                ui.add_space(8.0);
-                                ui.vertical(|ui| {
-                                    ui.label(
-                                        egui::RichText::new(species.label()).strong().size(18.0),
-                                    );
-                                    ui.add_space(6.0);
-                                    ui.horizontal(|ui| {
-                                        let count = selection.count(species);
-                                        if ui
-                                            .add_enabled(
-                                                count > 0,
-                                                egui::Button::new("−")
-                                                    .min_size(egui::vec2(28.0, 28.0)),
-                                            )
-                                            .clicked()
-                                        {
-                                            selection.remove(species);
-                                        }
-                                        ui.add_space(6.0);
-                                        ui.monospace(format!("{count}"));
-                                        ui.add_space(6.0);
-                                        if ui
-                                            .add_enabled(
-                                                selection.can_add(species),
-                                                egui::Button::new("+")
-                                                    .min_size(egui::vec2(28.0, 28.0)),
-                                            )
-                                            .clicked()
-                                        {
-                                            selection.add(species);
-                                        }
-                                    });
-                                });
-                            });
+        egui::TopBottomPanel::top("header")
+            .frame(egui::Frame::none().fill(BG).inner_margin(Margin {
+                left: 24.0,
+                right: 24.0,
+                top: 10.0,
+                bottom: 10.0,
+            }))
+            .show(ctx, |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        egui::RichText::new(SELECTOR_HEADING)
+                            .strong()
+                            .size(26.0)
+                            .color(TEXT_DARK),
+                    );
+                    ui.add_space(2.0);
+                    ui.label(
+                        egui::RichText::new(HEADER_SUBTITLE)
+                            .size(13.0)
+                            .color(TEXT_MUTED),
+                    );
+                });
+            });
+
+        egui::TopBottomPanel::bottom("footer")
+            .frame(egui::Frame::none().fill(FOOTER_BG).inner_margin(Margin {
+                left: 24.0,
+                right: 24.0,
+                top: 8.0,
+                bottom: 8.0,
+            }))
+            .show(ctx, |ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(total_label(selection.total()))
+                            .strong()
+                            .size(16.0)
+                            .color(TEXT_DARK),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let button = egui::Button::new(
+                            egui::RichText::new(APPLY_LABEL)
+                                .strong()
+                                .size(17.0)
+                                .color(Color32::WHITE),
+                        )
+                        .min_size(egui::vec2(180.0, 42.0))
+                        .rounding(Rounding::same(21.0));
+                        let response = ui.scope(|ui| {
+                            let widgets = &mut ui.visuals_mut().widgets;
+                            widgets.inactive.weak_bg_fill = ACCENT;
+                            widgets.inactive.bg_stroke = Stroke::new(1.0_f32, ACCENT_ACTIVE);
+                            widgets.hovered.weak_bg_fill = ACCENT_HOVER;
+                            widgets.hovered.bg_stroke =
+                                Stroke::new(2.0_f32, Color32::from_rgb(255, 224, 208));
+                            widgets.active.weak_bg_fill = ACCENT_ACTIVE;
+                            widgets.active.bg_stroke = Stroke::new(2.0_f32, ACCENT_ACTIVE);
+                            ui.add(button)
                         });
-                        ui.add_space(8.0);
+                        if response.inner.clicked() {
+                            apply = true;
+                        }
+                    });
+                });
+                ui.add_space(3.0);
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        egui::RichText::new(FOOTER_HINT)
+                            .size(12.0)
+                            .color(TEXT_MUTED),
+                    );
+                });
+            });
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::none().fill(BG).inner_margin(Margin {
+                left: 16.0,
+                right: 16.0,
+                top: 10.0,
+                bottom: 8.0,
+            }))
+            .show(ctx, |ui| {
+                let content_width = ui.available_width();
+                let card_row_width =
+                    CARD_WIDTH * CARD_COLUMNS as f32 + CARD_SPACING * (CARD_COLUMNS - 1) as f32;
+                let first_row_pad = ((content_width - card_row_width) / 2.0).max(0.0);
+                ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                    ui.add_space(first_row_pad);
+                    for (index, species) in Species::ALL[..CARD_COLUMNS].iter().enumerate() {
+                        if index > 0 {
+                            ui.add_space(CARD_SPACING);
+                        }
+                        species_card(
+                            ui,
+                            *species,
+                            &preview_frames[species.index()],
+                            time,
+                            &mut selection,
+                        );
                     }
                 });
-            ui.separator();
-            ui.horizontal(|ui| {
-                ui.label(format!(
-                    "Total pets: {} / {}",
-                    selection.total(),
-                    config::MAX_TOTAL
-                ));
-                ui.add_space(12.0);
-                if ui
-                    .add(egui::Button::new(APPLY_LABEL).min_size(egui::vec2(110.0, 30.0)))
-                    .clicked()
-                {
-                    apply = true;
-                }
+
+                ui.add_space(ROW_GAP);
+
+                let bottom_row_width = CARD_WIDTH * 2.0 + CARD_SPACING;
+                let second_row_pad = ((content_width - bottom_row_width) / 2.0).max(0.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                    ui.add_space(second_row_pad);
+                    for (index, species) in Species::ALL[CARD_COLUMNS..].iter().enumerate() {
+                        if index > 0 {
+                            ui.add_space(CARD_SPACING);
+                        }
+                        species_card(
+                            ui,
+                            *species,
+                            &preview_frames[species.index()],
+                            time,
+                            &mut selection,
+                        );
+                    }
+                });
             });
-        });
 
         if apply {
             self.selection = selection;
@@ -169,6 +321,135 @@ impl eframe::App for SelectorApp {
         }
         ctx.request_repaint_after(Duration::from_millis(REPAINT_INTERVAL_MS));
     }
+}
+
+fn species_card(
+    ui: &mut egui::Ui,
+    species: Species,
+    frames: &[egui::TextureHandle],
+    time: f64,
+    selection: &mut Selection,
+) {
+    let card_size = egui::vec2(CARD_WIDTH, CARD_HEIGHT);
+    let card_rect = egui::Rect::from_min_size(ui.cursor().min, card_size);
+    let hovered = ui.rect_contains_pointer(card_rect);
+    let fill = if hovered { CARD_HOVER } else { CARD_SURFACE };
+    let border = if hovered {
+        CARD_BORDER_HOVER
+    } else {
+        CARD_BORDER
+    };
+    let stroke_width = if hovered { 1.6_f32 } else { 1.0_f32 };
+    let shadow_color = Color32::from_rgba_unmultiplied(120, 86, 70, if hovered { 46 } else { 26 });
+
+    ui.allocate_ui_with_layout(
+        card_size,
+        egui::Layout::top_down(egui::Align::Center),
+        |ui| {
+            egui::Frame::none()
+                .fill(fill)
+                .stroke(Stroke::new(stroke_width, border))
+                .rounding(Rounding::same(20.0))
+                .shadow(egui::epaint::Shadow {
+                    offset: egui::vec2(0.0, 3.0),
+                    blur: 10.0,
+                    spread: 0.0,
+                    color: shadow_color,
+                })
+                .inner_margin(Margin::symmetric(8.0, 3.0))
+                .show(ui, |ui| {
+                    ui.set_min_size(egui::vec2(CARD_WIDTH - 16.0, CARD_HEIGHT - 6.0));
+                    ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                    ui.vertical_centered(|ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                        let frame_index = ((time * ANIMATION_FPS) as usize) % frames.len().max(1);
+                        let texture_id = frames[frame_index].id();
+                        let (preview_response, painter) = ui.allocate_painter(
+                            egui::vec2(PREVIEW_SIZE, PREVIEW_SIZE),
+                            egui::Sense::hover(),
+                        );
+                        let preview_rect = preview_response.rect;
+                        painter.rect_filled(preview_rect, 16.0, species_backdrop(species));
+                        painter.rect_stroke(
+                            preview_rect,
+                            16.0,
+                            Stroke::new(
+                                1.0_f32,
+                                Color32::from_rgba_unmultiplied(255, 255, 255, 170),
+                            ),
+                        );
+                        painter.image(
+                            texture_id,
+                            preview_rect,
+                            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                            Color32::WHITE,
+                        );
+                        ui.add_space(1.0);
+                        ui.label(
+                            egui::RichText::new(species.label())
+                                .strong()
+                                .size(18.0)
+                                .color(TEXT_DARK),
+                        );
+                        ui.add_space(3.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                            ui.spacing_mut().button_padding.y = 0.0;
+                            ui.add_space(25.0);
+                            let count = selection.count(species);
+                            let minus_label = egui::RichText::new("−")
+                                .strong()
+                                .size(20.0)
+                                .color(if count > 0 { TEXT_DARK } else { TEXT_MUTED });
+                            let minus = egui::Button::new(minus_label)
+                                .min_size(egui::vec2(30.0, 30.0))
+                                .rounding(Rounding::same(15.0));
+                            if ui.add_enabled(count > 0, minus).clicked() {
+                                selection.remove(species);
+                            }
+                            ui.add_space(12.0);
+                            ui.add_sized(
+                                [26.0, 30.0],
+                                egui::Label::new(
+                                    egui::RichText::new(format!("{count}"))
+                                        .strong()
+                                        .size(18.0)
+                                        .color(TEXT_DARK),
+                                ),
+                            );
+                            ui.add_space(12.0);
+                            let plus_label = egui::RichText::new("+").strong().size(20.0).color(
+                                if selection.can_add(species) {
+                                    TEXT_DARK
+                                } else {
+                                    TEXT_MUTED
+                                },
+                            );
+                            let plus = egui::Button::new(plus_label)
+                                .min_size(egui::vec2(30.0, 30.0))
+                                .rounding(Rounding::same(15.0));
+                            if ui.add_enabled(selection.can_add(species), plus).clicked() {
+                                selection.add(species);
+                            }
+                        });
+                    });
+                });
+        },
+    );
+}
+
+fn species_backdrop(species: Species) -> Color32 {
+    match species {
+        Species::Cat => Color32::from_rgb(255, 228, 200),
+        Species::Dog => Color32::from_rgb(224, 237, 252),
+        Species::Cow => Color32::from_rgb(228, 244, 228),
+        Species::Horse => Color32::from_rgb(240, 228, 248),
+        Species::Chicken => Color32::from_rgb(255, 243, 198),
+    }
+}
+
+pub fn total_label(total: usize) -> String {
+    format!("Total: {total} / {}", config::MAX_TOTAL)
 }
 
 fn bgra_premultiplied_to_color_image(image: &Image) -> egui::ColorImage {
@@ -184,4 +465,25 @@ fn report_error(message: &str) {
     eprintln!("{message}");
     #[cfg(not(debug_assertions))]
     let _ = message;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spanish_ui_strings_match_spec() {
+        assert_eq!(SELECTOR_TITLE, "Mascota virtual — Elegí tus mascotas");
+        assert_eq!(APPLY_LABEL, "Soltar mascotas");
+        assert_eq!(SELECTOR_HEADING, "Elegí tus mascotas");
+        assert_eq!(FOOTER_HINT, "Podés arrastrar a tus mascotas con el mouse");
+        assert_eq!(total_label(3), "Total: 3 / 32");
+    }
+
+    #[test]
+    fn window_is_fixed_and_compact() {
+        assert_eq!((WINDOW_WIDTH, WINDOW_HEIGHT), (640.0, 560.0));
+        assert_eq!(CARD_COLUMNS, 3);
+        assert_eq!(PREVIEW_SCALE, crate::sprite::SPRITE_SCALE + 1);
+    }
 }

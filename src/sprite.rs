@@ -1,10 +1,21 @@
+#[path = "sprite/cat.rs"]
+mod cat;
+#[path = "sprite/chicken.rs"]
+mod chicken;
+#[path = "sprite/cow.rs"]
+mod cow;
+#[path = "sprite/dog.rs"]
+mod dog;
+#[path = "sprite/horse.rs"]
+mod horse;
+
 use crate::behavior::BehaviorState;
 
 pub const SPRITE_WIDTH: u32 = 32;
 pub const SPRITE_HEIGHT: u32 = 32;
 pub const SPRITE_SCALE: u32 = 3;
 
-// T6 draws the other species; T7 selects pet counts per species.
+// Each species has its own procedural pixel-art module under src/sprite/.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Species {
     #[default]
@@ -26,11 +37,32 @@ impl Species {
 
     pub fn label(self) -> &'static str {
         match self {
-            Species::Cat => "Cat",
-            Species::Dog => "Dog",
-            Species::Cow => "Cow",
-            Species::Horse => "Horse",
-            Species::Chicken => "Chicken",
+            Species::Cat => "Gato",
+            Species::Dog => "Perro",
+            Species::Cow => "Vaca",
+            Species::Horse => "Caballo",
+            Species::Chicken => "Pollo",
+        }
+    }
+
+    pub fn keyword(self) -> &'static str {
+        match self {
+            Species::Cat => "gato",
+            Species::Dog => "perro",
+            Species::Cow => "vaca",
+            Species::Horse => "caballo",
+            Species::Chicken => "pollo",
+        }
+    }
+
+    pub fn from_keyword(keyword: &str) -> Option<Species> {
+        match keyword.trim().to_ascii_lowercase().as_str() {
+            "gato" | "cat" => Some(Species::Cat),
+            "perro" | "dog" => Some(Species::Dog),
+            "vaca" | "cow" => Some(Species::Cow),
+            "caballo" | "horse" => Some(Species::Horse),
+            "pollo" | "chicken" => Some(Species::Chicken),
+            _ => None,
         }
     }
 
@@ -79,14 +111,14 @@ fn premultiply(channel: u8, alpha: u8) -> u8 {
 }
 
 pub const ORANGE: Rgba = Rgba::new(242, 164, 74, 255);
-const ORANGE_DARK: Rgba = Rgba::new(217, 127, 46, 255);
-const ORANGE_LIGHT: Rgba = Rgba::new(255, 200, 120, 255);
-const CREAM: Rgba = Rgba::new(255, 243, 223, 255);
-const CREAM_SHADOW: Rgba = Rgba::new(232, 213, 184, 255);
-const PINK: Rgba = Rgba::new(255, 157, 176, 255);
-const OUTLINE: Rgba = Rgba::new(45, 35, 40, 255);
+pub(super) const ORANGE_DARK: Rgba = Rgba::new(217, 127, 46, 255);
+pub(super) const ORANGE_LIGHT: Rgba = Rgba::new(255, 200, 120, 255);
+pub(super) const CREAM: Rgba = Rgba::new(255, 243, 223, 255);
+pub(super) const CREAM_SHADOW: Rgba = Rgba::new(232, 213, 184, 255);
+pub(super) const PINK: Rgba = Rgba::new(255, 157, 176, 255);
+pub(super) const OUTLINE: Rgba = Rgba::new(45, 35, 40, 255);
 pub const EYE: Rgba = Rgba::new(28, 28, 36, 255);
-const HIGHLIGHT: Rgba = Rgba::new(255, 255, 255, 255);
+pub(super) const HIGHLIGHT: Rgba = Rgba::new(255, 255, 255, 255);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sprite {
@@ -162,14 +194,14 @@ impl Sprite {
     }
 }
 
-struct Canvas {
+pub(super) struct Canvas {
     width: u32,
     height: u32,
     pixels: Vec<Rgba>,
 }
 
 impl Canvas {
-    fn new(width: u32, height: u32) -> Self {
+    pub(super) fn new(width: u32, height: u32) -> Self {
         Self {
             width,
             height,
@@ -177,14 +209,14 @@ impl Canvas {
         }
     }
 
-    fn set(&mut self, x: i32, y: i32, color: Rgba) {
+    pub(super) fn set(&mut self, x: i32, y: i32, color: Rgba) {
         if x < 0 || y < 0 || x >= self.width as i32 || y >= self.height as i32 {
             return;
         }
         self.pixels[(y as u32 * self.width + x as u32) as usize] = color;
     }
 
-    fn fill_rect(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, color: Rgba) {
+    pub(super) fn fill_rect(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, color: Rgba) {
         for y in y0..=y1 {
             for x in x0..=x1 {
                 self.set(x, y, color);
@@ -192,7 +224,7 @@ impl Canvas {
         }
     }
 
-    fn fill_ellipse(&mut self, cx: i32, cy: i32, rx: i32, ry: i32, color: Rgba) {
+    pub(super) fn fill_ellipse(&mut self, cx: i32, cy: i32, rx: i32, ry: i32, color: Rgba) {
         if rx <= 0 || ry <= 0 {
             return;
         }
@@ -210,7 +242,7 @@ impl Canvas {
         }
     }
 
-    fn fill_triangle_peak(
+    pub(super) fn fill_triangle_peak(
         &mut self,
         peak_x: i32,
         peak_y: i32,
@@ -230,6 +262,73 @@ impl Canvas {
         }
     }
 
+    pub(super) fn fill_triangle(
+        &mut self,
+        a: (i32, i32),
+        b: (i32, i32),
+        c: (i32, i32),
+        color: Rgba,
+    ) {
+        let min_x = a.0.min(b.0).min(c.0);
+        let max_x = a.0.max(b.0).max(c.0);
+        let min_y = a.1.min(b.1).min(c.1);
+        let max_y = a.1.max(b.1).max(c.1);
+        let edge = |p: (i32, i32), q: (i32, i32), x: i32, y: i32| -> i64 {
+            (q.0 - p.0) as i64 * (y - p.1) as i64 - (q.1 - p.1) as i64 * (x - p.0) as i64
+        };
+        let area = edge(a, b, c.0, c.1);
+        if area == 0 {
+            return;
+        }
+        for y in min_y..=max_y {
+            for x in min_x..=max_x {
+                let e0 = edge(a, b, x, y);
+                let e1 = edge(b, c, x, y);
+                let e2 = edge(c, a, x, y);
+                let inside = if area > 0 {
+                    e0 >= 0 && e1 >= 0 && e2 >= 0
+                } else {
+                    e0 <= 0 && e1 <= 0 && e2 <= 0
+                };
+                if inside {
+                    self.set(x, y, color);
+                }
+            }
+        }
+    }
+
+    /// Adds a 1px outline around the current opaque silhouette. Drawing
+    /// shapes first and outlining once keeps the art consistent across
+    /// species and avoids dark seams between overlapping body parts.
+    pub(super) fn add_outline(&mut self, color: Rgba) {
+        let source = self.pixels.clone();
+        let width = self.width as i32;
+        let height = self.height as i32;
+        for y in 0..height {
+            for x in 0..width {
+                let index = (y * width + x) as usize;
+                if source[index].a != 0 {
+                    continue;
+                }
+                let mut neighbor_opaque = false;
+                for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    let nx = x + dx;
+                    let ny = y + dy;
+                    if nx < 0 || ny < 0 || nx >= width || ny >= height {
+                        continue;
+                    }
+                    if source[(ny * width + nx) as usize].a != 0 {
+                        neighbor_opaque = true;
+                        break;
+                    }
+                }
+                if neighbor_opaque {
+                    self.pixels[index] = color;
+                }
+            }
+        }
+    }
+
     fn into_sprite(self) -> Sprite {
         Sprite {
             width: self.width,
@@ -239,228 +338,43 @@ impl Canvas {
     }
 }
 
+pub(super) fn finish(mut canvas: Canvas) -> Sprite {
+    canvas.add_outline(OUTLINE);
+    canvas.into_sprite()
+}
+
+pub(super) fn open_eye(canvas: &mut Canvas, x: i32, y: i32) {
+    canvas.fill_rect(x - 1, y - 1, x + 1, y + 1, EYE);
+    canvas.set(x - 1, y - 1, HIGHLIGHT);
+}
+
+pub(super) fn closed_eye(canvas: &mut Canvas, x: i32, y: i32) {
+    canvas.fill_rect(x - 1, y, x + 1, y, EYE);
+    canvas.set(x - 2, y - 1, EYE);
+    canvas.set(x + 2, y - 1, EYE);
+}
+
+pub(super) fn draw_sleep_z(canvas: &mut Canvas, cx: i32, cy: i32) {
+    canvas.fill_ellipse(cx, cy, 4, 4, HIGHLIGHT);
+    canvas.fill_rect(cx - 2, cy - 2, cx + 2, cy - 2, EYE);
+    canvas.set(cx + 1, cy - 1, EYE);
+    canvas.set(cx, cy, EYE);
+    canvas.set(cx - 1, cy + 1, EYE);
+    canvas.fill_rect(cx - 2, cy + 2, cx + 2, cy + 2, EYE);
+}
+
+pub(super) fn circle_canvas() -> Canvas {
+    Canvas::new(SPRITE_WIDTH, SPRITE_HEIGHT)
+}
+
 pub fn frames_for(species: Species, state: BehaviorState) -> Vec<Sprite> {
     match species {
-        // T6 draws the other species; T1 reuses the cat art for all of them.
-        Species::Cat | Species::Dog | Species::Cow | Species::Horse | Species::Chicken => {
-            cat_frames(state)
-        }
+        Species::Cat => cat::frames(state),
+        Species::Dog => dog::frames(state),
+        Species::Cow => cow::frames(state),
+        Species::Horse => horse::frames(state),
+        Species::Chicken => chicken::frames(state),
     }
-}
-
-fn cat_frames(state: BehaviorState) -> Vec<Sprite> {
-    match state {
-        BehaviorState::Idle => vec![draw_cat(false), draw_cat(true)],
-        BehaviorState::Walk => (0..4).map(draw_cat_walk).collect(),
-        BehaviorState::Sit => vec![draw_cat_sit(false), draw_cat_sit(true)],
-        BehaviorState::Sleep => vec![draw_cat_sleep(false), draw_cat_sleep(true)],
-        BehaviorState::Dragged => vec![draw_cat_dragged(false), draw_cat_dragged(true)],
-        BehaviorState::Falling => (0..2).map(draw_cat_falling).collect(),
-    }
-}
-
-fn draw_tail(canvas: &mut Canvas, dx: i32, dy: i32) {
-    let tail_points = [(22, 25), (25, 23), (27, 20), (27, 17), (25, 14)];
-    for &(x, y) in &tail_points {
-        canvas.fill_ellipse(x + dx, y + dy, 3, 3, OUTLINE);
-    }
-    for &(x, y) in &tail_points {
-        canvas.fill_ellipse(x + dx, y + dy, 2, 2, ORANGE_DARK);
-    }
-    canvas.fill_ellipse(25 + dx, 14 + dy, 1, 1, ORANGE_LIGHT);
-}
-
-fn draw_paw(canvas: &mut Canvas, x: i32, y: i32) {
-    canvas.fill_ellipse(x, y, 3, 2, OUTLINE);
-    canvas.fill_ellipse(x, y, 2, 1, CREAM);
-}
-
-fn draw_cat_head(canvas: &mut Canvas, cx: i32, cy: i32, blink: bool) {
-    // Ears (drawn before the head so its outline overlaps their base).
-    for ear_x in [cx - 7, cx + 7] {
-        canvas.fill_triangle_peak(ear_x, cy - 10, 8, 4, OUTLINE);
-        canvas.fill_triangle_peak(ear_x, cy - 9, 7, 3, ORANGE);
-        canvas.fill_ellipse(ear_x, cy - 5, 1, 2, PINK);
-    }
-
-    // Head.
-    canvas.fill_ellipse(cx, cy, 10, 8, OUTLINE);
-    canvas.fill_ellipse(cx, cy, 9, 7, ORANGE);
-    canvas.fill_ellipse(cx - 4, cy - 4, 3, 1, ORANGE_LIGHT);
-
-    // Muzzle.
-    canvas.fill_ellipse(cx, cy + 4, 4, 3, CREAM_SHADOW);
-    canvas.fill_ellipse(cx, cy + 4, 3, 2, CREAM);
-
-    // Eyes.
-    if blink {
-        canvas.fill_rect(cx - 6, cy, cx - 3, cy, EYE);
-        canvas.fill_rect(cx + 2, cy, cx + 5, cy, EYE);
-    } else {
-        canvas.fill_ellipse(cx - 4, cy - 1, 2, 2, EYE);
-        canvas.fill_ellipse(cx + 4, cy - 1, 2, 2, EYE);
-        canvas.set(cx - 5, cy - 2, HIGHLIGHT);
-        canvas.set(cx + 3, cy - 2, HIGHLIGHT);
-    }
-
-    // Nose and mouth.
-    canvas.fill_rect(cx - 1, cy + 2, cx, cy + 2, PINK);
-    canvas.fill_rect(cx - 1, cy + 4, cx + 1, cy + 4, EYE);
-}
-
-fn draw_cat(blink: bool) -> Sprite {
-    let mut canvas = Canvas::new(SPRITE_WIDTH, SPRITE_HEIGHT);
-    draw_tail(&mut canvas, 0, 0);
-
-    // Body.
-    canvas.fill_ellipse(16, 22, 8, 8, OUTLINE);
-    canvas.fill_ellipse(16, 22, 7, 7, ORANGE);
-    canvas.fill_ellipse(20, 24, 4, 5, ORANGE_DARK);
-    canvas.fill_ellipse(16, 23, 4, 5, CREAM);
-    for paw_x in [12, 20] {
-        draw_paw(&mut canvas, paw_x, 28);
-    }
-
-    draw_cat_head(&mut canvas, 16, 12, blink);
-    canvas.into_sprite()
-}
-
-fn draw_cat_walk(phase: u32) -> Sprite {
-    let mut canvas = Canvas::new(SPRITE_WIDTH, SPRITE_HEIGHT);
-    let (bob, left_paw, right_paw): (i32, (i32, i32), (i32, i32)) = match phase % 4 {
-        0 => (0, (-1, 0), (2, -2)),
-        1 => (-1, (-2, -1), (1, 0)),
-        2 => (0, (1, -2), (-2, 0)),
-        _ => (-1, (2, -1), (-1, 0)),
-    };
-    draw_tail(&mut canvas, 0, bob);
-
-    let body_cy = 22 + bob;
-    canvas.fill_ellipse(16, body_cy, 8, 8, OUTLINE);
-    canvas.fill_ellipse(16, body_cy, 7, 7, ORANGE);
-    canvas.fill_ellipse(20, body_cy + 2, 4, 5, ORANGE_DARK);
-    canvas.fill_ellipse(16, body_cy + 1, 4, 5, CREAM);
-
-    // Front legs alternate lifting while the body bobs.
-    draw_paw(&mut canvas, 12 + left_paw.0, 28 + bob + left_paw.1);
-    draw_paw(&mut canvas, 20 + right_paw.0, 28 + bob + right_paw.1);
-
-    draw_cat_head(&mut canvas, 16, 12 + bob, false);
-    canvas.into_sprite()
-}
-
-fn draw_cat_sit(blink: bool) -> Sprite {
-    let mut canvas = Canvas::new(SPRITE_WIDTH, SPRITE_HEIGHT);
-
-    // Tail curled around the right side.
-    let tail_points = [(22, 27), (25, 26), (27, 23), (27, 20)];
-    for &(x, y) in &tail_points {
-        canvas.fill_ellipse(x, y, 3, 3, OUTLINE);
-    }
-    for &(x, y) in &tail_points {
-        canvas.fill_ellipse(x, y, 2, 2, ORANGE_DARK);
-    }
-    canvas.fill_ellipse(27, 20, 1, 1, ORANGE_LIGHT);
-
-    // Upright sitting body with tucked paws.
-    canvas.fill_ellipse(16, 23, 8, 7, OUTLINE);
-    canvas.fill_ellipse(16, 23, 7, 6, ORANGE);
-    canvas.fill_ellipse(19, 24, 4, 5, ORANGE_DARK);
-    canvas.fill_ellipse(16, 23, 4, 5, CREAM);
-    draw_paw(&mut canvas, 12, 28);
-    draw_paw(&mut canvas, 20, 28);
-
-    draw_cat_head(&mut canvas, 16, 11, blink);
-    canvas.into_sprite()
-}
-
-fn draw_cat_sleep(show_z: bool) -> Sprite {
-    let mut canvas = Canvas::new(SPRITE_WIDTH, SPRITE_HEIGHT);
-
-    // Tail curled around the bottom-right of the lying body.
-    let tail_points = [(24, 23), (27, 25), (26, 28), (22, 28)];
-    for &(x, y) in &tail_points {
-        canvas.fill_ellipse(x, y, 3, 3, OUTLINE);
-    }
-    for &(x, y) in &tail_points {
-        canvas.fill_ellipse(x, y, 2, 2, ORANGE_DARK);
-    }
-    canvas.fill_ellipse(27, 25, 1, 1, ORANGE_LIGHT);
-
-    // Curled body.
-    canvas.fill_ellipse(18, 24, 10, 6, OUTLINE);
-    canvas.fill_ellipse(18, 24, 9, 5, ORANGE);
-    canvas.fill_ellipse(22, 26, 5, 4, ORANGE_DARK);
-    canvas.fill_ellipse(15, 25, 5, 3, CREAM);
-
-    // Head resting on the body with closed eyes.
-    draw_cat_head(&mut canvas, 11, 20, true);
-
-    if show_z {
-        canvas.fill_ellipse(26, 7, 4, 4, OUTLINE);
-        canvas.fill_ellipse(26, 7, 3, 3, HIGHLIGHT);
-        canvas.fill_rect(24, 5, 27, 5, EYE);
-        canvas.fill_rect(25, 6, 26, 6, EYE);
-        canvas.fill_rect(24, 7, 27, 7, EYE);
-    }
-
-    canvas.into_sprite()
-}
-
-fn draw_cat_dragged(sway: bool) -> Sprite {
-    let mut canvas = Canvas::new(SPRITE_WIDTH, SPRITE_HEIGHT);
-    let dx = if sway { 1 } else { -1 };
-
-    // Tail hanging and swaying behind the dangling body.
-    let tail_points = [(22, 20), (26, 22), (28, 25), (27, 28)];
-    for &(x, y) in &tail_points {
-        canvas.fill_ellipse(x + dx, y, 3, 3, OUTLINE);
-    }
-    for &(x, y) in &tail_points {
-        canvas.fill_ellipse(x + dx, y, 2, 2, ORANGE_DARK);
-    }
-    canvas.fill_ellipse(27 + dx, 28, 1, 1, ORANGE_LIGHT);
-
-    // Stretched dangling body with paws hanging loosely.
-    canvas.fill_ellipse(16, 19, 7, 9, OUTLINE);
-    canvas.fill_ellipse(16, 19, 6, 8, ORANGE);
-    canvas.fill_ellipse(19, 21, 3, 6, ORANGE_DARK);
-    canvas.fill_ellipse(16, 19, 3, 6, CREAM);
-    draw_paw(&mut canvas, 12 + dx, 29);
-    draw_paw(&mut canvas, 20 + dx, 29);
-
-    // Head tilted up toward the cursor holding the pet.
-    draw_cat_head(&mut canvas, 16, 9, false);
-    canvas.into_sprite()
-}
-
-fn draw_cat_falling(phase: u32) -> Sprite {
-    let mut canvas = Canvas::new(SPRITE_WIDTH, SPRITE_HEIGHT);
-    let (left_paw, right_paw): ((i32, i32), (i32, i32)) = match phase % 2 {
-        0 => ((10, 24), (22, 26)),
-        _ => ((11, 26), (21, 24)),
-    };
-
-    // Tail streaming upward while falling.
-    let tail_points = [(22, 22), (25, 19), (27, 15), (27, 12)];
-    for &(x, y) in &tail_points {
-        canvas.fill_ellipse(x, y, 3, 3, OUTLINE);
-    }
-    for &(x, y) in &tail_points {
-        canvas.fill_ellipse(x, y, 2, 2, ORANGE_DARK);
-    }
-    canvas.fill_ellipse(27, 12, 1, 1, ORANGE_LIGHT);
-
-    // Body tumbling with splayed legs.
-    canvas.fill_ellipse(16, 20, 8, 8, OUTLINE);
-    canvas.fill_ellipse(16, 20, 7, 7, ORANGE);
-    canvas.fill_ellipse(20, 22, 4, 5, ORANGE_DARK);
-    canvas.fill_ellipse(16, 21, 4, 5, CREAM);
-    draw_paw(&mut canvas, left_paw.0, left_paw.1);
-    draw_paw(&mut canvas, right_paw.0, right_paw.1);
-
-    draw_cat_head(&mut canvas, 16, 11, false);
-    canvas.into_sprite()
 }
 
 #[cfg(test)]
@@ -510,21 +424,97 @@ mod tests {
     }
 
     #[test]
+    fn species_labels_are_spanish() {
+        let labels: Vec<&str> = Species::ALL.iter().map(|species| species.label()).collect();
+        assert_eq!(labels, vec!["Gato", "Perro", "Vaca", "Caballo", "Pollo"]);
+    }
+
+    #[test]
     fn every_species_and_state_has_drawable_frames() {
-        for species in [
-            Species::Cat,
-            Species::Dog,
-            Species::Cow,
-            Species::Horse,
-            Species::Chicken,
-        ] {
+        for species in Species::ALL {
             for state in BehaviorState::ALL {
                 let frames = frames_for(species, state);
                 assert!(!frames.is_empty(), "{species:?} needs frames for {state:?}");
                 for frame in &frames {
-                    assert_eq!((frame.width(), frame.height()), (32, 32));
-                    assert!(frame.pixels.iter().any(|p| p.a == 255));
-                    assert!(frame.pixels.iter().any(|p| p.a == 0));
+                    assert_eq!(frame.width(), 32);
+                    assert_eq!(frame.height(), 32);
+                    let opaque = frame.pixels.iter().filter(|p| p.a == 255).count();
+                    assert!(
+                        opaque >= 100,
+                        "{species:?} {state:?} has only {opaque} opaque pixels"
+                    );
+                    assert!(
+                        frame.pixels.iter().any(|p| p.a == 0),
+                        "{species:?} {state:?} must have a transparent background"
+                    );
+                    for (x, y) in [(0, 0), (31, 0), (0, 31), (31, 31)] {
+                        assert_eq!(
+                            frame.pixel(x, y).a,
+                            0,
+                            "{species:?} {state:?} corner ({x},{y}) must be transparent"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_species_has_full_animation_frame_counts() {
+        for species in Species::ALL {
+            assert_eq!(frames_for(species, BehaviorState::Idle).len(), 2);
+            assert_eq!(frames_for(species, BehaviorState::Walk).len(), 4);
+            assert_eq!(frames_for(species, BehaviorState::Sit).len(), 2);
+            assert_eq!(frames_for(species, BehaviorState::Sleep).len(), 2);
+            assert_eq!(frames_for(species, BehaviorState::Dragged).len(), 2);
+            assert_eq!(frames_for(species, BehaviorState::Falling).len(), 2);
+        }
+    }
+
+    #[test]
+    fn every_species_animates_in_every_state() {
+        for species in Species::ALL {
+            let idle = frames_for(species, BehaviorState::Idle);
+            assert_ne!(idle[0].pixels, idle[1].pixels, "{species:?} idle blink");
+
+            let walk = frames_for(species, BehaviorState::Walk);
+            for pair in walk.windows(2) {
+                assert_ne!(pair[0].pixels, pair[1].pixels, "{species:?} walk cycle");
+            }
+            assert_ne!(walk[0].pixels, walk[2].pixels, "{species:?} opposite steps");
+
+            let sit = frames_for(species, BehaviorState::Sit);
+            assert_ne!(sit[0].pixels, sit[1].pixels, "{species:?} sit blink");
+
+            let sleep = frames_for(species, BehaviorState::Sleep);
+            assert_ne!(sleep[0].pixels, sleep[1].pixels, "{species:?} sleep z");
+
+            let dragged = frames_for(species, BehaviorState::Dragged);
+            assert_ne!(
+                dragged[0].pixels, dragged[1].pixels,
+                "{species:?} drag sway"
+            );
+
+            let falling = frames_for(species, BehaviorState::Falling);
+            assert_ne!(falling[0].pixels, falling[1].pixels, "{species:?} falling");
+        }
+    }
+
+    #[test]
+    fn species_art_differs_from_cat_in_every_state() {
+        for species in Species::ALL {
+            if species == Species::Cat {
+                continue;
+            }
+            for state in BehaviorState::ALL {
+                let frames = frames_for(species, state);
+                let cat_frames = frames_for(Species::Cat, state);
+                assert_eq!(frames.len(), cat_frames.len());
+                for (index, (frame, cat_frame)) in frames.iter().zip(&cat_frames).enumerate() {
+                    assert_ne!(
+                        frame.pixels, cat_frame.pixels,
+                        "{species:?} {state:?} frame {index} must not reuse cat art"
+                    );
                 }
             }
         }
@@ -558,7 +548,7 @@ mod tests {
     fn cat_dragged_and_falling_have_drawable_frames() {
         for state in [BehaviorState::Dragged, BehaviorState::Falling] {
             let frames = frames_for(Species::Cat, state);
-            assert!(frames.len() >= 1, "{state:?} needs frames");
+            assert!(!frames.is_empty(), "{state:?} needs frames");
             for frame in &frames {
                 assert_eq!((frame.width(), frame.height()), (32, 32));
                 assert!(frame.pixels.iter().any(|p| p.a == 255));
@@ -586,6 +576,26 @@ mod tests {
             "sprite should be asymmetric so flip is observable"
         );
         assert_eq!(flipped.flip_horizontal(), cat);
+    }
+
+    #[test]
+    fn flip_horizontal_mirrors_every_species() {
+        for species in Species::ALL {
+            let frame = frames_for(species, BehaviorState::Idle).remove(0);
+            let flipped = frame.flip_horizontal();
+            assert_eq!((flipped.width(), flipped.height()), (32, 32));
+            for y in 0..frame.height() {
+                for x in 0..frame.width() {
+                    assert_eq!(
+                        flipped.pixel(x, y),
+                        frame.pixel(frame.width() - 1 - x, y),
+                        "{species:?} mismatch at ({x},{y})"
+                    );
+                }
+            }
+            assert_ne!(flipped, frame, "{species:?} should be asymmetric");
+            assert_eq!(flipped.flip_horizontal(), frame);
+        }
     }
 
     #[test]

@@ -1,76 +1,94 @@
 # Mascota Virtual
 
-Windows desktop-pet app written in Rust. One or more procedurally drawn
-pixel-art pets roam above every window on all monitors, walk, sit, sleep and
-can be dragged with the mouse. A native pet selector chooses how many pets of
-each species to show, and a notification-area (tray) icon controls the app.
+Aplicación de escritorio para Windows escrita en Rust. Una o varias mascotas
+virtuales de pixel art dibujadas por código pasean por encima de todas las
+ventanas y de todos los monitores, caminan, se sientan, duermen y se pueden
+arrastrar con el mouse. Incluye un selector nativo de mascotas y un ícono en
+la bandeja del sistema para controlar la app.
 
-## Requirements
+## Requisitos
 
 - Windows 10/11 x64
-- Rust with the `stable-x86_64-pc-windows-gnu` toolchain; MSVC build tools are
-  not needed (the GNU toolchain is sufficient).
+- Rust con el toolchain `stable-x86_64-pc-windows-gnu`; no hace falta instalar
+  las herramientas de compilación de MSVC.
 
-## Build and run
+## Compilar y ejecutar
 
 ```sh
 cargo run --release
 cargo run --release -- --count 3
+cargo run --release -- --pet gato,perro,vaca,caballo,pollo
 cargo run --release -- --help
 ```
 
-Options:
+Opciones:
 
-- no arguments — restores the saved selection and opens the pet selector
-- `--count N` — number of pets to show (1–32); uses a fixed count, does not
-  open the selector and does not overwrite the saved selection
-- `--selector` — open only the pet selector window (advanced/internal; the
-  app normally launches it on startup or from the tray)
-- `--help` — print usage and exit
+- sin argumentos — restaura la última selección guardada y abre el selector de
+  mascotas
+- `--count N` — muestra N mascotas (1–32) con especies elegidas al azar; usa
+  una cantidad fija, no abre el selector y no pisa la selección guardada
+- `--pet LISTA` — muestra exactamente las especies indicadas, separadas por
+  coma: `gato`, `perro`, `vaca`, `caballo`, `pollo` (también se aceptan los
+  alias en inglés `cat`, `dog`, `cow`, `horse`, `chicken`). No distingue
+  mayúsculas y permite repetidas, por ejemplo `--pet gato,gato,pollo`. No abre
+  el selector ni modifica la selección guardada. No se puede combinar con
+  `--count` ni con `--selector`.
+- `--selector` — abre solo la ventana del selector de mascotas (uso
+  avanzado/interno; normalmente se abre al iniciar o desde la bandeja)
+- `--help` — muestra la ayuda y sale
 
-Pets currently use the cat sprite; distinct species art is planned. The
-selector already tracks separate counts for Cat, Dog, Cow, Horse and Chicken.
+Especies disponibles: **Gato**, **Perro**, **Vaca**, **Caballo** y **Pollo**.
+Todas tienen arte pixel art propio y animaciones para reposo (con parpadeo),
+caminata, sentarse, dormir (con la “z”), ser arrastradas y caer.
 
-## Pet selector
+## Selector de mascotas
 
-The selector opens on startup when the app is launched without CLI arguments,
-and from the tray menu's **Choose pets…** item. It is a separate window titled
-"Mascota virtual — Choose your pets" showing one card per species (Cat, Dog,
-Cow, Horse, Chicken) with an animated pixel-art preview, the species name and
-a `−` / count / `+` control. Each species can have 0–10 pets and the total is
-capped at 32.
+El selector se abre al iniciar cuando la app no recibe argumentos de línea de
+comandos, y desde **Elegir mascotas…** en el menú de la bandeja. Es una ventana
+fija y compacta titulada "Mascota virtual — Elegí tus mascotas" con una grilla
+de tarjetas (3 arriba y 2 abajo) para Gato, Perro, Vaca, Caballo y Pollo. Cada
+tarjeta muestra una vista previa animada grande, el nombre de la especie y un
+control `−` / cantidad / `+`. Cada especie admite entre 0 y 10 mascotas y el
+total está limitado a 32.
 
-Click **Release pets** to apply the selection: the running app adds or removes
-pet windows so the pets on screen match the counts exactly. Closing the
-selector leaves the pets running; the app stays in the tray. Only one copy of
-the app runs at a time; launching it again while a copy is running asks that
-copy to open the selector.
+El botón **Soltar mascotas** aplica la selección: la app agrega o quita
+ventanas de mascotas para que las que están en pantalla coincidan exactamente
+con las cantidades elegidas. Cerrar el selector deja las mascotas corriendo; la
+app sigue viviendo en la bandeja. Solo hay una copia de la app activa a la vez;
+si la abrís de nuevo mientras ya está corriendo, le pide a esa copia que muestre
+el selector.
 
-The selection is saved to `%APPDATA%\mascota-virtual\config.json` whenever it
-is applied (created atomically via a temporary file). A missing or corrupt
-config falls back to one Cat. For tests or smoke runs, the
-`MASCOTA_VIRTUAL_CONFIG_DIR` environment variable overrides the config
-directory.
+La selección se guarda en `%APPDATA%\mascota-virtual\config.json` cada vez que
+se aplica (se escribe de forma atómica con un archivo temporal). Si el archivo
+no existe o está corrupto, se usa un Gato por defecto. Para pruebas o
+ejecuciones de humo, la variable de entorno `MASCOTA_VIRTUAL_CONFIG_DIR`
+reemplaza el directorio de configuración.
 
-## Using the pets
+## Usar las mascotas
 
-- Grab a pet on its visible pixels and drag it with the mouse. Transparent
-  pixels and areas outside pets let clicks pass through to windows below.
-- Release the mouse to let the pet fall with gravity onto the work area of the
-  monitor under it.
-- On their own, pets randomly idle, walk (including across monitors), sit and
-  sleep.
+- Agarrá una mascota sobre sus píxeles visibles y arrastrala con el mouse. Los
+  píxeles transparentes y las zonas fuera de las mascotas dejan pasar los
+  clics a las ventanas de abajo.
+- Soltá el mouse y la mascota cae con gravedad hasta el borde inferior del área
+  de trabajo del monitor que tenga debajo.
+- Por su cuenta, las mascotas alternan al azar entre reposo, caminata
+  (incluso entre monitores), sentarse y dormir.
+- Podés arrastrar a tus mascotas con el mouse en cualquier momento.
 
-## Tray menu
+## Menú de la bandeja
 
-Click the tray icon (right or left button) to open its popup menu:
+Hacé clic en el ícono de la bandeja (con el botón derecho o izquierdo) para
+abrir su menú:
 
-- **Choose pets…** — opens the pet selector window
-- **Exit** — removes the tray icon, closes all pet windows and quits cleanly
+- **Elegir mascotas…** — abre la ventana del selector de mascotas
+- **Salir** — quita el ícono de la bandeja, cierra todas las ventanas de
+  mascotas y termina la app limpiamente
 
-The tray icon is re-added automatically if Windows Explorer restarts.
+El ícono de la bandeja se vuelve a agregar automáticamente si el Explorador de
+Windows se reinicia.
 
-## Platform
+## Plataforma
 
-Windows only. The release build is currently a normal `cargo build --release`
-binary; portable single-exe packaging is planned for a later milestone.
+Solo Windows. Por ahora la compilación de release es un `cargo build --release`
+normal; el empaquetado portátil en un único .exe está planificado para un
+próximo hito.
