@@ -4,6 +4,7 @@ mod autostart;
 mod behavior;
 mod cli;
 mod config;
+mod icon;
 mod ipc;
 mod monitors;
 mod pet;
@@ -236,7 +237,7 @@ fn run(
         pets.push(spawn_pet(&available, &mut rng, species, index)?);
     }
 
-    let tray_sprite = sprite::frames_for(Species::Cat, BehaviorState::Idle).remove(0);
+    let tray_sprite = icon::app_icon_sprite();
     let _tray = tray::TrayIcon::new(&tray_sprite)?;
 
     if show_selector_on_start {

@@ -54,7 +54,15 @@ pub fn run() -> Result<(), String> {
             .with_min_inner_size([WINDOW_WIDTH, WINDOW_HEIGHT])
             .with_resizable(false)
             .with_maximized(false)
-            .with_title(SELECTOR_TITLE),
+            .with_title(SELECTOR_TITLE)
+            .with_icon({
+                let icon = crate::icon::render_icon(&crate::icon::app_icon_sprite(), 64);
+                egui::IconData {
+                    rgba: icon.rgba,
+                    width: icon.size,
+                    height: icon.size,
+                }
+            }),
         centered: true,
         ..Default::default()
     };
@@ -181,142 +189,148 @@ fn configure_style(ctx: &egui::Context) {
     ctx.set_style(style);
 }
 
+fn render_selector(
+    ctx: &egui::Context,
+    selection: &mut Selection,
+    preview_frames: &[Vec<egui::TextureHandle>],
+) -> bool {
+    let time = ctx.input(|input| input.time);
+    let mut apply = false;
+
+    egui::TopBottomPanel::top("header")
+        .frame(egui::Frame::none().fill(BG).inner_margin(Margin {
+            left: 24.0,
+            right: 24.0,
+            top: 10.0,
+            bottom: 10.0,
+        }))
+        .show(ctx, |ui| {
+            ui.vertical_centered(|ui| {
+                ui.label(
+                    egui::RichText::new(SELECTOR_HEADING)
+                        .strong()
+                        .size(26.0)
+                        .color(TEXT_DARK),
+                );
+                ui.add_space(2.0);
+                ui.label(
+                    egui::RichText::new(HEADER_SUBTITLE)
+                        .size(13.0)
+                        .color(TEXT_MUTED),
+                );
+            });
+        });
+
+    egui::TopBottomPanel::bottom("footer")
+        .frame(egui::Frame::none().fill(FOOTER_BG).inner_margin(Margin {
+            left: 24.0,
+            right: 24.0,
+            top: 8.0,
+            bottom: 8.0,
+        }))
+        .show(ctx, |ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new(total_label(selection.total()))
+                        .strong()
+                        .size(16.0)
+                        .color(TEXT_DARK),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let button = egui::Button::new(
+                        egui::RichText::new(APPLY_LABEL)
+                            .strong()
+                            .size(17.0)
+                            .color(Color32::WHITE),
+                    )
+                    .min_size(egui::vec2(180.0, 42.0))
+                    .rounding(Rounding::same(21.0));
+                    let response = ui.scope(|ui| {
+                        let widgets = &mut ui.visuals_mut().widgets;
+                        widgets.inactive.weak_bg_fill = ACCENT;
+                        widgets.inactive.bg_stroke = Stroke::new(1.0_f32, ACCENT_ACTIVE);
+                        widgets.hovered.weak_bg_fill = ACCENT_HOVER;
+                        widgets.hovered.bg_stroke =
+                            Stroke::new(2.0_f32, Color32::from_rgb(255, 224, 208));
+                        widgets.active.weak_bg_fill = ACCENT_ACTIVE;
+                        widgets.active.bg_stroke = Stroke::new(2.0_f32, ACCENT_ACTIVE);
+                        ui.add(button)
+                    });
+                    if response.inner.clicked() {
+                        apply = true;
+                    }
+                });
+            });
+            ui.add_space(3.0);
+            ui.vertical_centered(|ui| {
+                ui.label(
+                    egui::RichText::new(FOOTER_HINT)
+                        .size(12.0)
+                        .color(TEXT_MUTED),
+                );
+            });
+        });
+
+    egui::CentralPanel::default()
+        .frame(egui::Frame::none().fill(BG).inner_margin(Margin {
+            left: 16.0,
+            right: 16.0,
+            top: 10.0,
+            bottom: 8.0,
+        }))
+        .show(ctx, |ui| {
+            let content_width = ui.available_width();
+            let card_row_width =
+                CARD_WIDTH * CARD_COLUMNS as f32 + CARD_SPACING * (CARD_COLUMNS - 1) as f32;
+            let first_row_pad = ((content_width - card_row_width) / 2.0).max(0.0);
+            ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                ui.add_space(first_row_pad);
+                for (index, species) in Species::ALL[..CARD_COLUMNS].iter().enumerate() {
+                    if index > 0 {
+                        ui.add_space(CARD_SPACING);
+                    }
+                    species_card(
+                        ui,
+                        *species,
+                        &preview_frames[species.index()],
+                        time,
+                        selection,
+                    );
+                }
+            });
+
+            ui.add_space(ROW_GAP);
+
+            let bottom_row_width = CARD_WIDTH * 2.0 + CARD_SPACING;
+            let second_row_pad = ((content_width - bottom_row_width) / 2.0).max(0.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                ui.add_space(second_row_pad);
+                for (index, species) in Species::ALL[CARD_COLUMNS..].iter().enumerate() {
+                    if index > 0 {
+                        ui.add_space(CARD_SPACING);
+                    }
+                    species_card(
+                        ui,
+                        *species,
+                        &preview_frames[species.index()],
+                        time,
+                        selection,
+                    );
+                }
+            });
+        });
+
+    apply
+}
+
 impl eframe::App for SelectorApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        let preview_frames = &self.preview_frames;
-        let time = ctx.input(|input| input.time);
-        let mut selection = self.selection;
-        let mut apply = false;
-
-        egui::TopBottomPanel::top("header")
-            .frame(egui::Frame::none().fill(BG).inner_margin(Margin {
-                left: 24.0,
-                right: 24.0,
-                top: 10.0,
-                bottom: 10.0,
-            }))
-            .show(ctx, |ui| {
-                ui.vertical_centered(|ui| {
-                    ui.label(
-                        egui::RichText::new(SELECTOR_HEADING)
-                            .strong()
-                            .size(26.0)
-                            .color(TEXT_DARK),
-                    );
-                    ui.add_space(2.0);
-                    ui.label(
-                        egui::RichText::new(HEADER_SUBTITLE)
-                            .size(13.0)
-                            .color(TEXT_MUTED),
-                    );
-                });
-            });
-
-        egui::TopBottomPanel::bottom("footer")
-            .frame(egui::Frame::none().fill(FOOTER_BG).inner_margin(Margin {
-                left: 24.0,
-                right: 24.0,
-                top: 8.0,
-                bottom: 8.0,
-            }))
-            .show(ctx, |ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-                ui.horizontal(|ui| {
-                    ui.label(
-                        egui::RichText::new(total_label(selection.total()))
-                            .strong()
-                            .size(16.0)
-                            .color(TEXT_DARK),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let button = egui::Button::new(
-                            egui::RichText::new(APPLY_LABEL)
-                                .strong()
-                                .size(17.0)
-                                .color(Color32::WHITE),
-                        )
-                        .min_size(egui::vec2(180.0, 42.0))
-                        .rounding(Rounding::same(21.0));
-                        let response = ui.scope(|ui| {
-                            let widgets = &mut ui.visuals_mut().widgets;
-                            widgets.inactive.weak_bg_fill = ACCENT;
-                            widgets.inactive.bg_stroke = Stroke::new(1.0_f32, ACCENT_ACTIVE);
-                            widgets.hovered.weak_bg_fill = ACCENT_HOVER;
-                            widgets.hovered.bg_stroke =
-                                Stroke::new(2.0_f32, Color32::from_rgb(255, 224, 208));
-                            widgets.active.weak_bg_fill = ACCENT_ACTIVE;
-                            widgets.active.bg_stroke = Stroke::new(2.0_f32, ACCENT_ACTIVE);
-                            ui.add(button)
-                        });
-                        if response.inner.clicked() {
-                            apply = true;
-                        }
-                    });
-                });
-                ui.add_space(3.0);
-                ui.vertical_centered(|ui| {
-                    ui.label(
-                        egui::RichText::new(FOOTER_HINT)
-                            .size(12.0)
-                            .color(TEXT_MUTED),
-                    );
-                });
-            });
-
-        egui::CentralPanel::default()
-            .frame(egui::Frame::none().fill(BG).inner_margin(Margin {
-                left: 16.0,
-                right: 16.0,
-                top: 10.0,
-                bottom: 8.0,
-            }))
-            .show(ctx, |ui| {
-                let content_width = ui.available_width();
-                let card_row_width =
-                    CARD_WIDTH * CARD_COLUMNS as f32 + CARD_SPACING * (CARD_COLUMNS - 1) as f32;
-                let first_row_pad = ((content_width - card_row_width) / 2.0).max(0.0);
-                ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-                    ui.add_space(first_row_pad);
-                    for (index, species) in Species::ALL[..CARD_COLUMNS].iter().enumerate() {
-                        if index > 0 {
-                            ui.add_space(CARD_SPACING);
-                        }
-                        species_card(
-                            ui,
-                            *species,
-                            &preview_frames[species.index()],
-                            time,
-                            &mut selection,
-                        );
-                    }
-                });
-
-                ui.add_space(ROW_GAP);
-
-                let bottom_row_width = CARD_WIDTH * 2.0 + CARD_SPACING;
-                let second_row_pad = ((content_width - bottom_row_width) / 2.0).max(0.0);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-                    ui.add_space(second_row_pad);
-                    for (index, species) in Species::ALL[CARD_COLUMNS..].iter().enumerate() {
-                        if index > 0 {
-                            ui.add_space(CARD_SPACING);
-                        }
-                        species_card(
-                            ui,
-                            *species,
-                            &preview_frames[species.index()],
-                            time,
-                            &mut selection,
-                        );
-                    }
-                });
-            });
-
+        let apply = render_selector(ctx, &mut self.selection, &self.preview_frames);
         if apply {
-            self.selection = selection;
             self.apply();
         }
         ctx.request_repaint_after(Duration::from_millis(REPAINT_INTERVAL_MS));
@@ -485,5 +499,247 @@ mod tests {
         assert_eq!((WINDOW_WIDTH, WINDOW_HEIGHT), (640.0, 560.0));
         assert_eq!(CARD_COLUMNS, 3);
         assert_eq!(PREVIEW_SCALE, crate::sprite::SPRITE_SCALE + 1);
+    }
+
+    struct HeadlessSelector {
+        ctx: egui::Context,
+        frames: Vec<Vec<egui::TextureHandle>>,
+        time: f64,
+    }
+
+    impl HeadlessSelector {
+        fn new() -> Self {
+            let ctx = egui::Context::default();
+            configure_style(&ctx);
+            let texture = ctx.load_texture(
+                "test-preview",
+                egui::ColorImage::from_rgba_unmultiplied([1, 1], &[236, 132, 100, 255]),
+                egui::TextureOptions::NEAREST,
+            );
+            let frames = Species::ALL.iter().map(|_| vec![texture.clone()]).collect();
+            Self {
+                ctx,
+                frames,
+                time: 0.0,
+            }
+        }
+
+        fn frame(
+            &mut self,
+            selection: &mut Selection,
+            events: Vec<egui::Event>,
+        ) -> (bool, egui::FullOutput) {
+            self.time += 1.0 / 60.0;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(WINDOW_WIDTH, WINDOW_HEIGHT),
+                )),
+                time: Some(self.time),
+                events,
+                ..Default::default()
+            };
+            let frames = &self.frames;
+            let mut apply = false;
+            let output = self.ctx.run(input, |ctx| {
+                apply = render_selector(ctx, selection, frames);
+            });
+            (apply, output)
+        }
+
+        fn button_center(
+            &mut self,
+            selection: &mut Selection,
+            species: Species,
+            sign: &str,
+        ) -> egui::Pos2 {
+            let (_, output) = self.frame(selection, Vec::new());
+            button_center_in(&output, species.label(), sign)
+        }
+
+        fn click(&mut self, selection: &mut Selection, species: Species, sign: &str) -> bool {
+            let center = self.button_center(selection, species, sign);
+            self.click_at(selection, center)
+        }
+
+        fn click_at(&mut self, selection: &mut Selection, center: egui::Pos2) -> bool {
+            self.frame(
+                selection,
+                vec![
+                    egui::Event::PointerMoved(center),
+                    egui::Event::PointerButton {
+                        pos: center,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: egui::Modifiers::default(),
+                    },
+                ],
+            );
+            let (apply, _) = self.frame(
+                selection,
+                vec![egui::Event::PointerButton {
+                    pos: center,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::default(),
+                }],
+            );
+            self.frame(
+                selection,
+                vec![egui::Event::PointerMoved(egui::pos2(1.0, 1.0))],
+            );
+            apply
+        }
+    }
+
+    fn collect_text_shapes(shape: &egui::epaint::Shape, out: &mut Vec<(String, egui::Rect)>) {
+        match shape {
+            egui::epaint::Shape::Text(text) => {
+                out.push((
+                    text.galley.text().to_owned(),
+                    egui::Rect::from_min_size(text.pos, text.galley.size()),
+                ));
+            }
+            egui::epaint::Shape::Vec(shapes) => {
+                for shape in shapes {
+                    collect_text_shapes(shape, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn text_rects(output: &egui::FullOutput) -> Vec<(String, egui::Rect)> {
+        let mut texts = Vec::new();
+        for clipped in &output.shapes {
+            collect_text_shapes(&clipped.shape, &mut texts);
+        }
+        texts
+    }
+
+    fn text_center_in(output: &egui::FullOutput, label: &str) -> egui::Pos2 {
+        text_rects(output)
+            .into_iter()
+            .find(|(text, _)| text == label)
+            .map(|(_, rect)| rect.center())
+            .unwrap_or_else(|| panic!("text {label} not rendered"))
+    }
+
+    fn button_center_in(output: &egui::FullOutput, label: &str, sign: &str) -> egui::Pos2 {
+        let texts = text_rects(output);
+        let label_rect = texts
+            .iter()
+            .find(|(text, _)| text == label)
+            .map(|(_, rect)| *rect)
+            .unwrap_or_else(|| panic!("label {label} not rendered"));
+        let button_rect = texts
+            .iter()
+            .filter(|(text, _)| text == sign)
+            .map(|(_, rect)| *rect)
+            .filter(|rect| {
+                let delta = rect.center() - label_rect.center();
+                delta.y > 0.0 && delta.y < CARD_HEIGHT && delta.x.abs() < CARD_WIDTH * 0.5
+            })
+            .min_by(|a, b| {
+                let da = (a.center().x - label_rect.center().x).abs();
+                let db = (b.center().x - label_rect.center().x).abs();
+                da.total_cmp(&db)
+            })
+            .unwrap_or_else(|| panic!("button {sign} for {label} not found"));
+        button_rect.center()
+    }
+
+    #[test]
+    fn clicking_counter_buttons_updates_selection_without_apply() {
+        let mut harness = HeadlessSelector::new();
+        let mut selection = Selection::default();
+        assert_eq!(selection.count(Species::Cat), 1);
+        assert_eq!(selection.count(Species::Dog), 0);
+
+        let apply = harness.click(&mut selection, Species::Dog, "+");
+        assert!(!apply, "changing a count must not trigger apply");
+        assert_eq!(selection.count(Species::Dog), 1);
+
+        let apply = harness.click(&mut selection, Species::Cat, "+");
+        assert!(!apply);
+        assert_eq!(selection.count(Species::Cat), 2);
+
+        let apply = harness.click(&mut selection, Species::Cat, "−");
+        assert!(!apply);
+        assert_eq!(selection.count(Species::Cat), 1);
+
+        let apply = harness.click(&mut selection, Species::Dog, "−");
+        assert!(!apply);
+        assert_eq!(selection.count(Species::Dog), 0);
+
+        let apply = harness.click(&mut selection, Species::Dog, "−");
+        assert!(!apply);
+        assert_eq!(selection.count(Species::Dog), 0);
+    }
+
+    #[test]
+    fn clicking_counters_respects_per_species_and_total_caps() {
+        let mut harness = HeadlessSelector::new();
+        let mut selection = Selection {
+            cat: 0,
+            dog: 0,
+            cow: 0,
+            horse: 0,
+            chicken: 0,
+        };
+
+        for expected in 1..=config::MAX_PER_SPECIES {
+            assert!(!harness.click(&mut selection, Species::Cat, "+"));
+            assert_eq!(selection.count(Species::Cat), expected);
+            assert_eq!(selection.total(), expected);
+        }
+        assert!(!harness.click(&mut selection, Species::Cat, "+"));
+        assert_eq!(selection.count(Species::Cat), config::MAX_PER_SPECIES);
+        assert_eq!(selection.total(), config::MAX_PER_SPECIES);
+
+        selection = Selection {
+            cat: 10,
+            dog: 10,
+            cow: 10,
+            horse: 2,
+            chicken: 0,
+        };
+        assert_eq!(selection.total(), config::MAX_TOTAL);
+        assert!(!harness.click(&mut selection, Species::Chicken, "+"));
+        assert_eq!(selection.count(Species::Chicken), 0);
+        assert_eq!(selection.total(), config::MAX_TOTAL);
+
+        assert!(!harness.click(&mut selection, Species::Horse, "−"));
+        assert_eq!(selection.count(Species::Horse), 1);
+        assert_eq!(selection.total(), config::MAX_TOTAL - 1);
+
+        assert!(!harness.click(&mut selection, Species::Chicken, "+"));
+        assert_eq!(selection.count(Species::Chicken), 1);
+        assert_eq!(selection.total(), config::MAX_TOTAL);
+    }
+
+    #[test]
+    fn clicking_apply_button_still_requests_apply_without_changing_selection() {
+        let mut harness = HeadlessSelector::new();
+        let mut selection = Selection {
+            cat: 2,
+            dog: 3,
+            cow: 0,
+            horse: 1,
+            chicken: 0,
+        };
+        let (_, output) = harness.frame(&mut selection, Vec::new());
+        let center = text_center_in(&output, APPLY_LABEL);
+        assert!(harness.click_at(&mut selection, center));
+        assert_eq!(
+            selection,
+            Selection {
+                cat: 2,
+                dog: 3,
+                cow: 0,
+                horse: 1,
+                chicken: 0,
+            }
+        );
     }
 }

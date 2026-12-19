@@ -44,6 +44,23 @@ Especies disponibles: **Gato**, **Perro**, **Vaca**, **Caballo** y **Pollo**.
 Todas tienen arte pixel art propio y animaciones para reposo (con parpadeo),
 caminata, sentarse, dormir (con la “z”), ser arrastradas y caer.
 
+## Ícono de la aplicación
+
+El `.exe` lleva incrustado un ícono de varios tamaños (16, 24, 32, 48, 64 y
+256 px) generado por código a partir del gato de pixel art, el mismo arte que
+usan la bandeja del sistema y la ventana del selector. Explorer, el escritorio
+y la barra de tareas muestran la mascota en lugar del ícono genérico.
+
+El archivo `assets/icon.ico` se regenera (solo si cambiás el arte) con:
+
+```sh
+cargo run --example make_icon -- assets/icon.ico
+```
+
+`build.rs` incrusta ese `.ico` en el `.exe` como recurso de Windows sin
+necesitar `rc.exe` ni `windres`, así que no hace falta instalar herramientas
+extra de compilación.
+
 ## Selector de mascotas
 
 El selector se abre al iniciar cuando la app no recibe argumentos de línea de
