@@ -93,6 +93,15 @@ pub fn spawn_position(work: Rect, pet_w: i32, pet_h: i32, t: f64) -> (i32, i32) 
     (x, y)
 }
 
+/// Bottom edge of the work area of the monitor whose horizontal span contains
+/// `center_x`. Returns `None` when the point falls in a gap or past the desktop.
+pub fn floor_at_x(monitors: &[MonitorInfo], center_x: i32) -> Option<i32> {
+    monitors
+        .iter()
+        .find(|m| center_x >= m.monitor.left && center_x < m.monitor.right)
+        .map(|m| m.work.bottom)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -125,5 +134,34 @@ mod tests {
         assert_eq!(spawn_position(work, 48, 48, 0.0), (-1920, 992));
         assert_eq!(spawn_position(work, 48, 48, 0.5), (-984, 992));
         assert_eq!(spawn_position(work, 48, 48, 1.0), (-48, 992));
+    }
+
+    fn monitor(left: i32, right: i32, work_bottom: i32) -> MonitorInfo {
+        MonitorInfo {
+            monitor: Rect::new(left, 0, right, 1080),
+            work: Rect::new(left, 40, right, work_bottom),
+            primary: false,
+        }
+    }
+
+    #[test]
+    fn floor_at_x_selects_monitor_by_horizontal_span() {
+        let monitors = [monitor(-1920, 0, 1040), monitor(0, 1920, 1000)];
+        assert_eq!(floor_at_x(&monitors, -1920), Some(1040));
+        assert_eq!(floor_at_x(&monitors, -1), Some(1040));
+        assert_eq!(floor_at_x(&monitors, 0), Some(1000));
+        assert_eq!(floor_at_x(&monitors, 1919), Some(1000));
+        assert_eq!(floor_at_x(&monitors, -1921), None);
+        assert_eq!(floor_at_x(&monitors, 1920), None);
+    }
+
+    #[test]
+    fn floor_at_x_returns_none_in_gap_between_monitors() {
+        let monitors = [monitor(0, 1000, 1040), monitor(1100, 2000, 1000)];
+        assert_eq!(floor_at_x(&monitors, 999), Some(1040));
+        assert_eq!(floor_at_x(&monitors, 1000), None);
+        assert_eq!(floor_at_x(&monitors, 1050), None);
+        assert_eq!(floor_at_x(&monitors, 1099), None);
+        assert_eq!(floor_at_x(&monitors, 1100), Some(1000));
     }
 }

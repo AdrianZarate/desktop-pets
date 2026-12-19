@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod behavior;
 mod cli;
 mod monitors;
 mod pet;
@@ -8,6 +9,7 @@ mod window;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use behavior::{BehaviorState, Xorshift64};
 use cli::CliAction;
 use monitors::{MonitorInfo, Rect};
 use pet::Pet;
@@ -21,10 +23,72 @@ use windows::Win32::UI::WindowsAndMessaging::{SetProcessDPIAware, SetTimer};
 
 const FRAME_INTERVAL_MS: u32 = 33; // ~30 FPS
 
+struct PetImages {
+    right: Vec<Vec<Image>>,
+    left: Vec<Vec<Image>>,
+    width: u32,
+    height: u32,
+}
+
+impl PetImages {
+    fn build(species: Species) -> Self {
+        let mut right = Vec::with_capacity(BehaviorState::ALL.len());
+        let mut left = Vec::with_capacity(BehaviorState::ALL.len());
+        let mut width = 0;
+        let mut height = 0;
+        for state in BehaviorState::ALL {
+            let frames = sprite::frames_for(species, state);
+            if state == BehaviorState::Idle {
+                width = frames[0].width() * SPRITE_SCALE;
+                height = frames[0].height() * SPRITE_SCALE;
+            }
+            let right_frames = frames
+                .iter()
+                .map(|frame| frame.render_premultiplied_bgra(SPRITE_SCALE))
+                .collect();
+            let left_frames = frames
+                .iter()
+                .map(|frame| {
+                    frame
+                        .flip_horizontal()
+                        .render_premultiplied_bgra(SPRITE_SCALE)
+                })
+                .collect();
+            right.push(right_frames);
+            left.push(left_frames);
+        }
+        Self {
+            right,
+            left,
+            width,
+            height,
+        }
+    }
+
+    fn frame_count(&self, state: BehaviorState) -> usize {
+        self.right[state.index()].len()
+    }
+
+    fn image(&self, state: BehaviorState, facing_left: bool, frame: usize) -> &Image {
+        let direction = if facing_left { &self.left } else { &self.right };
+        &direction[state.index()][frame]
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RenderKey {
+    x: i32,
+    y: i32,
+    state: BehaviorState,
+    facing_left: bool,
+    frame: usize,
+}
+
 struct PetInstance {
     pet: Pet,
     window: PetWindow,
-    images: Vec<Image>,
+    images: PetImages,
+    rendered: RenderKey,
 }
 
 fn main() {
@@ -98,39 +162,42 @@ fn run(count: usize) -> Result<(), String> {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos() as u64)
         .unwrap_or(0x1234_5678_9abc_def0);
-    let mut rng = Lcg::new(now_seed);
+    let mut rng = Xorshift64::new(now_seed);
 
     let mut pets = Vec::with_capacity(count);
     for i in 0..count {
         let species = Species::Cat;
         let monitor = available[i % available.len()];
         let t = rng.next_f64();
-        let pet = Pet::new(0, 0, species);
-        let frames = sprite::frames_for(pet.species);
-        let frames_ref: Vec<_> = frames
-            .into_iter()
-            .map(|frame| {
-                if pet.facing_left {
-                    frame.flip_horizontal()
-                } else {
-                    frame
-                }
-            })
-            .collect();
-        let images: Vec<Image> = frames_ref
-            .iter()
-            .map(|frame| frame.render_premultiplied_bgra(SPRITE_SCALE))
-            .collect();
-        let width = frames_ref[0].width() * SPRITE_SCALE;
-        let height = frames_ref[0].height() * SPRITE_SCALE;
-        let (x, y) = monitors::spawn_position(monitor.work, width as i32, height as i32, t);
-        let pet = Pet::new(x, y, pet.species);
-        let pet_window = PetWindow::new(x, y, width, height)?;
-        pet_window.update(x, y, &images[pet.frame])?;
+        let behavior_seed = rng.next_u64();
+        let facing_left = rng.next_u64() & 1 == 0;
+
+        let mut pet = Pet::new(0, 0, species, behavior_seed, facing_left);
+        let images = PetImages::build(pet.species);
+        let pet_width = images.width as i32;
+        let pet_height = images.height as i32;
+        let (x, y) = monitors::spawn_position(monitor.work, pet_width, pet_height, t);
+        pet.x = x;
+        pet.y = y;
+        let state = pet.state();
+        let frame_count = images.frame_count(state);
+        pet.update_frame(frame_count);
+        let frame = pet.frame;
+        let image = images.image(state, pet.facing_left, frame);
+        let pet_window = PetWindow::new(x, y, images.width, images.height)?;
+        pet_window.update(x, y, image)?;
+        let rendered = RenderKey {
+            x,
+            y,
+            state,
+            facing_left: pet.facing_left,
+            frame,
+        };
         pets.push(PetInstance {
             pet,
             window: pet_window,
             images,
+            rendered,
         });
     }
 
@@ -148,29 +215,28 @@ fn run(count: usize) -> Result<(), String> {
 
     window::run_message_loop(|| {
         for instance in pets.iter_mut() {
-            instance.pet.advance_animation(instance.images.len());
-            instance.window.update(
-                instance.pet.x,
-                instance.pet.y,
-                &instance.images[instance.pet.frame],
-            )?;
+            let pet_width = instance.images.width as i32;
+            let pet_height = instance.images.height as i32;
+            instance.pet.advance(&available, pet_width, pet_height);
+            let state = instance.pet.state();
+            let frame_count = instance.images.frame_count(state);
+            instance.pet.update_frame(frame_count);
+            let key = RenderKey {
+                x: instance.pet.x,
+                y: instance.pet.y,
+                state,
+                facing_left: instance.pet.facing_left,
+                frame: instance.pet.frame,
+            };
+            if key != instance.rendered {
+                let image =
+                    instance
+                        .images
+                        .image(state, instance.pet.facing_left, instance.pet.frame);
+                instance.window.update(key.x, key.y, image)?;
+                instance.rendered = key;
+            }
         }
         Ok(())
     })
-}
-
-struct Lcg(u64);
-
-impl Lcg {
-    fn new(seed: u64) -> Self {
-        Self(seed | 1)
-    }
-
-    fn next_f64(&mut self) -> f64 {
-        self.0 = self
-            .0
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        ((self.0 >> 33) as f64) / (u32::MAX as f64)
-    }
 }

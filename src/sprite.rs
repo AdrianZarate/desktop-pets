@@ -1,3 +1,5 @@
+use crate::behavior::BehaviorState;
+
 pub const SPRITE_WIDTH: u32 = 32;
 pub const SPRITE_HEIGHT: u32 = 32;
 pub const SPRITE_SCALE: u32 = 3;
@@ -208,69 +210,168 @@ impl Canvas {
     }
 }
 
-pub fn frames_for(species: Species) -> Vec<Sprite> {
+pub fn frames_for(species: Species, state: BehaviorState) -> Vec<Sprite> {
     match species {
         // T6 draws the other species; T1 reuses the cat art for all of them.
         Species::Cat | Species::Dog | Species::Cow | Species::Horse | Species::Chicken => {
-            vec![draw_cat(false), draw_cat(true)]
+            cat_frames(state)
         }
     }
 }
 
-fn draw_cat(blink: bool) -> Sprite {
-    let mut canvas = Canvas::new(SPRITE_WIDTH, SPRITE_HEIGHT);
+fn cat_frames(state: BehaviorState) -> Vec<Sprite> {
+    match state {
+        BehaviorState::Idle => vec![draw_cat(false), draw_cat(true)],
+        BehaviorState::Walk => (0..4).map(draw_cat_walk).collect(),
+        BehaviorState::Sit => vec![draw_cat_sit(false), draw_cat_sit(true)],
+        BehaviorState::Sleep => vec![draw_cat_sleep(false), draw_cat_sleep(true)],
+    }
+}
 
-    // Tail curling up on the right (also makes the sprite asymmetric).
+fn draw_tail(canvas: &mut Canvas, dx: i32, dy: i32) {
     let tail_points = [(22, 25), (25, 23), (27, 20), (27, 17), (25, 14)];
     for &(x, y) in &tail_points {
-        canvas.fill_ellipse(x, y, 3, 3, OUTLINE);
+        canvas.fill_ellipse(x + dx, y + dy, 3, 3, OUTLINE);
     }
     for &(x, y) in &tail_points {
-        canvas.fill_ellipse(x, y, 2, 2, ORANGE_DARK);
+        canvas.fill_ellipse(x + dx, y + dy, 2, 2, ORANGE_DARK);
     }
-    canvas.fill_ellipse(25, 14, 1, 1, ORANGE_LIGHT);
+    canvas.fill_ellipse(25 + dx, 14 + dy, 1, 1, ORANGE_LIGHT);
+}
+
+fn draw_paw(canvas: &mut Canvas, x: i32, y: i32) {
+    canvas.fill_ellipse(x, y, 3, 2, OUTLINE);
+    canvas.fill_ellipse(x, y, 2, 1, CREAM);
+}
+
+fn draw_cat_head(canvas: &mut Canvas, cx: i32, cy: i32, blink: bool) {
+    // Ears (drawn before the head so its outline overlaps their base).
+    for ear_x in [cx - 7, cx + 7] {
+        canvas.fill_triangle_peak(ear_x, cy - 10, 8, 4, OUTLINE);
+        canvas.fill_triangle_peak(ear_x, cy - 9, 7, 3, ORANGE);
+        canvas.fill_ellipse(ear_x, cy - 5, 1, 2, PINK);
+    }
+
+    // Head.
+    canvas.fill_ellipse(cx, cy, 10, 8, OUTLINE);
+    canvas.fill_ellipse(cx, cy, 9, 7, ORANGE);
+    canvas.fill_ellipse(cx - 4, cy - 4, 3, 1, ORANGE_LIGHT);
+
+    // Muzzle.
+    canvas.fill_ellipse(cx, cy + 4, 4, 3, CREAM_SHADOW);
+    canvas.fill_ellipse(cx, cy + 4, 3, 2, CREAM);
+
+    // Eyes.
+    if blink {
+        canvas.fill_rect(cx - 6, cy, cx - 3, cy, EYE);
+        canvas.fill_rect(cx + 2, cy, cx + 5, cy, EYE);
+    } else {
+        canvas.fill_ellipse(cx - 4, cy - 1, 2, 2, EYE);
+        canvas.fill_ellipse(cx + 4, cy - 1, 2, 2, EYE);
+        canvas.set(cx - 5, cy - 2, HIGHLIGHT);
+        canvas.set(cx + 3, cy - 2, HIGHLIGHT);
+    }
+
+    // Nose and mouth.
+    canvas.fill_rect(cx - 1, cy + 2, cx, cy + 2, PINK);
+    canvas.fill_rect(cx - 1, cy + 4, cx + 1, cy + 4, EYE);
+}
+
+fn draw_cat(blink: bool) -> Sprite {
+    let mut canvas = Canvas::new(SPRITE_WIDTH, SPRITE_HEIGHT);
+    draw_tail(&mut canvas, 0, 0);
 
     // Body.
     canvas.fill_ellipse(16, 22, 8, 8, OUTLINE);
     canvas.fill_ellipse(16, 22, 7, 7, ORANGE);
     canvas.fill_ellipse(20, 24, 4, 5, ORANGE_DARK);
     canvas.fill_ellipse(16, 23, 4, 5, CREAM);
-    // Front paws.
     for paw_x in [12, 20] {
-        canvas.fill_ellipse(paw_x, 28, 3, 2, OUTLINE);
-        canvas.fill_ellipse(paw_x, 28, 2, 1, CREAM);
+        draw_paw(&mut canvas, paw_x, 28);
     }
 
-    // Ears (drawn before the head so its outline overlaps their base).
-    for ear_x in [9, 23] {
-        canvas.fill_triangle_peak(ear_x, 2, 8, 4, OUTLINE);
-        canvas.fill_triangle_peak(ear_x, 3, 7, 3, ORANGE);
-        canvas.fill_ellipse(ear_x, 7, 1, 2, PINK);
+    draw_cat_head(&mut canvas, 16, 12, blink);
+    canvas.into_sprite()
+}
+
+fn draw_cat_walk(phase: u32) -> Sprite {
+    let mut canvas = Canvas::new(SPRITE_WIDTH, SPRITE_HEIGHT);
+    let (bob, left_paw, right_paw): (i32, (i32, i32), (i32, i32)) = match phase % 4 {
+        0 => (0, (-1, 0), (2, -2)),
+        1 => (-1, (-2, -1), (1, 0)),
+        2 => (0, (1, -2), (-2, 0)),
+        _ => (-1, (2, -1), (-1, 0)),
+    };
+    draw_tail(&mut canvas, 0, bob);
+
+    let body_cy = 22 + bob;
+    canvas.fill_ellipse(16, body_cy, 8, 8, OUTLINE);
+    canvas.fill_ellipse(16, body_cy, 7, 7, ORANGE);
+    canvas.fill_ellipse(20, body_cy + 2, 4, 5, ORANGE_DARK);
+    canvas.fill_ellipse(16, body_cy + 1, 4, 5, CREAM);
+
+    // Front legs alternate lifting while the body bobs.
+    draw_paw(&mut canvas, 12 + left_paw.0, 28 + bob + left_paw.1);
+    draw_paw(&mut canvas, 20 + right_paw.0, 28 + bob + right_paw.1);
+
+    draw_cat_head(&mut canvas, 16, 12 + bob, false);
+    canvas.into_sprite()
+}
+
+fn draw_cat_sit(blink: bool) -> Sprite {
+    let mut canvas = Canvas::new(SPRITE_WIDTH, SPRITE_HEIGHT);
+
+    // Tail curled around the right side.
+    let tail_points = [(22, 27), (25, 26), (27, 23), (27, 20)];
+    for &(x, y) in &tail_points {
+        canvas.fill_ellipse(x, y, 3, 3, OUTLINE);
     }
-
-    // Head.
-    canvas.fill_ellipse(16, 12, 10, 8, OUTLINE);
-    canvas.fill_ellipse(16, 12, 9, 7, ORANGE);
-    canvas.fill_ellipse(12, 8, 3, 1, ORANGE_LIGHT);
-
-    // Muzzle.
-    canvas.fill_ellipse(16, 16, 4, 3, CREAM_SHADOW);
-    canvas.fill_ellipse(16, 16, 3, 2, CREAM);
-
-    // Eyes.
-    if blink {
-        canvas.fill_rect(10, 12, 13, 12, EYE);
-        canvas.fill_rect(18, 12, 21, 12, EYE);
-    } else {
-        canvas.fill_ellipse(12, 11, 2, 2, EYE);
-        canvas.fill_ellipse(20, 11, 2, 2, EYE);
-        canvas.set(11, 10, HIGHLIGHT);
-        canvas.set(19, 10, HIGHLIGHT);
+    for &(x, y) in &tail_points {
+        canvas.fill_ellipse(x, y, 2, 2, ORANGE_DARK);
     }
+    canvas.fill_ellipse(27, 20, 1, 1, ORANGE_LIGHT);
 
-    // Nose and mouth.
-    canvas.fill_rect(15, 14, 16, 14, PINK);
-    canvas.fill_rect(15, 16, 17, 16, EYE);
+    // Upright sitting body with tucked paws.
+    canvas.fill_ellipse(16, 23, 8, 7, OUTLINE);
+    canvas.fill_ellipse(16, 23, 7, 6, ORANGE);
+    canvas.fill_ellipse(19, 24, 4, 5, ORANGE_DARK);
+    canvas.fill_ellipse(16, 23, 4, 5, CREAM);
+    draw_paw(&mut canvas, 12, 28);
+    draw_paw(&mut canvas, 20, 28);
+
+    draw_cat_head(&mut canvas, 16, 11, blink);
+    canvas.into_sprite()
+}
+
+fn draw_cat_sleep(show_z: bool) -> Sprite {
+    let mut canvas = Canvas::new(SPRITE_WIDTH, SPRITE_HEIGHT);
+
+    // Tail curled around the bottom-right of the lying body.
+    let tail_points = [(24, 23), (27, 25), (26, 28), (22, 28)];
+    for &(x, y) in &tail_points {
+        canvas.fill_ellipse(x, y, 3, 3, OUTLINE);
+    }
+    for &(x, y) in &tail_points {
+        canvas.fill_ellipse(x, y, 2, 2, ORANGE_DARK);
+    }
+    canvas.fill_ellipse(27, 25, 1, 1, ORANGE_LIGHT);
+
+    // Curled body.
+    canvas.fill_ellipse(18, 24, 10, 6, OUTLINE);
+    canvas.fill_ellipse(18, 24, 9, 5, ORANGE);
+    canvas.fill_ellipse(22, 26, 5, 4, ORANGE_DARK);
+    canvas.fill_ellipse(15, 25, 5, 3, CREAM);
+
+    // Head resting on the body with closed eyes.
+    draw_cat_head(&mut canvas, 11, 20, true);
+
+    if show_z {
+        canvas.fill_ellipse(26, 7, 4, 4, OUTLINE);
+        canvas.fill_ellipse(26, 7, 3, 3, HIGHLIGHT);
+        canvas.fill_rect(24, 5, 27, 5, EYE);
+        canvas.fill_rect(25, 6, 26, 6, EYE);
+        canvas.fill_rect(24, 7, 27, 7, EYE);
+    }
 
     canvas.into_sprite()
 }
@@ -278,10 +379,6 @@ fn draw_cat(blink: bool) -> Sprite {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn cat_frames() -> Vec<Sprite> {
-        frames_for(Species::Cat)
-    }
 
     #[test]
     fn premultiply_math() {
@@ -304,8 +401,8 @@ mod tests {
     }
 
     #[test]
-    fn cat_frames_have_dimensions_and_transparency() {
-        let frames = cat_frames();
+    fn cat_idle_frames_have_dimensions_and_transparency() {
+        let frames = frames_for(Species::Cat, BehaviorState::Idle);
         assert!(frames.len() >= 2, "need at least two animation frames");
         let cat = &frames[0];
         assert_eq!((cat.width(), cat.height()), (32, 32));
@@ -317,8 +414,8 @@ mod tests {
     }
 
     #[test]
-    fn cat_has_blink_animation_frame() {
-        let frames = cat_frames();
+    fn cat_idle_has_blink_animation_frame() {
+        let frames = frames_for(Species::Cat, BehaviorState::Idle);
         assert_eq!(frames.len(), 2);
         assert_ne!(frames[0].pixels, frames[1].pixels);
         assert_eq!(frames[0].pixel(12, 10), EYE);
@@ -326,7 +423,7 @@ mod tests {
     }
 
     #[test]
-    fn every_species_has_drawable_frames() {
+    fn every_species_and_state_has_drawable_frames() {
         for species in [
             Species::Cat,
             Species::Dog,
@@ -334,17 +431,45 @@ mod tests {
             Species::Horse,
             Species::Chicken,
         ] {
-            let frames = frames_for(species);
-            assert!(frames.len() >= 2, "{species:?} needs two frames");
-            assert_eq!((frames[0].width(), frames[0].height()), (32, 32));
-            assert!(frames[0].pixels.iter().any(|p| p.a == 255));
-            assert!(frames[0].pixels.iter().any(|p| p.a == 0));
+            for state in BehaviorState::ALL {
+                let frames = frames_for(species, state);
+                assert!(!frames.is_empty(), "{species:?} needs frames for {state:?}");
+                for frame in &frames {
+                    assert_eq!((frame.width(), frame.height()), (32, 32));
+                    assert!(frame.pixels.iter().any(|p| p.a == 255));
+                    assert!(frame.pixels.iter().any(|p| p.a == 0));
+                }
+            }
         }
     }
 
     #[test]
+    fn cat_walk_has_leg_animation_frames() {
+        let frames = frames_for(Species::Cat, BehaviorState::Walk);
+        assert_eq!(frames.len(), 4);
+        for pair in frames.windows(2) {
+            assert_ne!(pair[0].pixels, pair[1].pixels);
+        }
+        assert_ne!(frames[0].pixels, frames[2].pixels);
+    }
+
+    #[test]
+    fn cat_sit_and_sleep_have_distinct_art() {
+        let idle = frames_for(Species::Cat, BehaviorState::Idle);
+        let sit = frames_for(Species::Cat, BehaviorState::Sit);
+        let sleep = frames_for(Species::Cat, BehaviorState::Sleep);
+        assert!(sit.len() >= 2);
+        assert_ne!(sit[0].pixels, sit[1].pixels);
+        assert!(sleep.len() >= 2);
+        assert_ne!(sleep[0].pixels, sleep[1].pixels);
+        assert_ne!(sit[0].pixels, idle[0].pixels);
+        assert_ne!(sleep[0].pixels, idle[0].pixels);
+        assert_ne!(sleep[0].pixels, sit[0].pixels);
+    }
+
+    #[test]
     fn flip_horizontal_mirrors_pixels() {
-        let cat = cat_frames().remove(0);
+        let cat = frames_for(Species::Cat, BehaviorState::Idle).remove(0);
         let flipped = cat.flip_horizontal();
         assert_eq!((flipped.width(), flipped.height()), (32, 32));
         for y in 0..cat.height() {
@@ -365,7 +490,7 @@ mod tests {
 
     #[test]
     fn render_scales_and_premultiplies_bgra() {
-        let cat = cat_frames().remove(0);
+        let cat = frames_for(Species::Cat, BehaviorState::Idle).remove(0);
         let image = cat.render_premultiplied_bgra(3);
         assert_eq!((image.width, image.height), (96, 96));
         assert_eq!(image.bgra.len(), 96 * 96 * 4);
