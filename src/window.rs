@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::ffi::c_void;
 use std::mem::size_of;
 
@@ -9,13 +10,58 @@ use windows::Win32::Graphics::Gdi::{
     HBITMAP, HDC, HGDIOBJ,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW,
     RegisterClassExW, ShowWindow, TranslateMessage, UpdateLayeredWindow, MSG, SW_SHOWNOACTIVATE,
-    ULW_ALPHA, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    ULW_ALPHA, WM_CAPTURECHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_TIMER,
+    WNDCLASSEXW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use crate::sprite::Image;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PetInputEvent {
+    Start {
+        hwnd: usize,
+        cursor_x: i32,
+        cursor_y: i32,
+    },
+    Move {
+        hwnd: usize,
+        cursor_x: i32,
+        cursor_y: i32,
+    },
+    End {
+        hwnd: usize,
+        cursor_x: i32,
+        cursor_y: i32,
+    },
+    Cancel {
+        hwnd: usize,
+    },
+}
+
+thread_local! {
+    static INPUT_EVENTS: RefCell<Vec<PetInputEvent>> = const { RefCell::new(Vec::new()) };
+}
+
+fn push_input_event(event: PetInputEvent) {
+    INPUT_EVENTS.with(|events| events.borrow_mut().push(event));
+}
+
+pub fn take_input_events() -> Vec<PetInputEvent> {
+    INPUT_EVENTS.with(|events| events.borrow_mut().drain(..).collect())
+}
+
+unsafe fn cursor_position() -> Option<(i32, i32)> {
+    let mut point = POINT::default();
+    if GetCursorPos(&mut point).is_ok() {
+        Some((point.x, point.y))
+    } else {
+        None
+    }
+}
 
 pub fn register_window_class() -> Result<(), String> {
     unsafe {
@@ -41,7 +87,54 @@ unsafe extern "system" fn def_window_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    DefWindowProcW(hwnd, msg, wparam, lparam)
+    let id = hwnd.0 as usize;
+    match msg {
+        WM_LBUTTONDOWN => {
+            // Layered windows with per-pixel alpha only receive this on an
+            // opaque pixel, so transparent clicks keep passing through.
+            let _ = SetCapture(hwnd);
+            if let Some((cursor_x, cursor_y)) = cursor_position() {
+                push_input_event(PetInputEvent::Start {
+                    hwnd: id,
+                    cursor_x,
+                    cursor_y,
+                });
+            }
+            LRESULT(0)
+        }
+        WM_MOUSEMOVE => {
+            if GetCapture() == hwnd {
+                if let Some((cursor_x, cursor_y)) = cursor_position() {
+                    push_input_event(PetInputEvent::Move {
+                        hwnd: id,
+                        cursor_x,
+                        cursor_y,
+                    });
+                }
+            }
+            LRESULT(0)
+        }
+        WM_LBUTTONUP => {
+            if GetCapture() == hwnd {
+                if let Some((cursor_x, cursor_y)) = cursor_position() {
+                    push_input_event(PetInputEvent::End {
+                        hwnd: id,
+                        cursor_x,
+                        cursor_y,
+                    });
+                }
+                let _ = ReleaseCapture();
+            }
+            LRESULT(0)
+        }
+        WM_CAPTURECHANGED => {
+            if lparam.0 == 0 {
+                push_input_event(PetInputEvent::Cancel { hwnd: id });
+            }
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
 }
 
 pub struct PetWindow {
@@ -128,6 +221,10 @@ impl PetWindow {
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             Ok(window)
         }
+    }
+
+    pub fn id(&self) -> usize {
+        self.hwnd.0 as usize
     }
 
     pub fn update(&self, x: i32, y: i32, image: &Image) -> Result<(), String> {

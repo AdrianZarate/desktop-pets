@@ -214,6 +214,45 @@ fn run(count: usize) -> Result<(), String> {
     }
 
     window::run_message_loop(|| {
+        for event in window::take_input_events() {
+            match event {
+                window::PetInputEvent::Start {
+                    hwnd,
+                    cursor_x,
+                    cursor_y,
+                } => {
+                    if let Some(instance) = pets.iter_mut().find(|i| i.window.id() == hwnd) {
+                        instance.pet.begin_drag(cursor_x, cursor_y);
+                    }
+                }
+                window::PetInputEvent::Move {
+                    hwnd,
+                    cursor_x,
+                    cursor_y,
+                } => {
+                    if let Some(instance) = pets.iter_mut().find(|i| i.window.id() == hwnd) {
+                        instance.pet.drag_to(cursor_x, cursor_y);
+                    }
+                }
+                window::PetInputEvent::End {
+                    hwnd,
+                    cursor_x,
+                    cursor_y,
+                } => {
+                    if let Some(instance) = pets.iter_mut().find(|i| i.window.id() == hwnd) {
+                        instance.pet.drag_to(cursor_x, cursor_y);
+                        let pet_width = instance.images.width as i32;
+                        instance.pet.release_drag(&available, pet_width);
+                    }
+                }
+                window::PetInputEvent::Cancel { hwnd } => {
+                    if let Some(instance) = pets.iter_mut().find(|i| i.window.id() == hwnd) {
+                        let pet_width = instance.images.width as i32;
+                        instance.pet.release_drag(&available, pet_width);
+                    }
+                }
+            }
+        }
         for instance in pets.iter_mut() {
             let pet_width = instance.images.width as i32;
             let pet_height = instance.images.height as i32;

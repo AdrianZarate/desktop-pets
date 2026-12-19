@@ -7,6 +7,8 @@ pub const BLINK_INTERVAL_TICKS: u32 = 90;
 pub const BLINK_DURATION_TICKS: u32 = 8;
 pub const SLEEP_ANIMATION_INTERVAL_TICKS: u32 = 24;
 pub const WALK_SPEED_PX_PER_TICK: i32 = 2;
+pub const GRAVITY_ACCEL: i32 = 2;
+pub const TERMINAL_VELOCITY: i32 = 30;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WalkStep {
@@ -16,9 +18,68 @@ pub struct WalkStep {
     pub turned: bool,
 }
 
-/// Advances one walking tick. The pet faces the direction of travel and snaps
-/// to the work-area bottom of the monitor under its center, turning around at
-/// gaps or desktop edges.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FallStep {
+    pub x: i32,
+    pub y: i32,
+    pub vy: i32,
+    pub landed: bool,
+}
+
+/// Advances one falling tick toward the work-area bottom `floor_y`.
+/// Velocity accelerates up to `TERMINAL_VELOCITY`; landing clamps exactly to
+/// `floor_y - pet_h` so a fall never overshoots the floor.
+pub fn step_fall(x: i32, y: i32, vy: i32, pet_h: i32, floor_y: i32) -> FallStep {
+    let resting_y = floor_y - pet_h;
+    if y >= resting_y {
+        return FallStep {
+            x,
+            y: resting_y,
+            vy: 0,
+            landed: true,
+        };
+    }
+    let next_vy = (vy.max(0) + GRAVITY_ACCEL).min(TERMINAL_VELOCITY);
+    let next_y = y + next_vy;
+    if next_y >= resting_y {
+        FallStep {
+            x,
+            y: resting_y,
+            vy: 0,
+            landed: true,
+        }
+    } else {
+        FallStep {
+            x,
+            y: next_y,
+            vy: next_vy,
+            landed: false,
+        }
+    }
+}
+
+/// Offset from the cursor to the pet's top-left at grab time.
+pub fn drag_offset(pet_x: i32, pet_y: i32, cursor_x: i32, cursor_y: i32) -> (i32, i32) {
+    (pet_x - cursor_x, pet_y - cursor_y)
+}
+
+/// Pet top-left while dragged, keeping the initial grab offset.
+pub fn dragged_position(cursor_x: i32, cursor_y: i32, offset: (i32, i32)) -> (i32, i32) {
+    (cursor_x + offset.0, cursor_y + offset.1)
+}
+
+/// Floor under the pet's horizontal center, clamping the center to the
+/// nearest monitor when it lies in a gap or outside the desktop. Returns the
+/// clamped pet-left and that monitor's work-area bottom.
+pub fn resolve_floor(monitors: &[MonitorInfo], x: i32, pet_w: i32) -> Option<(i32, i32)> {
+    let center_x = x + pet_w / 2;
+    monitors::nearest_floor(monitors, center_x).map(|(center, floor)| (center - pet_w / 2, floor))
+}
+
+/// Advances one walking tick. The pet faces the direction of travel, turns
+/// around at gaps or desktop edges, and snaps up onto a higher floor. Walking
+/// off a ledge onto a lower floor keeps the current y; the Pet then enters
+/// Falling instead of snapping down instantaneously.
 pub fn step_walk(
     monitors: &[MonitorInfo],
     x: i32,
@@ -31,12 +92,15 @@ pub fn step_walk(
     let proposed_x = x + direction * WALK_SPEED_PX_PER_TICK;
     let center_x = proposed_x + pet_w / 2;
     match monitors::floor_at_x(monitors, center_x) {
-        Some(floor) => WalkStep {
-            x: proposed_x,
-            y: floor - pet_h,
-            facing_left,
-            turned: false,
-        },
+        Some(floor) => {
+            let resting_y = floor - pet_h;
+            WalkStep {
+                x: proposed_x,
+                y: if resting_y < y { resting_y } else { y },
+                facing_left,
+                turned: false,
+            }
+        }
         None => WalkStep {
             x,
             y,
@@ -55,6 +119,8 @@ pub struct Pet {
     pub frame: usize,
     pub tick: u32,
     pub behavior: Behavior,
+    vy: i32,
+    drag_offset: (i32, i32),
 }
 
 impl Pet {
@@ -67,6 +133,8 @@ impl Pet {
             frame: 0,
             tick: 0,
             behavior: Behavior::new(behavior_seed),
+            vy: 0,
+            drag_offset: (0, 0),
         }
     }
 
@@ -74,14 +142,90 @@ impl Pet {
         self.behavior.state()
     }
 
+    /// Starts a mouse drag, preserving the cursor-to-pet grab offset.
+    pub fn begin_drag(&mut self, cursor_x: i32, cursor_y: i32) {
+        self.drag_offset = drag_offset(self.x, self.y, cursor_x, cursor_y);
+        self.vy = 0;
+        self.behavior.enter_dragged();
+    }
+
+    /// Moves the pet with the cursor while preserving the grab offset.
+    pub fn drag_to(&mut self, cursor_x: i32, cursor_y: i32) {
+        if self.behavior.state() != BehaviorState::Dragged {
+            return;
+        }
+        let (x, y) = dragged_position(cursor_x, cursor_y, self.drag_offset);
+        self.x = x;
+        self.y = y;
+    }
+
+    /// Drops a dragged pet: clamps its center to the nearest monitor when over
+    /// no monitor span, then enters Falling.
+    pub fn release_drag(&mut self, monitors: &[MonitorInfo], pet_w: i32) {
+        if self.behavior.state() != BehaviorState::Dragged {
+            return;
+        }
+        if let Some((clamped_x, _floor)) = resolve_floor(monitors, self.x, pet_w) {
+            self.x = clamped_x;
+        }
+        self.vy = 0;
+        self.behavior.enter_falling();
+    }
+
     pub fn advance(&mut self, monitors: &[MonitorInfo], pet_w: i32, pet_h: i32) {
         self.tick = self.tick.wrapping_add(1);
+        match self.behavior.state() {
+            BehaviorState::Dragged => {
+                // Behavior countdown pauses while held; frames still animate.
+                return;
+            }
+            BehaviorState::Falling => {
+                self.step_falling(monitors, pet_w, pet_h);
+                return;
+            }
+            _ => {}
+        }
+
+        // A pet positioned above its floor (spawn or external move) falls.
+        if self.is_above_floor(monitors, pet_w, pet_h) {
+            self.vy = 0;
+            self.behavior.enter_falling();
+            self.step_falling(monitors, pet_w, pet_h);
+            return;
+        }
+
         self.behavior.tick();
         if self.behavior.state() == BehaviorState::Walk {
             let step = step_walk(monitors, self.x, self.y, self.facing_left, pet_w, pet_h);
             self.x = step.x;
             self.y = step.y;
             self.facing_left = step.facing_left;
+            if self.is_above_floor(monitors, pet_w, pet_h) {
+                self.vy = 0;
+                self.behavior.enter_falling();
+            }
+        }
+    }
+
+    fn is_above_floor(&self, monitors: &[MonitorInfo], pet_w: i32, pet_h: i32) -> bool {
+        resolve_floor(monitors, self.x, pet_w)
+            .map(|(_x, floor)| self.y + pet_h < floor)
+            .unwrap_or(false)
+    }
+
+    fn step_falling(&mut self, monitors: &[MonitorInfo], pet_w: i32, pet_h: i32) {
+        let Some((clamped_x, floor)) = resolve_floor(monitors, self.x, pet_w) else {
+            self.vy = 0;
+            self.behavior.land();
+            return;
+        };
+        self.x = clamped_x;
+        let step = step_fall(self.x, self.y, self.vy, pet_h, floor);
+        self.x = step.x;
+        self.y = step.y;
+        self.vy = step.vy;
+        if step.landed {
+            self.behavior.land();
         }
     }
 
@@ -111,6 +255,8 @@ pub fn animation_frame(state: BehaviorState, tick: u32, frame_count: usize) -> u
         }
         BehaviorState::Walk => ((tick / ANIMATION_INTERVAL_TICKS) as usize) % frame_count,
         BehaviorState::Sleep => ((tick / SLEEP_ANIMATION_INTERVAL_TICKS) as usize) % frame_count,
+        BehaviorState::Dragged => ((tick / ANIMATION_INTERVAL_TICKS) as usize) % frame_count,
+        BehaviorState::Falling => ((tick / 4) as usize) % frame_count,
     }
 }
 
@@ -163,12 +309,21 @@ mod tests {
     }
 
     #[test]
+    fn animation_frame_covers_dragged_and_falling() {
+        for state in [BehaviorState::Dragged, BehaviorState::Falling] {
+            for tick in 0..200 {
+                assert!(animation_frame(state, tick, 2) < 2);
+            }
+        }
+    }
+
+    #[test]
     fn pet_starts_idle_and_keeps_position_until_walking() {
         let monitors = [monitor(0, 1920, 1040)];
-        let mut pet = Pet::new(10, 20, Species::Cat, 42, false);
+        let mut pet = Pet::new(10, 992, Species::Cat, 42, false);
         assert_eq!(
             (pet.x, pet.y, pet.species, pet.frame),
-            (10, 20, Species::Cat, 0)
+            (10, 992, Species::Cat, 0)
         );
         assert_eq!(pet.state(), BehaviorState::Idle);
         for _ in 0..=BLINK_INTERVAL_TICKS - BLINK_DURATION_TICKS {
@@ -176,7 +331,7 @@ mod tests {
             pet.update_frame(2);
         }
         assert_eq!(pet.frame, 1);
-        assert_eq!((pet.x, pet.y), (10, 20));
+        assert_eq!((pet.x, pet.y), (10, 992));
     }
 
     #[test]
@@ -194,9 +349,9 @@ mod tests {
     }
 
     #[test]
-    fn walk_moves_at_fixed_speed_and_snaps_to_floor() {
+    fn walk_moves_at_fixed_speed_on_flat_floor() {
         let monitors = [monitor(0, 1920, 1040)];
-        let right = step_walk(&monitors, 100, 500, false, 48, 48);
+        let right = step_walk(&monitors, 100, 992, false, 48, 48);
         assert_eq!(
             right,
             WalkStep {
@@ -261,21 +416,30 @@ mod tests {
     }
 
     #[test]
-    fn walk_snaps_to_floor_of_monitor_with_different_work_area() {
+    fn walk_does_not_snap_down_to_lower_floor_but_snaps_up_to_higher_floor() {
         let monitors = [monitor(0, 1000, 1000), monitor(1000, 2000, 1080)];
-        let crossing = step_walk(&monitors, 974, 952, false, 48, 48);
+        let lower = step_walk(&monitors, 974, 952, false, 48, 48);
         assert_eq!(
-            crossing,
+            lower,
             WalkStep {
                 x: 976,
-                y: 1032,
+                y: 952,
                 facing_left: false,
                 turned: false,
             }
         );
-        let already_right = step_walk(&monitors, 1200, 952, false, 48, 48);
-        assert_eq!(already_right.y, 1032);
-        assert_eq!(already_right.x, 1202);
+        let still_above = step_walk(&monitors, 1200, 952, false, 48, 48);
+        assert_eq!(still_above.y, 952);
+        let higher = step_walk(&monitors, 977, 1032, true, 48, 48);
+        assert_eq!(
+            higher,
+            WalkStep {
+                x: 975,
+                y: 952,
+                facing_left: true,
+                turned: false,
+            }
+        );
     }
 
     #[test]
@@ -301,5 +465,156 @@ mod tests {
                 turned: false,
             }
         );
+    }
+
+    #[test]
+    fn fall_accelerates_and_caps_at_terminal_velocity() {
+        let first = step_fall(10, 100, 0, 48, 5000);
+        assert_eq!(
+            first,
+            FallStep {
+                x: 10,
+                y: 100 + GRAVITY_ACCEL,
+                vy: GRAVITY_ACCEL,
+                landed: false,
+            }
+        );
+        let second = step_fall(10, first.y, first.vy, 48, 5000);
+        let expected_vy = (GRAVITY_ACCEL * 2).min(TERMINAL_VELOCITY);
+        assert_eq!(second.vy, expected_vy);
+        assert_eq!(second.y, first.y + expected_vy);
+        assert!(!second.landed);
+
+        let capped = step_fall(10, 100, TERMINAL_VELOCITY, 48, 5000);
+        assert_eq!(capped.vy, TERMINAL_VELOCITY);
+        assert_eq!(capped.y, 100 + TERMINAL_VELOCITY);
+        assert!(!capped.landed);
+    }
+
+    #[test]
+    fn fall_lands_exactly_on_floor_without_overshoot() {
+        let floor_y = 1040;
+        let pet_h = 48;
+        let resting_y = floor_y - pet_h;
+        let start_y = resting_y - 3;
+        let landed = step_fall(50, start_y, 20, pet_h, floor_y);
+        assert!(landed.landed);
+        assert_eq!(landed.y, resting_y);
+        assert_eq!(landed.y + pet_h, floor_y);
+        assert_eq!(landed.vy, 0);
+
+        let at_floor = step_fall(50, resting_y, 0, pet_h, floor_y);
+        assert!(at_floor.landed);
+        assert_eq!(at_floor.y, resting_y);
+        assert_eq!(at_floor.vy, 0);
+    }
+
+    #[test]
+    fn resolve_floor_picks_monitor_under_pet_and_clamps_outside_spans() {
+        let monitors = [monitor(0, 1000, 1000), monitor(1000, 2000, 1080)];
+        assert_eq!(resolve_floor(&monitors, 200, 48), Some((200, 1000)));
+        assert_eq!(resolve_floor(&monitors, 1500, 48), Some((1500, 1080)));
+        assert_eq!(resolve_floor(&monitors, 3000, 48), Some((1975, 1080)));
+        assert_eq!(resolve_floor(&monitors, -3000, 48), Some((-24, 1000)));
+    }
+
+    #[test]
+    fn drag_keeps_grab_offset_and_pauses_behavior_timer() {
+        let monitors = [monitor(0, 1920, 1040)];
+        let mut pet = Pet::new(100, 992, Species::Cat, 42, false);
+        pet.advance(&monitors, 48, 48);
+        let offset = drag_offset(pet.x, pet.y, 110, 1000);
+        assert_eq!(offset, (-10, -8));
+        assert_eq!(dragged_position(200, 500, offset), (190, 492));
+
+        pet.begin_drag(110, 1000);
+        assert_eq!(pet.state(), BehaviorState::Dragged);
+        let remaining = pet.behavior.ticks_remaining();
+        pet.drag_to(200, 500);
+        assert_eq!((pet.x, pet.y), (190, 492));
+        for _ in 0..50 {
+            pet.advance(&monitors, 48, 48);
+        }
+        assert_eq!(pet.state(), BehaviorState::Dragged);
+        assert_eq!((pet.x, pet.y), (190, 492));
+        assert_eq!(pet.behavior.ticks_remaining(), remaining);
+    }
+
+    #[test]
+    fn drag_release_falls_to_floor_and_returns_to_idle() {
+        let monitors = [monitor(0, 1920, 1040)];
+        let mut pet = Pet::new(100, 992, Species::Cat, 42, false);
+        pet.begin_drag(100, 992);
+        pet.drag_to(500, 400);
+        pet.release_drag(&monitors, 48);
+        assert_eq!(pet.state(), BehaviorState::Falling);
+        assert_eq!(pet.x, 500);
+        for _ in 0..200 {
+            pet.advance(&monitors, 48, 48);
+            if pet.state() == BehaviorState::Idle {
+                break;
+            }
+        }
+        assert_eq!(pet.state(), BehaviorState::Idle);
+        assert_eq!(pet.y + 48, 1040);
+        assert_eq!(pet.vy, 0);
+    }
+
+    #[test]
+    fn release_outside_monitors_clamps_to_nearest_monitor_floor() {
+        let monitors = [monitor(0, 1000, 1000), monitor(1000, 2000, 1080)];
+        let mut pet = Pet::new(2500, 200, Species::Cat, 42, false);
+        pet.begin_drag(2500, 200);
+        pet.release_drag(&monitors, 48);
+        assert_eq!(pet.state(), BehaviorState::Falling);
+        assert_eq!(pet.x, 1975);
+        for _ in 0..200 {
+            pet.advance(&monitors, 48, 48);
+            if pet.state() == BehaviorState::Idle {
+                break;
+            }
+        }
+        assert_eq!(pet.state(), BehaviorState::Idle);
+        assert_eq!(pet.y + 48, 1080);
+    }
+
+    #[test]
+    fn pet_spawned_above_floor_falls_to_floor() {
+        let monitors = [monitor(0, 1920, 1040)];
+        let mut pet = Pet::new(500, 200, Species::Cat, 42, false);
+        pet.advance(&monitors, 48, 48);
+        assert_eq!(pet.state(), BehaviorState::Falling);
+        assert!(pet.y > 200);
+        for _ in 0..200 {
+            pet.advance(&monitors, 48, 48);
+            if pet.state() == BehaviorState::Idle {
+                break;
+            }
+        }
+        assert_eq!(pet.state(), BehaviorState::Idle);
+        assert_eq!(pet.y + 48, 1040);
+    }
+
+    #[test]
+    fn walking_off_a_ledge_enters_falling() {
+        let monitors = [monitor(0, 1000, 1000), monitor(1000, 2000, 1080)];
+        let mut pet = Pet::new(973, 952, Species::Cat, 42, false);
+        let mut fell = false;
+        for _ in 0..140 {
+            pet.advance(&monitors, 48, 48);
+            if pet.state() == BehaviorState::Falling {
+                fell = true;
+                break;
+            }
+        }
+        assert!(fell, "walking over a lower floor must start falling");
+        for _ in 0..200 {
+            pet.advance(&monitors, 48, 48);
+            if pet.state() == BehaviorState::Idle {
+                break;
+            }
+        }
+        assert_eq!(pet.state(), BehaviorState::Idle);
+        assert_eq!(pet.y + 48, 1080);
     }
 }

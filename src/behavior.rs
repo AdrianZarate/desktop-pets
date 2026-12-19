@@ -4,14 +4,18 @@ pub enum BehaviorState {
     Walk,
     Sit,
     Sleep,
+    Dragged,
+    Falling,
 }
 
 impl BehaviorState {
-    pub const ALL: [BehaviorState; 4] = [
+    pub const ALL: [BehaviorState; 6] = [
         BehaviorState::Idle,
         BehaviorState::Walk,
         BehaviorState::Sit,
         BehaviorState::Sleep,
+        BehaviorState::Dragged,
+        BehaviorState::Falling,
     ];
 
     pub fn index(self) -> usize {
@@ -20,6 +24,8 @@ impl BehaviorState {
             BehaviorState::Walk => 1,
             BehaviorState::Sit => 2,
             BehaviorState::Sleep => 3,
+            BehaviorState::Dragged => 4,
+            BehaviorState::Falling => 5,
         }
     }
 
@@ -29,6 +35,7 @@ impl BehaviorState {
             BehaviorState::Walk => (60, 180),
             BehaviorState::Sit => (45, 120),
             BehaviorState::Sleep => (120, 300),
+            BehaviorState::Dragged | BehaviorState::Falling => (0, 0),
         }
     }
 }
@@ -95,7 +102,27 @@ impl Behavior {
         self.ticks_left
     }
 
+    /// Enters the mouse-drag state; the behavior countdown pauses until landing.
+    pub fn enter_dragged(&mut self) {
+        self.state = BehaviorState::Dragged;
+    }
+
+    /// Enters gravity-driven falling; the behavior countdown stays paused.
+    pub fn enter_falling(&mut self) {
+        self.state = BehaviorState::Falling;
+    }
+
+    /// Lands from falling and starts a fresh Idle duration.
+    pub fn land(&mut self) {
+        self.state = BehaviorState::Idle;
+        self.ticks_left = pick_duration(BehaviorState::Idle, &mut self.rng);
+    }
+
     pub fn tick(&mut self) -> Option<BehaviorState> {
+        // Dragged and Falling are driven by mouse/gravity input, not by time.
+        if matches!(self.state, BehaviorState::Dragged | BehaviorState::Falling) {
+            return None;
+        }
         self.ticks_left -= 1;
         if self.ticks_left > 0 {
             return None;
@@ -126,6 +153,7 @@ fn choose_next(from: BehaviorState, rng: &mut Xorshift64) -> BehaviorState {
             (BehaviorState::Sleep, 30),
         ],
         BehaviorState::Sleep => &[(BehaviorState::Idle, 100)],
+        BehaviorState::Dragged | BehaviorState::Falling => &[(BehaviorState::Idle, 100)],
     };
     let total: u32 = table.iter().map(|(_, weight)| weight).sum();
     let mut roll = rng.gen_range(0, total - 1);
@@ -204,6 +232,7 @@ mod tests {
             BehaviorState::Walk => (60, 180),
             BehaviorState::Sit => (45, 120),
             BehaviorState::Sleep => (120, 300),
+            BehaviorState::Dragged | BehaviorState::Falling => (0, 0),
         }
     }
 
@@ -241,21 +270,48 @@ mod tests {
     #[test]
     fn reaches_every_state_and_walks_most_over_time() {
         let mut behavior = Behavior::new(7);
-        let mut counts = [0u32; 4];
+        let mut counts = [0u32; 6];
         for _ in 0..100_000 {
             behavior.tick();
-            let index = match behavior.state() {
-                BehaviorState::Idle => 0,
-                BehaviorState::Walk => 1,
-                BehaviorState::Sit => 2,
-                BehaviorState::Sleep => 3,
-            };
-            counts[index] += 1;
+            counts[behavior.state().index()] += 1;
         }
-        assert!(counts.iter().all(|&count| count > 0), "{counts:?}");
+        assert!(counts[..4].iter().all(|&count| count > 0), "{counts:?}");
+        assert_eq!(counts[4], 0, "dragged is input-driven");
+        assert_eq!(counts[5], 0, "falling is physics-driven");
         assert!(
             counts[1] > counts[0] && counts[1] > counts[2] && counts[1] > counts[3],
             "walk should be the most common state: {counts:?}"
         );
+    }
+
+    #[test]
+    fn dragged_pauses_timer_and_transitions_through_falling_to_idle() {
+        let mut behavior = Behavior::new(42);
+        for _ in 0..10 {
+            behavior.tick();
+        }
+        let remaining = behavior.ticks_remaining();
+
+        behavior.enter_dragged();
+        assert_eq!(behavior.state(), BehaviorState::Dragged);
+        for _ in 0..100 {
+            assert_eq!(behavior.tick(), None);
+        }
+        assert_eq!(behavior.state(), BehaviorState::Dragged);
+        assert_eq!(behavior.ticks_remaining(), remaining);
+
+        behavior.enter_falling();
+        assert_eq!(behavior.state(), BehaviorState::Falling);
+        assert_eq!(behavior.tick(), None);
+        assert_eq!(behavior.state(), BehaviorState::Falling);
+        assert_eq!(behavior.ticks_remaining(), remaining);
+
+        behavior.land();
+        assert_eq!(behavior.state(), BehaviorState::Idle);
+        let (min, max) = duration_range(BehaviorState::Idle);
+        assert!((min..=max).contains(&behavior.ticks_remaining()));
+        let fresh = behavior.ticks_remaining();
+        assert_eq!(behavior.tick(), None);
+        assert_eq!(behavior.ticks_remaining(), fresh - 1);
     }
 }

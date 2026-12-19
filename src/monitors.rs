@@ -102,6 +102,30 @@ pub fn floor_at_x(monitors: &[MonitorInfo], center_x: i32) -> Option<i32> {
         .map(|m| m.work.bottom)
 }
 
+/// Horizontal span nearest to `center_x` and that monitor's work-area bottom.
+/// If `center_x` is already inside a monitor span this is exactly `floor_at_x`;
+/// otherwise it clamps to the nearest monitor (gaps and past-desktop releases).
+pub fn nearest_floor(monitors: &[MonitorInfo], center_x: i32) -> Option<(i32, i32)> {
+    if let Some(floor) = floor_at_x(monitors, center_x) {
+        return Some((center_x, floor));
+    }
+    monitors
+        .iter()
+        .enumerate()
+        .min_by_key(|(index, m)| {
+            let distance = if center_x < m.monitor.left {
+                m.monitor.left - center_x
+            } else {
+                center_x - (m.monitor.right - 1)
+            };
+            (distance, *index)
+        })
+        .map(|(_, m)| {
+            let clamped = center_x.clamp(m.monitor.left, m.monitor.right - 1);
+            (clamped, m.work.bottom)
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -163,5 +187,18 @@ mod tests {
         assert_eq!(floor_at_x(&monitors, 1050), None);
         assert_eq!(floor_at_x(&monitors, 1099), None);
         assert_eq!(floor_at_x(&monitors, 1100), Some(1000));
+    }
+
+    #[test]
+    fn nearest_floor_uses_covering_monitor_and_clamps_outside_spans() {
+        let monitors = [monitor(0, 1000, 1000), monitor(1000, 2000, 1080)];
+        assert_eq!(nearest_floor(&monitors, 500), Some((500, 1000)));
+        assert_eq!(nearest_floor(&monitors, 1500), Some((1500, 1080)));
+        assert_eq!(nearest_floor(&monitors, -120), Some((0, 1000)));
+        assert_eq!(nearest_floor(&monitors, 2600), Some((1999, 1080)));
+
+        let gap = [monitor(0, 1000, 1000), monitor(1100, 2000, 1080)];
+        assert_eq!(nearest_floor(&gap, 1020), Some((999, 1000)));
+        assert_eq!(nearest_floor(&gap, 1050), Some((1100, 1080)));
     }
 }

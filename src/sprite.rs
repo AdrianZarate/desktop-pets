@@ -225,6 +225,8 @@ fn cat_frames(state: BehaviorState) -> Vec<Sprite> {
         BehaviorState::Walk => (0..4).map(draw_cat_walk).collect(),
         BehaviorState::Sit => vec![draw_cat_sit(false), draw_cat_sit(true)],
         BehaviorState::Sleep => vec![draw_cat_sleep(false), draw_cat_sleep(true)],
+        BehaviorState::Dragged => vec![draw_cat_dragged(false), draw_cat_dragged(true)],
+        BehaviorState::Falling => (0..2).map(draw_cat_falling).collect(),
     }
 }
 
@@ -376,6 +378,62 @@ fn draw_cat_sleep(show_z: bool) -> Sprite {
     canvas.into_sprite()
 }
 
+fn draw_cat_dragged(sway: bool) -> Sprite {
+    let mut canvas = Canvas::new(SPRITE_WIDTH, SPRITE_HEIGHT);
+    let dx = if sway { 1 } else { -1 };
+
+    // Tail hanging and swaying behind the dangling body.
+    let tail_points = [(22, 20), (26, 22), (28, 25), (27, 28)];
+    for &(x, y) in &tail_points {
+        canvas.fill_ellipse(x + dx, y, 3, 3, OUTLINE);
+    }
+    for &(x, y) in &tail_points {
+        canvas.fill_ellipse(x + dx, y, 2, 2, ORANGE_DARK);
+    }
+    canvas.fill_ellipse(27 + dx, 28, 1, 1, ORANGE_LIGHT);
+
+    // Stretched dangling body with paws hanging loosely.
+    canvas.fill_ellipse(16, 19, 7, 9, OUTLINE);
+    canvas.fill_ellipse(16, 19, 6, 8, ORANGE);
+    canvas.fill_ellipse(19, 21, 3, 6, ORANGE_DARK);
+    canvas.fill_ellipse(16, 19, 3, 6, CREAM);
+    draw_paw(&mut canvas, 12 + dx, 29);
+    draw_paw(&mut canvas, 20 + dx, 29);
+
+    // Head tilted up toward the cursor holding the pet.
+    draw_cat_head(&mut canvas, 16, 9, false);
+    canvas.into_sprite()
+}
+
+fn draw_cat_falling(phase: u32) -> Sprite {
+    let mut canvas = Canvas::new(SPRITE_WIDTH, SPRITE_HEIGHT);
+    let (left_paw, right_paw): ((i32, i32), (i32, i32)) = match phase % 2 {
+        0 => ((10, 24), (22, 26)),
+        _ => ((11, 26), (21, 24)),
+    };
+
+    // Tail streaming upward while falling.
+    let tail_points = [(22, 22), (25, 19), (27, 15), (27, 12)];
+    for &(x, y) in &tail_points {
+        canvas.fill_ellipse(x, y, 3, 3, OUTLINE);
+    }
+    for &(x, y) in &tail_points {
+        canvas.fill_ellipse(x, y, 2, 2, ORANGE_DARK);
+    }
+    canvas.fill_ellipse(27, 12, 1, 1, ORANGE_LIGHT);
+
+    // Body tumbling with splayed legs.
+    canvas.fill_ellipse(16, 20, 8, 8, OUTLINE);
+    canvas.fill_ellipse(16, 20, 7, 7, ORANGE);
+    canvas.fill_ellipse(20, 22, 4, 5, ORANGE_DARK);
+    canvas.fill_ellipse(16, 21, 4, 5, CREAM);
+    draw_paw(&mut canvas, left_paw.0, left_paw.1);
+    draw_paw(&mut canvas, right_paw.0, right_paw.1);
+
+    draw_cat_head(&mut canvas, 16, 11, false);
+    canvas.into_sprite()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -465,6 +523,19 @@ mod tests {
         assert_ne!(sit[0].pixels, idle[0].pixels);
         assert_ne!(sleep[0].pixels, idle[0].pixels);
         assert_ne!(sleep[0].pixels, sit[0].pixels);
+    }
+
+    #[test]
+    fn cat_dragged_and_falling_have_drawable_frames() {
+        for state in [BehaviorState::Dragged, BehaviorState::Falling] {
+            let frames = frames_for(Species::Cat, state);
+            assert!(frames.len() >= 1, "{state:?} needs frames");
+            for frame in &frames {
+                assert_eq!((frame.width(), frame.height()), (32, 32));
+                assert!(frame.pixels.iter().any(|p| p.a == 255));
+                assert!(frame.pixels.iter().any(|p| p.a == 0));
+            }
+        }
     }
 
     #[test]
