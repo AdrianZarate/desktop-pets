@@ -4,8 +4,7 @@ pub const SPRITE_WIDTH: u32 = 32;
 pub const SPRITE_HEIGHT: u32 = 32;
 pub const SPRITE_SCALE: u32 = 3;
 
-// T6 draws the other species and adds selection UI (CLI/tray).
-#[allow(dead_code)]
+// T6 draws the other species; T7 selects pet counts per species.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Species {
     #[default]
@@ -14,6 +13,36 @@ pub enum Species {
     Cow,
     Horse,
     Chicken,
+}
+
+impl Species {
+    pub const ALL: [Species; 5] = [
+        Species::Cat,
+        Species::Dog,
+        Species::Cow,
+        Species::Horse,
+        Species::Chicken,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Species::Cat => "Cat",
+            Species::Dog => "Dog",
+            Species::Cow => "Cow",
+            Species::Horse => "Horse",
+            Species::Chicken => "Chicken",
+        }
+    }
+
+    pub fn index(self) -> usize {
+        match self {
+            Species::Cat => 0,
+            Species::Dog => 1,
+            Species::Cow => 2,
+            Species::Horse => 3,
+            Species::Chicken => 4,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

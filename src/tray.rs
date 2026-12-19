@@ -16,10 +16,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
     DestroyMenu, DestroyWindow, GetCursorPos, PostMessageW, RegisterClassExW,
     RegisterWindowMessageW, SetForegroundWindow, TrackPopupMenu, HICON, HMENU, ICONINFO, MF_STRING,
-    TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_CONTEXTMENU, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP,
-    WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
+    TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_CONTEXTMENU, WM_COPYDATA, WM_LBUTTONUP, WM_NULL,
+    WM_RBUTTONUP, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
 };
 
+use crate::ipc::{self, BridgeMessage};
 use crate::sprite::Sprite;
 
 pub const TRAY_TOOLTIP: &str = "Mascota virtual";
@@ -98,6 +99,7 @@ struct TrayRuntime {
 thread_local! {
     static RUNTIME: RefCell<Option<TrayRuntime>> = const { RefCell::new(None) };
     static COMMANDS: RefCell<Vec<TrayCommand>> = const { RefCell::new(Vec::new()) };
+    static BRIDGE_MESSAGES: RefCell<Vec<BridgeMessage>> = const { RefCell::new(Vec::new()) };
     static TASKBAR_CREATED_MESSAGE: Cell<u32> = const { Cell::new(0) };
 }
 
@@ -107,6 +109,10 @@ fn push_command(command: TrayCommand) {
 
 pub fn take_commands() -> Vec<TrayCommand> {
     COMMANDS.with(|commands| commands.borrow_mut().drain(..).collect())
+}
+
+pub fn take_bridge_messages() -> Vec<BridgeMessage> {
+    BRIDGE_MESSAGES.with(|messages| messages.borrow_mut().drain(..).collect())
 }
 
 fn wide_null(text: &str) -> Vec<u16> {
@@ -150,6 +156,14 @@ unsafe extern "system" fn tray_window_proc(
     let taskbar_created = TASKBAR_CREATED_MESSAGE.with(|m| m.get());
     if taskbar_created != 0 && msg == taskbar_created {
         readd_icon();
+        return LRESULT(0);
+    }
+
+    if msg == WM_COPYDATA {
+        if let Some(message) = unsafe { ipc::decode_copy_data(wparam, lparam) } {
+            BRIDGE_MESSAGES.with(|messages| messages.borrow_mut().push(message));
+            return LRESULT(1);
+        }
         return LRESULT(0);
     }
 

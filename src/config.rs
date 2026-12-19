@@ -1,0 +1,498 @@
+use std::ffi::OsStr;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::sprite::Species;
+
+pub const MAX_PER_SPECIES: usize = 10;
+pub const MAX_TOTAL: usize = 32;
+pub const CONFIG_DIR_NAME: &str = "mascota-virtual";
+pub const CONFIG_FILE_NAME: &str = "config.json";
+pub const CONFIG_DIR_ENV: &str = "MASCOTA_VIRTUAL_CONFIG_DIR";
+const TEMP_FILE_NAME: &str = "config.json.tmp";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Selection {
+    #[serde(default)]
+    pub cat: usize,
+    #[serde(default)]
+    pub dog: usize,
+    #[serde(default)]
+    pub cow: usize,
+    #[serde(default)]
+    pub horse: usize,
+    #[serde(default)]
+    pub chicken: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct SelectionDiff {
+    pub remove: [usize; 5],
+    pub spawn: [usize; 5],
+}
+
+impl Default for Selection {
+    fn default() -> Self {
+        Self {
+            cat: 1,
+            dog: 0,
+            cow: 0,
+            horse: 0,
+            chicken: 0,
+        }
+    }
+}
+
+impl Selection {
+    pub fn count(&self, species: Species) -> usize {
+        match species {
+            Species::Cat => self.cat,
+            Species::Dog => self.dog,
+            Species::Cow => self.cow,
+            Species::Horse => self.horse,
+            Species::Chicken => self.chicken,
+        }
+    }
+
+    fn set_count(&mut self, species: Species, value: usize) {
+        match species {
+            Species::Cat => self.cat = value,
+            Species::Dog => self.dog = value,
+            Species::Cow => self.cow = value,
+            Species::Horse => self.horse = value,
+            Species::Chicken => self.chicken = value,
+        }
+    }
+
+    pub fn total(&self) -> usize {
+        self.cat + self.dog + self.cow + self.horse + self.chicken
+    }
+
+    pub fn can_add(&self, species: Species) -> bool {
+        self.count(species) < MAX_PER_SPECIES && self.total() < MAX_TOTAL
+    }
+
+    pub fn add(&mut self, species: Species) -> bool {
+        if !self.can_add(species) {
+            return false;
+        }
+        let count = self.count(species);
+        self.set_count(species, count + 1);
+        true
+    }
+
+    pub fn remove(&mut self, species: Species) -> bool {
+        let count = self.count(species);
+        if count == 0 {
+            return false;
+        }
+        self.set_count(species, count - 1);
+        true
+    }
+
+    pub fn sanitized(mut self) -> Self {
+        for species in Species::ALL {
+            let count = self.count(species).min(MAX_PER_SPECIES);
+            self.set_count(species, count);
+        }
+        let mut excess = self.total().saturating_sub(MAX_TOTAL);
+        for species in Species::ALL.iter().rev() {
+            if excess == 0 {
+                break;
+            }
+            let count = self.count(*species);
+            let remove = count.min(excess);
+            self.set_count(*species, count - remove);
+            excess -= remove;
+        }
+        self
+    }
+
+    pub fn species_list(&self) -> Vec<Species> {
+        let mut pets = Vec::with_capacity(self.total());
+        for species in Species::ALL {
+            for _ in 0..self.count(species) {
+                pets.push(species);
+            }
+        }
+        pets
+    }
+}
+
+pub fn resolve_config_dir(
+    env_override: Option<&OsStr>,
+    appdata: Option<&OsStr>,
+) -> Option<PathBuf> {
+    if let Some(dir) = env_override.filter(|value| !value.is_empty()) {
+        return Some(PathBuf::from(dir));
+    }
+    appdata
+        .filter(|value| !value.is_empty())
+        .map(|base| PathBuf::from(base).join(CONFIG_DIR_NAME))
+}
+
+pub fn config_dir() -> Option<PathBuf> {
+    resolve_config_dir(
+        std::env::var_os(CONFIG_DIR_ENV).as_deref(),
+        std::env::var_os("APPDATA").as_deref(),
+    )
+}
+
+pub fn load_from_dir(dir: &Path) -> Selection {
+    let path = dir.join(CONFIG_FILE_NAME);
+    let Ok(text) = fs::read_to_string(path) else {
+        return Selection::default();
+    };
+    let Ok(parsed) = serde_json::from_str::<Selection>(&text) else {
+        return Selection::default();
+    };
+    parsed.sanitized()
+}
+
+pub fn save_to_dir(dir: &Path, selection: &Selection) -> Result<(), String> {
+    let selection = selection.sanitized();
+    fs::create_dir_all(dir).map_err(|error| format!("create config dir failed: {error}"))?;
+    let json = serde_json::to_vec_pretty(&selection)
+        .map_err(|error| format!("serialize config failed: {error}"))?;
+    let temp_path = dir.join(TEMP_FILE_NAME);
+    fs::write(&temp_path, json).map_err(|error| format!("write config failed: {error}"))?;
+    fs::rename(&temp_path, dir.join(CONFIG_FILE_NAME))
+        .map_err(|error| format!("replace config failed: {error}"))?;
+    Ok(())
+}
+
+pub fn load_selection() -> Selection {
+    match config_dir() {
+        Some(dir) => load_from_dir(&dir),
+        None => Selection::default(),
+    }
+}
+
+pub fn save_selection(selection: &Selection) -> Result<(), String> {
+    let dir = config_dir().ok_or_else(|| "cannot determine config directory".to_string())?;
+    save_to_dir(&dir, selection)
+}
+
+pub fn diff_selection(current: &[Species], desired: &Selection) -> SelectionDiff {
+    let mut current_counts = [0usize; 5];
+    for species in current {
+        current_counts[species.index()] += 1;
+    }
+    let mut diff = SelectionDiff::default();
+    for species in Species::ALL {
+        let index = species.index();
+        let have = current_counts[index];
+        let want = desired.count(species);
+        diff.remove[index] = have.saturating_sub(want);
+        diff.spawn[index] = want.saturating_sub(have);
+    }
+    diff
+}
+
+pub fn removal_indices(current: &[Species], desired: &Selection) -> Vec<usize> {
+    let mut kept = [0usize; 5];
+    let mut indices = Vec::new();
+    for (index, species) in current.iter().enumerate() {
+        let slot = species.index();
+        if kept[slot] < desired.count(*species) {
+            kept[slot] += 1;
+        } else {
+            indices.push(index);
+        }
+    }
+    indices
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::Path;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!(
+                "mascota-virtual-{label}-{}-{nanos}-{seq}",
+                std::process::id()
+            ));
+            fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn default_selection_is_one_cat() {
+        let selection = Selection::default();
+        assert_eq!(selection.cat, 1);
+        assert_eq!(selection.dog, 0);
+        assert_eq!(selection.cow, 0);
+        assert_eq!(selection.horse, 0);
+        assert_eq!(selection.chicken, 0);
+        assert_eq!(selection.total(), 1);
+    }
+
+    #[test]
+    fn selection_round_trips_through_json() {
+        let selection = Selection {
+            cat: 2,
+            dog: 1,
+            cow: 0,
+            horse: 3,
+            chicken: 4,
+        };
+        let json = serde_json::to_string(&selection).unwrap();
+        let decoded: Selection = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded, selection);
+        assert!(json.contains("\"cat\":2"));
+    }
+
+    #[test]
+    fn missing_config_falls_back_to_default() {
+        let temp = TempDir::new("missing");
+        assert_eq!(load_from_dir(temp.path()), Selection::default());
+    }
+
+    #[test]
+    fn corrupt_config_falls_back_to_default() {
+        let temp = TempDir::new("corrupt");
+        fs::write(temp.path().join(CONFIG_FILE_NAME), "{not valid json").unwrap();
+        assert_eq!(load_from_dir(temp.path()), Selection::default());
+
+        fs::write(temp.path().join(CONFIG_FILE_NAME), r#"{"cat":"many"}"#).unwrap();
+        assert_eq!(load_from_dir(temp.path()), Selection::default());
+    }
+
+    #[test]
+    fn loaded_selection_is_clamped() {
+        let temp = TempDir::new("clampload");
+        fs::write(
+            temp.path().join(CONFIG_FILE_NAME),
+            r#"{"cat":99,"dog":99,"cow":99,"horse":99,"chicken":99}"#,
+        )
+        .unwrap();
+        let loaded = load_from_dir(temp.path());
+        assert_eq!(
+            loaded,
+            Selection {
+                cat: 10,
+                dog: 10,
+                cow: 10,
+                horse: 2,
+                chicken: 0,
+            }
+        );
+    }
+
+    #[test]
+    fn save_creates_dir_and_replaces_atomically() {
+        let temp = TempDir::new("save");
+        let dir = temp.path().join("nested").join("mascota-virtual");
+        let first = Selection {
+            cat: 2,
+            dog: 1,
+            cow: 0,
+            horse: 0,
+            chicken: 0,
+        };
+        save_to_dir(&dir, &first).unwrap();
+        assert_eq!(load_from_dir(&dir), first);
+        let entries = dir_entries(&dir);
+        assert_eq!(entries, vec![CONFIG_FILE_NAME.to_string()]);
+
+        let second = Selection {
+            cat: 0,
+            dog: 3,
+            cow: 0,
+            horse: 0,
+            chicken: 1,
+        };
+        save_to_dir(&dir, &second).unwrap();
+        assert_eq!(load_from_dir(&dir), second);
+        let entries = dir_entries(&dir);
+        assert_eq!(entries, vec![CONFIG_FILE_NAME.to_string()]);
+    }
+
+    fn dir_entries(dir: &Path) -> Vec<String> {
+        fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn counters_clamp_per_species_and_total() {
+        let mut selection = Selection {
+            cat: 0,
+            dog: 0,
+            cow: 0,
+            horse: 0,
+            chicken: 0,
+        };
+        for _ in 0..10 {
+            assert!(selection.add(Species::Cat));
+        }
+        assert_eq!(selection.count(Species::Cat), 10);
+        assert!(!selection.add(Species::Cat));
+        assert!(!selection.can_add(Species::Cat));
+        assert_eq!(selection.count(Species::Cat), 10);
+
+        assert!(selection.remove(Species::Cat));
+        assert_eq!(selection.count(Species::Cat), 9);
+        assert!(selection.add(Species::Cat));
+
+        for _ in 0..10 {
+            selection.add(Species::Dog);
+        }
+        for _ in 0..10 {
+            selection.add(Species::Cow);
+        }
+        selection.add(Species::Horse);
+        selection.add(Species::Horse);
+        assert_eq!(selection.total(), 32);
+        assert!(!selection.add(Species::Horse));
+        assert!(!selection.add(Species::Chicken));
+        assert!(!selection.can_add(Species::Chicken));
+
+        assert!(selection.remove(Species::Cat));
+        assert!(selection.add(Species::Chicken));
+        assert_eq!(selection.total(), 32);
+
+        let mut empty = Selection {
+            cat: 0,
+            dog: 0,
+            cow: 0,
+            horse: 0,
+            chicken: 0,
+        };
+        assert!(!empty.remove(Species::Cat));
+        assert_eq!(empty.count(Species::Cat), 0);
+    }
+
+    #[test]
+    fn species_list_matches_counts() {
+        let selection = Selection {
+            cat: 2,
+            dog: 0,
+            cow: 1,
+            horse: 0,
+            chicken: 3,
+        };
+        assert_eq!(
+            selection.species_list(),
+            vec![
+                Species::Cat,
+                Species::Cat,
+                Species::Cow,
+                Species::Chicken,
+                Species::Chicken,
+                Species::Chicken,
+            ]
+        );
+    }
+
+    #[test]
+    fn config_dir_prefers_env_then_appdata() {
+        assert_eq!(
+            resolve_config_dir(
+                Some(OsStr::new("C:\\custom")),
+                Some(OsStr::new("C:\\appdata"))
+            ),
+            Some(PathBuf::from("C:\\custom"))
+        );
+        assert_eq!(
+            resolve_config_dir(None, Some(OsStr::new("C:\\appdata"))),
+            Some(PathBuf::from("C:\\appdata").join(CONFIG_DIR_NAME))
+        );
+        assert_eq!(resolve_config_dir(Some(OsStr::new("")), None), None);
+        assert_eq!(resolve_config_dir(None, None), None);
+    }
+
+    #[test]
+    fn diff_reports_remove_and_spawn_per_species() {
+        let current = vec![
+            Species::Cat,
+            Species::Cat,
+            Species::Dog,
+            Species::Dog,
+            Species::Dog,
+        ];
+        let desired = Selection {
+            cat: 1,
+            dog: 1,
+            cow: 2,
+            horse: 0,
+            chicken: 0,
+        };
+        assert_eq!(
+            diff_selection(&current, &desired),
+            SelectionDiff {
+                remove: [1, 2, 0, 0, 0],
+                spawn: [0, 0, 2, 0, 0],
+            }
+        );
+        let same = diff_selection(
+            &current,
+            &Selection {
+                cat: 2,
+                dog: 3,
+                cow: 0,
+                horse: 0,
+                chicken: 0,
+            },
+        );
+        assert_eq!(same, SelectionDiff::default());
+        let all_gone = diff_selection(
+            &current,
+            &Selection {
+                cat: 0,
+                dog: 0,
+                cow: 0,
+                horse: 0,
+                chicken: 0,
+            },
+        );
+        assert_eq!(all_gone.remove, [2, 3, 0, 0, 0]);
+        assert_eq!(all_gone.spawn, [0, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn removal_indices_keeps_first_pets_of_each_species() {
+        let current = vec![
+            Species::Cat,
+            Species::Dog,
+            Species::Cat,
+            Species::Dog,
+            Species::Cat,
+        ];
+        let desired = Selection {
+            cat: 1,
+            dog: 1,
+            cow: 0,
+            horse: 0,
+            chicken: 0,
+        };
+        assert_eq!(removal_indices(&current, &desired), vec![2, 3, 4]);
+    }
+}

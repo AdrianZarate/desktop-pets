@@ -2,13 +2,16 @@
 
 mod behavior;
 mod cli;
+mod config;
+mod ipc;
 mod monitors;
 mod pet;
+mod selector;
 mod sprite;
 mod tray;
 mod window;
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use behavior::{BehaviorState, Xorshift64};
 use cli::CliAction;
@@ -23,6 +26,8 @@ use windows::Win32::UI::HiDpi::{
 use windows::Win32::UI::WindowsAndMessaging::{SetProcessDPIAware, SetTimer};
 
 const FRAME_INTERVAL_MS: u32 = 33; // ~30 FPS
+const SELECTOR_LAUNCH_RETRIES: usize = 20;
+const SELECTOR_LAUNCH_RETRY_DELAY_MS: u64 = 50;
 
 struct PetImages {
     right: Vec<Vec<Image>>,
@@ -104,6 +109,12 @@ fn main() {
 
     match action {
         CliAction::Help => write_output(cli::USAGE, false),
+        CliAction::Selector => {
+            if let Err(message) = selector::run() {
+                write_output(&format!("error: {message}\n"), true);
+                std::process::exit(1);
+            }
+        }
         CliAction::Run { count } => {
             if let Err(message) = run(count) {
                 write_output(&format!("error: {message}\n"), true);
@@ -146,8 +157,15 @@ fn enable_dpi_awareness() {
     }
 }
 
-fn run(count: usize) -> Result<(), String> {
+fn run(count: Option<usize>) -> Result<(), String> {
     enable_dpi_awareness();
+    let _main_instance = match ipc::acquire_instance_mutex(ipc::main_mutex_name())? {
+        Some(guard) => guard,
+        None => {
+            ask_running_instance_for_selector();
+            return Ok(());
+        }
+    };
     window::register_window_class()?;
 
     let mut available = monitors::enumerate_monitors();
@@ -159,51 +177,29 @@ fn run(count: usize) -> Result<(), String> {
         });
     }
 
+    let show_selector_on_start = count.is_none();
+    let initial_species = match count {
+        Some(count) => vec![Species::Cat; count],
+        None => config::load_selection().species_list(),
+    };
+
     let now_seed = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos() as u64)
         .unwrap_or(0x1234_5678_9abc_def0);
     let mut rng = Xorshift64::new(now_seed);
 
-    let mut pets = Vec::with_capacity(count);
-    for i in 0..count {
-        let species = Species::Cat;
-        let monitor = available[i % available.len()];
-        let t = rng.next_f64();
-        let behavior_seed = rng.next_u64();
-        let facing_left = rng.next_u64() & 1 == 0;
-
-        let mut pet = Pet::new(0, 0, species, behavior_seed, facing_left);
-        let images = PetImages::build(pet.species);
-        let pet_width = images.width as i32;
-        let pet_height = images.height as i32;
-        let (x, y) = monitors::spawn_position(monitor.work, pet_width, pet_height, t);
-        pet.x = x;
-        pet.y = y;
-        let state = pet.state();
-        let frame_count = images.frame_count(state);
-        pet.update_frame(frame_count);
-        let frame = pet.frame;
-        let image = images.image(state, pet.facing_left, frame);
-        let pet_window = PetWindow::new(x, y, images.width, images.height)?;
-        pet_window.update(x, y, image)?;
-        let rendered = RenderKey {
-            x,
-            y,
-            state,
-            facing_left: pet.facing_left,
-            frame,
-        };
-        pets.push(PetInstance {
-            pet,
-            window: pet_window,
-            images,
-            rendered,
-        });
+    let mut pets = Vec::with_capacity(initial_species.len());
+    for (index, species) in initial_species.into_iter().enumerate() {
+        pets.push(spawn_pet(&available, &mut rng, species, index)?);
     }
 
     let tray_sprite = sprite::frames_for(Species::Cat, BehaviorState::Idle).remove(0);
     let _tray = tray::TrayIcon::new(&tray_sprite)?;
+
+    if show_selector_on_start {
+        open_pet_selector();
+    }
 
     unsafe {
         let timer_id = SetTimer(
@@ -218,6 +214,17 @@ fn run(count: usize) -> Result<(), String> {
     }
 
     window::run_message_loop(|| {
+        for message in tray::take_bridge_messages() {
+            match message {
+                ipc::BridgeMessage::OpenSelector => open_pet_selector(),
+                ipc::BridgeMessage::Apply { selection } => {
+                    apply_selection(&mut pets, &available, &mut rng, &selection)?;
+                    if let Err(error) = config::save_selection(&selection) {
+                        report_error(&format!("failed to save pet selection: {error}"));
+                    }
+                }
+            }
+        }
         for command in tray::take_commands() {
             match command {
                 tray::TrayCommand::ChoosePets => open_pet_selector(),
@@ -290,9 +297,106 @@ fn run(count: usize) -> Result<(), String> {
     })
 }
 
-/// Single hook for the tray's "Choose pets…" action. T7 opens the pet
-/// selector window here; until then it only logs in debug builds.
+fn spawn_pet(
+    available: &[MonitorInfo],
+    rng: &mut Xorshift64,
+    species: Species,
+    index: usize,
+) -> Result<PetInstance, String> {
+    let monitor = available[index % available.len()];
+    let t = rng.next_f64();
+    let behavior_seed = rng.next_u64();
+    let facing_left = rng.next_u64() & 1 == 0;
+
+    let mut pet = Pet::new(0, 0, species, behavior_seed, facing_left);
+    let images = PetImages::build(pet.species);
+    let pet_width = images.width as i32;
+    let pet_height = images.height as i32;
+    let (x, y) = monitors::spawn_position(monitor.work, pet_width, pet_height, t);
+    pet.x = x;
+    pet.y = y;
+    let state = pet.state();
+    let frame_count = images.frame_count(state);
+    pet.update_frame(frame_count);
+    let frame = pet.frame;
+    let image = images.image(state, pet.facing_left, frame);
+    let pet_window = PetWindow::new(x, y, images.width, images.height)?;
+    pet_window.update(x, y, image)?;
+    let rendered = RenderKey {
+        x,
+        y,
+        state,
+        facing_left: pet.facing_left,
+        frame,
+    };
+    Ok(PetInstance {
+        pet,
+        window: pet_window,
+        images,
+        rendered,
+    })
+}
+
+fn apply_selection(
+    pets: &mut Vec<PetInstance>,
+    available: &[MonitorInfo],
+    rng: &mut Xorshift64,
+    selection: &config::Selection,
+) -> Result<(), String> {
+    let current_species: Vec<Species> = pets.iter().map(|instance| instance.pet.species).collect();
+    let diff = config::diff_selection(&current_species, selection);
+    let removal = config::removal_indices(&current_species, selection);
+    if !removal.is_empty() {
+        let mut removal_iter = removal.into_iter().peekable();
+        let mut index = 0usize;
+        pets.retain(|_| {
+            let remove = removal_iter.peek().is_some_and(|&next| next == index);
+            if remove {
+                removal_iter.next();
+            }
+            index += 1;
+            !remove
+        });
+    }
+    let mut next_spawn_index = pets.len();
+    for species in Species::ALL {
+        for _ in 0..diff.spawn[species.index()] {
+            let instance = spawn_pet(available, rng, species, next_spawn_index)?;
+            next_spawn_index += 1;
+            pets.push(instance);
+        }
+    }
+    Ok(())
+}
+
+fn ask_running_instance_for_selector() {
+    let message = ipc::BridgeMessage::OpenSelector;
+    for attempt in 0..SELECTOR_LAUNCH_RETRIES {
+        if ipc::send_to_tray(&message) {
+            return;
+        }
+        if attempt + 1 < SELECTOR_LAUNCH_RETRIES {
+            std::thread::sleep(Duration::from_millis(SELECTOR_LAUNCH_RETRY_DELAY_MS));
+        }
+    }
+}
+
+/// Launches the selector as a separate process using the same executable.
+/// Skips spawning when a selector instance is already running.
 fn open_pet_selector() {
+    if ipc::instance_mutex_exists(ipc::selector_mutex_name()) {
+        return;
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Err(error) = std::process::Command::new(exe).arg("--selector").spawn() {
+            report_error(&format!("failed to launch pet selector: {error}"));
+        }
+    }
+}
+
+fn report_error(message: &str) {
     #[cfg(debug_assertions)]
-    eprintln!("open_pet_selector: pet selector window is not implemented yet");
+    eprintln!("{message}");
+    #[cfg(not(debug_assertions))]
+    let _ = message;
 }

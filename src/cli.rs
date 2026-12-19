@@ -1,18 +1,20 @@
-pub const DEFAULT_COUNT: usize = 1;
 pub const MIN_COUNT: usize = 1;
 pub const MAX_COUNT: usize = 32;
 
-pub const USAGE: &str = "Usage: mascota-virtual [--count N]
-Show N pixel-art pets on top of all monitors (default: 1).
+pub const USAGE: &str = "Usage: mascota-virtual [--count N | --selector]
+Show pixel-art pets on top of all monitors.
 
 Options:
-  --count N    Number of pets to show (1-32, default 1)
+  --count N    Number of pets to show (1-32). Without --count, restores the
+               saved selection and opens the pet selector.
+  --selector   Open the pet selector window directly
   --help       Print this help and exit
 ";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum CliAction {
-    Run { count: usize },
+    Run { count: Option<usize> },
+    Selector,
     Help,
 }
 
@@ -22,22 +24,31 @@ where
     S: AsRef<str>,
 {
     let mut iter = args.into_iter().map(|s| s.as_ref().to_string());
-    let mut count = DEFAULT_COUNT;
+    let mut count = None;
+    let mut selector = false;
 
     while let Some(arg) = iter.next() {
         match arg.as_str() {
             "--help" => return Ok(CliAction::Help),
+            "--selector" => selector = true,
             "--count" => {
                 let Some(raw) = iter.next() else {
                     return Err("error: --count requires a value".to_string());
                 };
-                count = parse_count(&raw)?;
+                count = Some(parse_count(&raw)?);
             }
             other => return Err(format!("error: unknown argument '{other}'")),
         }
     }
 
-    Ok(CliAction::Run { count })
+    if selector {
+        if count.is_some() {
+            return Err("error: --selector cannot be combined with --count".to_string());
+        }
+        Ok(CliAction::Selector)
+    } else {
+        Ok(CliAction::Run { count })
+    }
 }
 
 fn parse_count(raw: &str) -> Result<usize, String> {
@@ -62,20 +73,40 @@ mod tests {
     }
 
     #[test]
-    fn default_is_one_pet() {
-        assert_eq!(parse(&[]), Ok(CliAction::Run { count: 1 }));
+    fn no_args_restores_saved_selection_and_opens_selector() {
+        assert_eq!(parse(&[]), Ok(CliAction::Run { count: None }));
     }
 
     #[test]
     fn parses_valid_count() {
-        assert_eq!(parse(&["--count", "3"]), Ok(CliAction::Run { count: 3 }));
-        assert_eq!(parse(&["--count", "32"]), Ok(CliAction::Run { count: 32 }));
+        assert_eq!(
+            parse(&["--count", "3"]),
+            Ok(CliAction::Run { count: Some(3) })
+        );
+        assert_eq!(
+            parse(&["--count", "32"]),
+            Ok(CliAction::Run { count: Some(32) })
+        );
+    }
+
+    #[test]
+    fn parses_selector_flag() {
+        assert_eq!(parse(&["--selector"]), Ok(CliAction::Selector));
+    }
+
+    #[test]
+    fn rejects_selector_combined_with_count() {
+        assert_eq!(
+            parse(&["--selector", "--count", "2"]),
+            Err("error: --selector cannot be combined with --count".to_string())
+        );
     }
 
     #[test]
     fn help_flag_prints_usage() {
         assert_eq!(parse(&["--help"]), Ok(CliAction::Help));
         assert!(USAGE.contains("--count"));
+        assert!(USAGE.contains("--selector"));
     }
 
     #[test]
