@@ -76,6 +76,67 @@ pub fn resolve_floor(monitors: &[MonitorInfo], x: i32, pet_w: i32) -> Option<(i3
     monitors::nearest_floor(monitors, center_x).map(|(center, floor)| (center - pet_w / 2, floor))
 }
 
+/// Result of reconciling a pet with a changed monitor layout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MonitorAdjustment {
+    pub x: i32,
+    pub y: i32,
+    pub falling: bool,
+    pub changed: bool,
+}
+
+/// Pure reconciliation of a pet against a new monitor layout.
+/// Dragged pets are left untouched until released.
+pub fn adjust_for_monitors(
+    old_monitors: &[MonitorInfo],
+    new_monitors: &[MonitorInfo],
+    x: i32,
+    y: i32,
+    pet_w: i32,
+    pet_h: i32,
+    dragged: bool,
+) -> MonitorAdjustment {
+    let unchanged = MonitorAdjustment {
+        x,
+        y,
+        falling: false,
+        changed: false,
+    };
+    if dragged
+        || new_monitors.is_empty()
+        || !monitors::monitor_lists_differ(old_monitors, new_monitors)
+    {
+        return unchanged;
+    }
+    let Some((clamped_x, floor)) = resolve_floor(new_monitors, x, pet_w) else {
+        return unchanged;
+    };
+    let resting_y = floor - pet_h;
+    let feet = y + pet_h;
+    if feet > floor {
+        MonitorAdjustment {
+            x: clamped_x,
+            y: resting_y,
+            falling: false,
+            changed: true,
+        }
+    } else if feet < floor {
+        MonitorAdjustment {
+            x: clamped_x,
+            y,
+            falling: true,
+            changed: true,
+        }
+    } else {
+        MonitorAdjustment {
+            x: clamped_x,
+            y,
+            falling: false,
+            changed: clamped_x != x,
+        }
+    }
+}
+
 /// Advances one walking tick. The pet faces the direction of travel, turns
 /// around at gaps or desktop edges, and snaps up onto a higher floor. Walking
 /// off a ledge onto a lower floor keeps the current y; the Pet then enters
@@ -170,6 +231,40 @@ impl Pet {
         }
         self.vy = 0;
         self.behavior.enter_falling();
+    }
+
+    /// Reconciles this pet after the monitor/work-area layout changed.
+    pub fn adjust_to_monitors(
+        &mut self,
+        old_monitors: &[MonitorInfo],
+        new_monitors: &[MonitorInfo],
+        pet_w: i32,
+        pet_h: i32,
+    ) {
+        let dragged = self.behavior.state() == BehaviorState::Dragged;
+        let adjustment = adjust_for_monitors(
+            old_monitors,
+            new_monitors,
+            self.x,
+            self.y,
+            pet_w,
+            pet_h,
+            dragged,
+        );
+        if !adjustment.changed {
+            return;
+        }
+        self.x = adjustment.x;
+        self.y = adjustment.y;
+        if adjustment.falling {
+            if self.behavior.state() != BehaviorState::Falling {
+                self.vy = 0;
+                self.behavior.enter_falling();
+            }
+        } else if self.behavior.state() == BehaviorState::Falling {
+            self.vy = 0;
+            self.behavior.land();
+        }
     }
 
     pub fn advance(&mut self, monitors: &[MonitorInfo], pet_w: i32, pet_h: i32) {
@@ -535,6 +630,128 @@ mod tests {
         assert_eq!(resolve_floor(&monitors, 1500, 48), Some((1500, 1080)));
         assert_eq!(resolve_floor(&monitors, 3000, 48), Some((1975, 1080)));
         assert_eq!(resolve_floor(&monitors, -3000, 48), Some((-24, 1000)));
+    }
+
+    #[test]
+    fn monitor_change_snaps_pet_below_new_floor_up() {
+        let old = [monitor(0, 1920, 1040)];
+        let new = [monitor(0, 1920, 1000)];
+        let adjustment = adjust_for_monitors(&old, &new, 100, 992, 48, 48, false);
+        assert_eq!(
+            adjustment,
+            MonitorAdjustment {
+                x: 100,
+                y: 952,
+                falling: false,
+                changed: true,
+            }
+        );
+
+        let mut pet = Pet::new(100, 992, Species::Cat, 42, false);
+        pet.adjust_to_monitors(&old, &new, 48, 48);
+        assert_eq!((pet.x, pet.y), (100, 952));
+        assert_ne!(pet.state(), BehaviorState::Falling);
+        for _ in 0..50 {
+            pet.advance(&new, 48, 48);
+        }
+        assert_eq!(
+            pet.y + 48,
+            1000,
+            "stays on the new floor, never falls through"
+        );
+    }
+
+    #[test]
+    fn monitor_change_makes_pet_above_new_floor_fall() {
+        let old = [monitor(0, 1920, 1000)];
+        let new = [monitor(0, 1920, 1080)];
+        let adjustment = adjust_for_monitors(&old, &new, 100, 952, 48, 48, false);
+        assert_eq!(
+            adjustment,
+            MonitorAdjustment {
+                x: 100,
+                y: 952,
+                falling: true,
+                changed: true,
+            }
+        );
+
+        let mut pet = Pet::new(100, 952, Species::Cat, 42, false);
+        pet.adjust_to_monitors(&old, &new, 48, 48);
+        assert_eq!(pet.state(), BehaviorState::Falling);
+        for _ in 0..200 {
+            pet.advance(&new, 48, 48);
+            if pet.state() == BehaviorState::Idle {
+                break;
+            }
+        }
+        assert_eq!(pet.state(), BehaviorState::Idle);
+        assert_eq!(pet.y + 48, 1080);
+    }
+
+    #[test]
+    fn monitor_change_clamps_pet_from_removed_monitor_to_nearest() {
+        let old = [monitor(0, 1920, 1040)];
+        let new = [monitor(0, 1000, 1040)];
+        let adjustment = adjust_for_monitors(&old, &new, 1500, 992, 48, 48, false);
+        assert_eq!(
+            adjustment,
+            MonitorAdjustment {
+                x: 975,
+                y: 992,
+                falling: false,
+                changed: true,
+            }
+        );
+
+        let mut pet = Pet::new(1500, 992, Species::Cat, 42, false);
+        pet.adjust_to_monitors(&old, &new, 48, 48);
+        assert_eq!((pet.x, pet.y), (975, 992));
+    }
+
+    #[test]
+    fn monitor_change_leaves_dragged_pet_untouched() {
+        let old = [monitor(0, 1920, 1040)];
+        let new = [monitor(0, 1920, 1000)];
+        let adjustment = adjust_for_monitors(&old, &new, 100, 992, 48, 48, true);
+        assert_eq!(
+            adjustment,
+            MonitorAdjustment {
+                x: 100,
+                y: 992,
+                falling: false,
+                changed: false,
+            }
+        );
+
+        let mut pet = Pet::new(100, 992, Species::Cat, 42, false);
+        pet.begin_drag(100, 992);
+        pet.adjust_to_monitors(&old, &new, 48, 48);
+        assert_eq!(pet.state(), BehaviorState::Dragged);
+        assert_eq!((pet.x, pet.y), (100, 992));
+        pet.release_drag(&new, 48);
+        for _ in 0..200 {
+            pet.advance(&new, 48, 48);
+            if pet.state() == BehaviorState::Idle {
+                break;
+            }
+        }
+        assert_eq!(pet.y + 48, 1000, "released pet lands on the updated floor");
+    }
+
+    #[test]
+    fn identical_monitor_lists_leave_pet_unchanged() {
+        let monitors = [monitor(0, 1920, 1040)];
+        let adjustment = adjust_for_monitors(&monitors, &monitors, 100, 200, 48, 48, false);
+        assert_eq!(
+            adjustment,
+            MonitorAdjustment {
+                x: 100,
+                y: 200,
+                falling: false,
+                changed: false,
+            }
+        );
     }
 
     #[test]

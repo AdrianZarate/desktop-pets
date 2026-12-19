@@ -17,7 +17,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DestroyMenu, DestroyWindow, GetCursorPos, PostMessageW, RegisterClassExW,
     RegisterWindowMessageW, SetForegroundWindow, TrackPopupMenu, HICON, HMENU, ICONINFO,
     MF_CHECKED, MF_SEPARATOR, MF_STRING, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_CONTEXTMENU,
-    WM_COPYDATA, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
+    WM_COPYDATA, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP,
+    WM_SETTINGCHANGE, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
 };
 
 use crate::ipc::{self, BridgeMessage};
@@ -105,6 +106,24 @@ thread_local! {
     static COMMANDS: RefCell<Vec<TrayCommand>> = const { RefCell::new(Vec::new()) };
     static BRIDGE_MESSAGES: RefCell<Vec<BridgeMessage>> = const { RefCell::new(Vec::new()) };
     static TASKBAR_CREATED_MESSAGE: Cell<u32> = const { Cell::new(0) };
+    static MENU_OPEN: Cell<bool> = const { Cell::new(false) };
+    static MONITOR_REFRESH_REQUESTED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// True while the tray popup menu is being tracked; pet windows must not
+/// re-assert topmost then because it could hide the menu.
+pub fn is_menu_open() -> bool {
+    MENU_OPEN.with(|open| open.get())
+}
+
+fn request_monitor_refresh() {
+    MONITOR_REFRESH_REQUESTED.with(|flag| flag.set(true));
+}
+
+/// Returns true once per pending request to re-enumerate monitors/work areas
+/// after a Windows broadcast (setting/display/DPI change or taskbar restart).
+pub fn take_monitor_refresh_request() -> bool {
+    MONITOR_REFRESH_REQUESTED.with(|flag| flag.replace(false))
 }
 
 fn push_command(command: TrayCommand) {
@@ -160,7 +179,12 @@ unsafe extern "system" fn tray_window_proc(
     let taskbar_created = TASKBAR_CREATED_MESSAGE.with(|m| m.get());
     if taskbar_created != 0 && msg == taskbar_created {
         readd_icon();
+        request_monitor_refresh();
         return LRESULT(0);
+    }
+
+    if msg == WM_SETTINGCHANGE || msg == WM_DISPLAYCHANGE || msg == WM_DPICHANGED {
+        request_monitor_refresh();
     }
 
     if msg == WM_COPYDATA {
@@ -219,6 +243,7 @@ unsafe fn show_menu(hwnd: HWND) {
     let _ = GetCursorPos(&mut point);
     // Required so the popup menu closes when the user clicks elsewhere.
     let _ = SetForegroundWindow(hwnd);
+    MENU_OPEN.with(|open| open.set(true));
     let selected = TrackPopupMenu(
         menu,
         TPM_RETURNCMD | TPM_RIGHTBUTTON,
@@ -229,6 +254,7 @@ unsafe fn show_menu(hwnd: HWND) {
         None,
     )
     .0 as u32;
+    MENU_OPEN.with(|open| open.set(false));
     let _ = PostMessageW(hwnd, WM_NULL, WPARAM(0), LPARAM(0));
     let _ = DestroyMenu(menu);
 

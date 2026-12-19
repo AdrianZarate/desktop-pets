@@ -79,6 +79,32 @@ fn rect_from_win32(rect: RECT) -> Rect {
     Rect::new(rect.left, rect.top, rect.right, rect.bottom)
 }
 
+/// True when two monitor lists differ in any monitor or work area. Order
+/// of the lists is ignored so a re-enumeration with the same layout is cheap.
+pub fn monitor_lists_differ(a: &[MonitorInfo], b: &[MonitorInfo]) -> bool {
+    if a.len() != b.len() {
+        return true;
+    }
+    fn sort_key(m: &MonitorInfo) -> (i32, i32, i32, i32, i32, i32, i32, i32, bool) {
+        (
+            m.monitor.left,
+            m.monitor.top,
+            m.monitor.right,
+            m.monitor.bottom,
+            m.work.left,
+            m.work.top,
+            m.work.right,
+            m.work.bottom,
+            m.primary,
+        )
+    }
+    let mut a_sorted = a.to_vec();
+    let mut b_sorted = b.to_vec();
+    a_sorted.sort_by_key(sort_key);
+    b_sorted.sort_by_key(sort_key);
+    a_sorted != b_sorted
+}
+
 /// Top-left window position for a pet resting on the bottom edge of `work`,
 /// with `t` (clamped to 0..=1) choosing the horizontal position.
 pub fn spawn_position(work: Rect, pet_w: i32, pet_h: i32, t: f64) -> (i32, i32) {
@@ -187,6 +213,17 @@ mod tests {
         assert_eq!(floor_at_x(&monitors, 1050), None);
         assert_eq!(floor_at_x(&monitors, 1099), None);
         assert_eq!(floor_at_x(&monitors, 1100), Some(1000));
+    }
+
+    #[test]
+    fn monitor_change_detector_compares_monitors_and_work_areas() {
+        let a = monitor(0, 1920, 1040);
+        let b = monitor(-1920, 0, 1040);
+        assert!(!monitor_lists_differ(&[a, b], &[b, a]), "order is ignored");
+        assert!(!monitor_lists_differ(&[a], &[a]));
+        assert!(monitor_lists_differ(&[a], &[]));
+        assert!(monitor_lists_differ(&[a], &[monitor(0, 1920, 1000)]));
+        assert!(monitor_lists_differ(&[a], &[a, b]));
     }
 
     #[test]

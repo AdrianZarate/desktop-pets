@@ -13,12 +13,40 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW,
-    RegisterClassExW, ShowWindow, TranslateMessage, UpdateLayeredWindow, MSG, SW_SHOWNOACTIVATE,
-    ULW_ALPHA, WM_CAPTURECHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_TIMER,
-    WNDCLASSEXW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    RegisterClassExW, SetWindowPos, ShowWindow, TranslateMessage, UpdateLayeredWindow,
+    HWND_TOPMOST, MSG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
+    SW_SHOWNOACTIVATE, ULW_ALPHA, WM_CAPTURECHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use crate::sprite::Image;
+
+/// Re-assert interval for pet window topmost z-order (~1.5 s at 33 ms/tick).
+pub const TOPMOST_REASSERT_INTERVAL_TICKS: u32 = 45;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TopmostTrigger {
+    Tick,
+    DragStart,
+    Landed,
+}
+
+/// Decides whether pet windows should get HWND_TOPMOST re-asserted now.
+/// A drag start or landing always re-asserts immediately; the periodic tick
+/// only does so once the interval elapsed. Never while the tray menu is open.
+pub fn should_reassert_topmost(
+    trigger: TopmostTrigger,
+    ticks_since_last: u32,
+    menu_open: bool,
+) -> bool {
+    if menu_open {
+        return false;
+    }
+    match trigger {
+        TopmostTrigger::DragStart | TopmostTrigger::Landed => true,
+        TopmostTrigger::Tick => ticks_since_last >= TOPMOST_REASSERT_INTERVAL_TICKS,
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PetInputEvent {
@@ -236,6 +264,22 @@ impl PetWindow {
         self.hwnd.0 as usize
     }
 
+    /// Re-asserts HWND_TOPMOST without moving, resizing, activating or
+    /// changing other windows' z-order/ownership.
+    pub fn raise_topmost(&self) {
+        unsafe {
+            let _ = SetWindowPos(
+                self.hwnd,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+            );
+        }
+    }
+
     /// Replaces the backing DIB section when a frame needs a different size
     /// (for example Luffy's stretched arm or a tall speech-bubble frame).
     fn resize(&mut self, width: u32, height: u32) -> Result<(), String> {
@@ -326,4 +370,55 @@ where
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn topmost_reassert_scheduling_triggers_on_drag_and_land_immediately() {
+        assert!(should_reassert_topmost(TopmostTrigger::DragStart, 0, false));
+        assert!(should_reassert_topmost(TopmostTrigger::Landed, 0, false));
+        assert!(should_reassert_topmost(
+            TopmostTrigger::DragStart,
+            TOPMOST_REASSERT_INTERVAL_TICKS,
+            false
+        ));
+    }
+
+    #[test]
+    fn topmost_reassert_scheduling_waits_for_periodic_interval() {
+        assert!(!should_reassert_topmost(TopmostTrigger::Tick, 0, false));
+        assert!(!should_reassert_topmost(
+            TopmostTrigger::Tick,
+            TOPMOST_REASSERT_INTERVAL_TICKS - 1,
+            false
+        ));
+        assert!(should_reassert_topmost(
+            TopmostTrigger::Tick,
+            TOPMOST_REASSERT_INTERVAL_TICKS,
+            false
+        ));
+        assert!(should_reassert_topmost(
+            TopmostTrigger::Tick,
+            TOPMOST_REASSERT_INTERVAL_TICKS + 10,
+            false
+        ));
+    }
+
+    #[test]
+    fn topmost_reassert_scheduling_skips_while_tray_menu_is_open() {
+        for trigger in [
+            TopmostTrigger::Tick,
+            TopmostTrigger::DragStart,
+            TopmostTrigger::Landed,
+        ] {
+            assert!(!should_reassert_topmost(
+                trigger,
+                TOPMOST_REASSERT_INTERVAL_TICKS * 2,
+                true
+            ));
+        }
+    }
 }

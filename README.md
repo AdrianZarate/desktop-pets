@@ -120,6 +120,13 @@ reemplaza el directorio de configuración.
   ladra con un globo de “¡Guau!”, la vaca y el caballo bajan la cabeza a comer
   pasto y el pollo picotea granos de maíz. Solo el gato duerme.
 - Podés arrastrar a tus mascotas con el mouse en cualquier momento.
+- Si cambiás la barra de tareas (mostrarla u ocultarla automáticamente, moverla
+  o cambiar su tamaño), la resolución, el DPI o los monitores mientras la app
+  está abierta, las mascotas recalculan el piso al instante: las que quedan por
+  debajo del nuevo borde del área de trabajo suben apoyadas sobre él, las que
+  quedan elevadas caen con gravedad y las que estaban en un monitor que
+  desapareció se acomodan en el más cercano. Las mascotas se mantienen siempre
+  por delante de la barra de tareas.
 
 ## Comportamientos de Luffy y Zoro
 

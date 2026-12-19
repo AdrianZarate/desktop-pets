@@ -20,7 +20,7 @@ use cli::CliAction;
 use monitors::{MonitorInfo, Rect};
 use pet::Pet;
 use sprite::{Image, Species};
-use window::PetWindow;
+use window::{should_reassert_topmost, PetWindow, TopmostTrigger};
 
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
@@ -28,6 +28,7 @@ use windows::Win32::UI::HiDpi::{
 use windows::Win32::UI::WindowsAndMessaging::{SetProcessDPIAware, SetTimer};
 
 const FRAME_INTERVAL_MS: u32 = 33; // ~30 FPS
+const MONITOR_RECHECK_INTERVAL_TICKS: u32 = 60; // ~2 s safety re-check
 const SELECTOR_LAUNCH_RETRIES: usize = 20;
 const SELECTOR_LAUNCH_RETRY_DELAY_MS: u64 = 50;
 
@@ -224,14 +225,7 @@ fn run(
     };
     window::register_window_class()?;
 
-    let mut available = monitors::enumerate_monitors();
-    if available.is_empty() {
-        available.push(MonitorInfo {
-            monitor: Rect::new(0, 0, 1920, 1080),
-            work: Rect::new(0, 0, 1920, 1080),
-            primary: true,
-        });
-    }
+    let mut available = available_monitors();
 
     let now_seed = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -270,7 +264,15 @@ fn run(
         }
     }
 
+    let mut monitor_recheck_ticks: u32 = 0;
+    let mut topmost_ticks_since: u32 = 0;
     window::run_message_loop(|| {
+        let refresh_requested = tray::take_monitor_refresh_request();
+        monitor_recheck_ticks = monitor_recheck_ticks.saturating_add(1);
+        if refresh_requested || monitor_recheck_ticks >= MONITOR_RECHECK_INTERVAL_TICKS {
+            monitor_recheck_ticks = 0;
+            refresh_monitors(&mut available, &mut pets);
+        }
         for message in tray::take_bridge_messages() {
             match message {
                 ipc::BridgeMessage::OpenSelector => open_pet_selector(),
@@ -297,6 +299,7 @@ fn run(
                 tray::TrayCommand::Exit => return Ok(false),
             }
         }
+        let mut raised_this_tick = false;
         for event in window::take_input_events() {
             match event {
                 window::PetInputEvent::Start {
@@ -306,6 +309,14 @@ fn run(
                 } => {
                     if let Some(instance) = pets.iter_mut().find(|i| i.window.id() == hwnd) {
                         instance.pet.begin_drag(cursor_x, cursor_y);
+                        if should_reassert_topmost(
+                            TopmostTrigger::DragStart,
+                            topmost_ticks_since,
+                            tray::is_menu_open(),
+                        ) {
+                            instance.window.raise_topmost();
+                            raised_this_tick = true;
+                        }
                     }
                 }
                 window::PetInputEvent::Move {
@@ -337,9 +348,11 @@ fn run(
             }
         }
         for instance in pets.iter_mut() {
+            let was_falling = instance.pet.state() == BehaviorState::Falling;
             let pet_width = instance.images.width as i32;
             let pet_height = instance.images.height as i32;
             instance.pet.advance(&available, pet_width, pet_height);
+            let just_landed = was_falling && instance.pet.state() != BehaviorState::Falling;
             let state = instance.pet.state();
             let frame_count = instance.images.frame_count(state);
             instance.pet.update_frame(frame_count);
@@ -361,9 +374,61 @@ fn run(
                 instance.window.update(key.x, key.y, image)?;
                 instance.rendered = key;
             }
+            if just_landed
+                && should_reassert_topmost(
+                    TopmostTrigger::Landed,
+                    topmost_ticks_since,
+                    tray::is_menu_open(),
+                )
+            {
+                instance.window.raise_topmost();
+                raised_this_tick = true;
+            }
+        }
+        if raised_this_tick {
+            topmost_ticks_since = 0;
+        } else {
+            topmost_ticks_since = topmost_ticks_since.saturating_add(1);
+            if should_reassert_topmost(
+                TopmostTrigger::Tick,
+                topmost_ticks_since,
+                tray::is_menu_open(),
+            ) {
+                for instance in pets.iter() {
+                    instance.window.raise_topmost();
+                }
+                topmost_ticks_since = 0;
+            }
         }
         Ok(true)
     })
+}
+
+fn available_monitors() -> Vec<MonitorInfo> {
+    let mut available = monitors::enumerate_monitors();
+    if available.is_empty() {
+        available.push(MonitorInfo {
+            monitor: Rect::new(0, 0, 1920, 1080),
+            work: Rect::new(0, 0, 1920, 1080),
+            primary: true,
+        });
+    }
+    available
+}
+
+fn refresh_monitors(available: &mut Vec<MonitorInfo>, pets: &mut [PetInstance]) {
+    let latest = available_monitors();
+    if !monitors::monitor_lists_differ(available, &latest) {
+        return;
+    }
+    for instance in pets.iter_mut() {
+        let pet_width = instance.images.width as i32;
+        let pet_height = instance.images.height as i32;
+        instance
+            .pet
+            .adjust_to_monitors(available, &latest, pet_width, pet_height);
+    }
+    *available = latest;
 }
 
 fn random_species(rng: &mut Xorshift64) -> Species {
