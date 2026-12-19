@@ -17,7 +17,7 @@ la bandeja del sistema para controlar la app.
 ```sh
 cargo run --release
 cargo run --release -- --count 3
-cargo run --release -- --pet gato,perro,vaca,caballo,pollo
+cargo run --release -- --pet gato,perro,vaca,caballo,pollo,luffy,zoro
 cargo run --release -- --help
 ```
 
@@ -28,11 +28,12 @@ Opciones:
 - `--count N` — muestra N mascotas (1–32) con especies elegidas al azar; usa
   una cantidad fija, no abre el selector y no pisa la selección guardada
 - `--pet LISTA` — muestra exactamente las especies indicadas, separadas por
-  coma: `gato`, `perro`, `vaca`, `caballo`, `pollo` (también se aceptan los
-  alias en inglés `cat`, `dog`, `cow`, `horse`, `chicken`). No distingue
-  mayúsculas y permite repetidas, por ejemplo `--pet gato,gato,pollo`. No abre
-  el selector ni modifica la selección guardada. No se puede combinar con
-  `--count` ni con `--selector`.
+  coma: `gato`, `perro`, `vaca`, `caballo`, `pollo`, `luffy`, `zoro` (también
+  se aceptan los alias en inglés `cat`, `dog`, `cow`, `horse`, `chicken`). No
+  distingue mayúsculas y permite repetidas, por ejemplo
+  `--pet gato,gato,pollo` o `--pet luffy,zoro`. No abre el selector ni modifica
+  la selección guardada. No se puede combinar con `--count` ni con
+  `--selector`.
 - `--selector` — abre solo la ventana del selector de mascotas (uso
   avanzado/interno; normalmente se abre al iniciar o desde la bandeja)
 - `--autostart` — (uso interno) lo usa "Iniciar con Windows": restaura tu
@@ -40,9 +41,15 @@ Opciones:
   `--selector`, `--count` ni `--pet`
 - `--help` — muestra la ayuda y sale
 
-Especies disponibles: **Gato**, **Perro**, **Vaca**, **Caballo** y **Pollo**.
-Todas tienen arte pixel art propio y animaciones para reposo (con parpadeo),
-caminata, sentarse, dormir (con la “z”), ser arrastradas y caer.
+Especies disponibles: **Gato**, **Perro**, **Vaca**, **Caballo**, **Pollo**,
+**Luffy** y **Zoro**. Todas tienen arte pixel art propio y animaciones para
+reposo (con parpadeo), caminata, sentarse, dormir (con la “z”), ser arrastradas
+y caer. Luffy y Zoro son fan art chibi de One Piece, también dibujado por código
+en el mismo estilo de 32×32 píxeles: Luffy con su sombrero de paja, banda roja,
+pelo negro despeinado, cicatriz bajo el ojo izquierdo, chaleco rojo abierto,
+short azul, sandalias y gran sonrisa; Zoro con pelo verde corto, tres katanas en
+la cadera, camisa blanca, haramaki verde, pantalón oscuro, botas y tres aros
+dorados en la oreja izquierda.
 
 ## Ícono de la aplicación
 
@@ -66,7 +73,8 @@ extra de compilación.
 El selector se abre al iniciar cuando la app no recibe argumentos de línea de
 comandos, y desde **Elegir mascotas…** en el menú de la bandeja. Es una ventana
 fija y compacta titulada "Mascota virtual — Elegí tus mascotas" con una grilla
-de tarjetas (3 arriba y 2 abajo) para Gato, Perro, Vaca, Caballo y Pollo. Cada
+de tarjetas (4 arriba y 3 abajo) para Gato, Perro, Vaca, Caballo, Pollo, Luffy
+y Zoro. Cada
 tarjeta muestra una vista previa animada grande, el nombre de la especie y un
 control `−` / cantidad / `+`. Cada especie admite entre 0 y 10 mascotas y el
 total está limitado a 32.

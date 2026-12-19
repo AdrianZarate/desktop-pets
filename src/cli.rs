@@ -12,16 +12,17 @@ Opciones:
                Sin --count ni --pet, restaura tu selección guardada y abre el
                selector de mascotas.
   --pet LISTA  Especies a mostrar separadas por coma: gato, perro, vaca,
-               caballo, pollo (también se aceptan cat, dog, cow, horse, chicken;
-               sin distinguir mayúsculas; se permiten repetidas). No abre el
-               selector ni modifica la selección guardada.
+               caballo, pollo, luffy, zoro (también se aceptan cat, dog, cow,
+               horse, chicken; sin distinguir mayúsculas; se permiten
+               repetidas). No abre el selector ni modifica la selección
+               guardada.
   --selector   Abre directamente la ventana para elegir mascotas
   --autostart  (interno) Inicia con Windows: restaura tu selección guardada
                sin abrir el selector
   --help       Muestra esta ayuda y sale
 ";
 
-const SPECIES_HELP: &str = "gato, perro, vaca, caballo, pollo";
+const SPECIES_HELP: &str = "gato, perro, vaca, caballo, pollo, luffy, zoro";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum CliAction {
@@ -212,18 +213,31 @@ mod tests {
     }
 
     #[test]
+    fn parses_new_characters_case_insensitively() {
+        let action = parse(&["--pet", "luffy,ZORO"]).expect("luffy and zoro must parse");
+        let CliAction::Run {
+            pets: Some(pets), ..
+        } = action
+        else {
+            panic!("expected --pet run action");
+        };
+        let keywords: Vec<&str> = pets.iter().map(|species| species.keyword()).collect();
+        assert_eq!(keywords, vec!["luffy", "zoro"]);
+    }
+
+    #[test]
     fn rejects_unknown_species_with_exact_message() {
         assert_eq!(
             parse(&["--pet", "unicorn"]),
             Err(
-                "error: especie desconocida 'unicorn': las especies válidas son gato, perro, vaca, caballo, pollo"
+                "error: especie desconocida 'unicorn': las especies válidas son gato, perro, vaca, caballo, pollo, luffy, zoro"
                     .to_string()
             )
         );
         assert_eq!(
             parse(&["--pet", "gato,dragon"]),
             Err(
-                "error: especie desconocida 'dragon': las especies válidas son gato, perro, vaca, caballo, pollo"
+                "error: especie desconocida 'dragon': las especies válidas son gato, perro, vaca, caballo, pollo, luffy, zoro"
                     .to_string()
             )
         );
@@ -234,14 +248,14 @@ mod tests {
         assert_eq!(
             parse(&["--pet", ""]),
             Err(
-                "error: valor inválido para --pet '': se esperaba una lista de especies separadas por coma (gato, perro, vaca, caballo, pollo)"
+                "error: valor inválido para --pet '': se esperaba una lista de especies separadas por coma (gato, perro, vaca, caballo, pollo, luffy, zoro)"
                     .to_string()
             )
         );
         assert_eq!(
             parse(&["--pet", "gato,"]),
             Err(
-                "error: valor inválido para --pet 'gato,': se esperaba una lista de especies separadas por coma (gato, perro, vaca, caballo, pollo)"
+                "error: valor inválido para --pet 'gato,': se esperaba una lista de especies separadas por coma (gato, perro, vaca, caballo, pollo, luffy, zoro)"
                     .to_string()
             )
         );
@@ -325,7 +339,7 @@ mod tests {
         assert!(USAGE.contains("--selector"));
         assert!(USAGE.contains("--autostart"));
         assert!(USAGE.contains("interno"));
-        for name in ["gato", "perro", "vaca", "caballo", "pollo"] {
+        for name in ["gato", "perro", "vaca", "caballo", "pollo", "luffy", "zoro"] {
             assert!(USAGE.contains(name), "usage must list {name}");
         }
     }

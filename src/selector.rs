@@ -16,13 +16,13 @@ pub const FOOTER_HINT: &str = "Podés arrastrar a tus mascotas con el mouse";
 pub const AUTOSTART_LABEL: &str = crate::tray::MENU_LABEL_AUTOSTART;
 const AUTOSTART_REFRESH_INTERVAL: f64 = 2.0;
 const HEADER_SUBTITLE: &str = "Elegí cuántas mascotas querés soltar en tu pantalla";
-const WINDOW_WIDTH: f32 = 640.0;
+const WINDOW_WIDTH: f32 = 720.0;
 const WINDOW_HEIGHT: f32 = 560.0;
 const PREVIEW_SCALE: u32 = 4;
 const PREVIEW_SIZE: f32 = 128.0;
-const CARD_WIDTH: f32 = 176.0;
+const CARD_WIDTH: f32 = 156.0;
 const CARD_HEIGHT: f32 = 194.0;
-const CARD_COLUMNS: usize = 3;
+const CARD_COLUMNS: usize = 4;
 const CARD_SPACING: f32 = 14.0;
 const ROW_GAP: f32 = 12.0;
 const ANIMATION_FPS: f64 = 8.0;
@@ -353,47 +353,31 @@ fn render_selector(
         }))
         .show(ctx, |ui| {
             let content_width = ui.available_width();
-            let card_row_width =
-                CARD_WIDTH * CARD_COLUMNS as f32 + CARD_SPACING * (CARD_COLUMNS - 1) as f32;
-            let first_row_pad = ((content_width - card_row_width) / 2.0).max(0.0);
             ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-                ui.add_space(first_row_pad);
-                for (index, species) in Species::ALL[..CARD_COLUMNS].iter().enumerate() {
-                    if index > 0 {
-                        ui.add_space(CARD_SPACING);
-                    }
-                    species_card(
-                        ui,
-                        *species,
-                        &preview_frames[species.index()],
-                        time,
-                        selection,
-                    );
+            for (row_index, row) in Species::ALL.chunks(CARD_COLUMNS).enumerate() {
+                if row_index > 0 {
+                    ui.add_space(ROW_GAP);
                 }
-            });
-
-            ui.add_space(ROW_GAP);
-
-            let bottom_row_width = CARD_WIDTH * 2.0 + CARD_SPACING;
-            let second_row_pad = ((content_width - bottom_row_width) / 2.0).max(0.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-                ui.add_space(second_row_pad);
-                for (index, species) in Species::ALL[CARD_COLUMNS..].iter().enumerate() {
-                    if index > 0 {
-                        ui.add_space(CARD_SPACING);
+                let row_width = CARD_WIDTH * row.len() as f32
+                    + CARD_SPACING * row.len().saturating_sub(1) as f32;
+                let row_pad = ((content_width - row_width) / 2.0).max(0.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                    ui.add_space(row_pad);
+                    for (index, species) in row.iter().enumerate() {
+                        if index > 0 {
+                            ui.add_space(CARD_SPACING);
+                        }
+                        species_card(
+                            ui,
+                            *species,
+                            &preview_frames[species.index()],
+                            time,
+                            selection,
+                        );
                     }
-                    species_card(
-                        ui,
-                        *species,
-                        &preview_frames[species.index()],
-                        time,
-                        selection,
-                    );
-                }
-            });
+                });
+            }
         });
 
     apply
@@ -578,7 +562,7 @@ fn species_card(
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
                             ui.spacing_mut().button_padding.y = 0.0;
-                            ui.add_space(25.0);
+                            ui.add_space(15.0);
                             let count = selection.count(species);
                             let minus_label = egui::RichText::new("−")
                                 .strong()
@@ -628,6 +612,8 @@ fn species_backdrop(species: Species) -> Color32 {
         Species::Cow => Color32::from_rgb(228, 244, 228),
         Species::Horse => Color32::from_rgb(240, 228, 248),
         Species::Chicken => Color32::from_rgb(255, 243, 198),
+        Species::Luffy => Color32::from_rgb(255, 222, 210),
+        Species::Zoro => Color32::from_rgb(216, 240, 220),
     }
 }
 
@@ -670,9 +656,76 @@ mod tests {
 
     #[test]
     fn window_is_fixed_and_compact() {
-        assert_eq!((WINDOW_WIDTH, WINDOW_HEIGHT), (640.0, 560.0));
-        assert_eq!(CARD_COLUMNS, 3);
+        assert_eq!((WINDOW_WIDTH, WINDOW_HEIGHT), (720.0, 560.0));
+        assert_eq!(CARD_COLUMNS, 4);
         assert_eq!(PREVIEW_SCALE, crate::sprite::SPRITE_SCALE + 1);
+        assert_eq!(Species::ALL.len(), 7);
+    }
+
+    #[test]
+    fn selector_renders_seven_cards_and_new_backdrops() {
+        let mut harness = HeadlessSelector::new();
+        let mut selection = Selection::default();
+        let (_, output) = harness.frame(&mut selection, Vec::new());
+        let texts = text_rects(&output);
+        for label in ["Gato", "Perro", "Vaca", "Caballo", "Pollo", "Luffy", "Zoro"] {
+            assert!(
+                texts.iter().any(|(text, _)| text == label),
+                "label {label} not rendered"
+            );
+        }
+        let window = egui::Rect::from_min_size(
+            egui::pos2(0.0, 0.0),
+            egui::vec2(WINDOW_WIDTH, WINDOW_HEIGHT),
+        );
+        let mut card_rects = Vec::new();
+        for clipped in &output.shapes {
+            collect_rect_fills(&clipped.shape, &mut card_rects);
+        }
+        let cards: Vec<egui::Rect> = card_rects
+            .into_iter()
+            .filter(|(rect, fill)| {
+                *fill == CARD_SURFACE && rect.width() > 100.0 && rect.height() > 100.0
+            })
+            .map(|(rect, _)| rect)
+            .collect();
+        assert_eq!(cards.len(), 7, "expected 7 species cards, got {cards:?}");
+        for (index, card) in cards.iter().enumerate() {
+            assert!(
+                window.contains_rect(*card),
+                "card {index} outside window: {card:?}"
+            );
+            for other in &cards[index + 1..] {
+                let overlap = card.intersect(*other);
+                assert!(
+                    overlap.width() <= 0.5 || overlap.height() <= 0.5,
+                    "cards overlap: {card:?} and {other:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn clicking_new_character_counters_updates_selection_and_respects_caps() {
+        let luffy = Species::from_keyword("luffy").expect("luffy species");
+        let zoro = Species::from_keyword("zoro").expect("zoro species");
+        let mut harness = HeadlessSelector::new();
+        let mut selection = Selection::default();
+        assert!(!harness.click(&mut selection, luffy, "+"));
+        assert_eq!(selection.count(luffy), 1);
+        assert!(!harness.click(&mut selection, zoro, "+"));
+        assert_eq!(selection.count(zoro), 1);
+        assert_eq!(selection.total(), 3);
+        assert!(!harness.click(&mut selection, luffy, "−"));
+        assert_eq!(selection.count(luffy), 0);
+        for expected in 1..=config::MAX_PER_SPECIES {
+            assert!(!harness.click(&mut selection, luffy, "+"));
+            assert_eq!(selection.count(luffy), expected);
+        }
+        assert!(!harness.click(&mut selection, luffy, "+"));
+        assert_eq!(selection.count(luffy), config::MAX_PER_SPECIES);
+        assert_eq!(selection.count(zoro), 1);
+        assert_ne!(species_backdrop(luffy), species_backdrop(zoro));
     }
 
     struct FakeAutostart {
@@ -956,6 +1009,8 @@ mod tests {
             cow: 0,
             horse: 0,
             chicken: 0,
+            luffy: 0,
+            zoro: 0,
         };
 
         for expected in 1..=config::MAX_PER_SPECIES {
@@ -973,6 +1028,8 @@ mod tests {
             cow: 10,
             horse: 2,
             chicken: 0,
+            luffy: 0,
+            zoro: 0,
         };
         assert_eq!(selection.total(), config::MAX_TOTAL);
         assert!(!harness.click(&mut selection, Species::Chicken, "+"));
@@ -997,6 +1054,8 @@ mod tests {
             cow: 0,
             horse: 1,
             chicken: 0,
+            luffy: 0,
+            zoro: 0,
         };
         let (_, output) = harness.frame(&mut selection, Vec::new());
         let center = text_center_in(&output, APPLY_LABEL);
@@ -1009,6 +1068,8 @@ mod tests {
                 cow: 0,
                 horse: 1,
                 chicken: 0,
+                luffy: 0,
+                zoro: 0,
             }
         );
     }

@@ -244,6 +244,7 @@ pub unsafe fn decode_copy_data(_wparam: WPARAM, lparam: LPARAM) -> Option<Bridge
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sprite::Species;
     use windows::Win32::UI::WindowsAndMessaging::{SW_RESTORE, SW_SHOW};
 
     #[test]
@@ -255,11 +256,29 @@ mod tests {
                 cow: 1,
                 horse: 0,
                 chicken: 1,
+                luffy: 0,
+                zoro: 0,
             },
         };
         let bytes = encode_message(&message);
         let json = std::str::from_utf8(&bytes).unwrap();
         assert!(json.contains("\"type\":\"apply\""));
+        assert_eq!(decode_message(&bytes), Some(message));
+    }
+
+    #[test]
+    fn apply_message_round_trips_new_character_counts() {
+        let luffy = Species::from_keyword("luffy").expect("luffy species");
+        let zoro = Species::from_keyword("zoro").expect("zoro species");
+        let mut selection = Selection::default();
+        assert!(selection.add(luffy));
+        assert!(selection.add(luffy));
+        assert!(selection.add(zoro));
+        let message = BridgeMessage::Apply { selection };
+        let bytes = encode_message(&message);
+        let json = std::str::from_utf8(&bytes).unwrap();
+        assert!(json.contains("\"luffy\":2"), "json: {json}");
+        assert!(json.contains("\"zoro\":1"), "json: {json}");
         assert_eq!(decode_message(&bytes), Some(message));
     }
 

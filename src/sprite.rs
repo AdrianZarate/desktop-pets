@@ -8,6 +8,10 @@ mod cow;
 mod dog;
 #[path = "sprite/horse.rs"]
 mod horse;
+#[path = "sprite/luffy.rs"]
+mod luffy;
+#[path = "sprite/zoro.rs"]
+mod zoro;
 
 use crate::behavior::BehaviorState;
 
@@ -24,15 +28,19 @@ pub enum Species {
     Cow,
     Horse,
     Chicken,
+    Luffy,
+    Zoro,
 }
 
 impl Species {
-    pub const ALL: [Species; 5] = [
+    pub const ALL: [Species; 7] = [
         Species::Cat,
         Species::Dog,
         Species::Cow,
         Species::Horse,
         Species::Chicken,
+        Species::Luffy,
+        Species::Zoro,
     ];
 
     pub fn label(self) -> &'static str {
@@ -42,6 +50,8 @@ impl Species {
             Species::Cow => "Vaca",
             Species::Horse => "Caballo",
             Species::Chicken => "Pollo",
+            Species::Luffy => "Luffy",
+            Species::Zoro => "Zoro",
         }
     }
 
@@ -52,6 +62,8 @@ impl Species {
             Species::Cow => "vaca",
             Species::Horse => "caballo",
             Species::Chicken => "pollo",
+            Species::Luffy => "luffy",
+            Species::Zoro => "zoro",
         }
     }
 
@@ -62,6 +74,8 @@ impl Species {
             "vaca" | "cow" => Some(Species::Cow),
             "caballo" | "horse" => Some(Species::Horse),
             "pollo" | "chicken" => Some(Species::Chicken),
+            "luffy" => Some(Species::Luffy),
+            "zoro" => Some(Species::Zoro),
             _ => None,
         }
     }
@@ -73,6 +87,8 @@ impl Species {
             Species::Cow => 2,
             Species::Horse => 3,
             Species::Chicken => 4,
+            Species::Luffy => 5,
+            Species::Zoro => 6,
         }
     }
 }
@@ -374,6 +390,8 @@ pub fn frames_for(species: Species, state: BehaviorState) -> Vec<Sprite> {
         Species::Cow => cow::frames(state),
         Species::Horse => horse::frames(state),
         Species::Chicken => chicken::frames(state),
+        Species::Luffy => luffy::frames(state),
+        Species::Zoro => zoro::frames(state),
     }
 }
 
@@ -426,7 +444,91 @@ mod tests {
     #[test]
     fn species_labels_are_spanish() {
         let labels: Vec<&str> = Species::ALL.iter().map(|species| species.label()).collect();
-        assert_eq!(labels, vec!["Gato", "Perro", "Vaca", "Caballo", "Pollo"]);
+        assert_eq!(
+            labels,
+            vec!["Gato", "Perro", "Vaca", "Caballo", "Pollo", "Luffy", "Zoro"]
+        );
+    }
+
+    #[test]
+    fn new_species_keywords_parse_case_insensitively() {
+        let luffy = Species::from_keyword("LuFfY").expect("luffy keyword");
+        let zoro = Species::from_keyword(" ZORO ").expect("zoro keyword");
+        assert_eq!(luffy.keyword(), "luffy");
+        assert_eq!(zoro.keyword(), "zoro");
+        assert_eq!(luffy.label(), "Luffy");
+        assert_eq!(zoro.label(), "Zoro");
+        assert_eq!(Species::ALL.len(), 7);
+        assert_eq!(Species::ALL.get(5), Some(&luffy));
+        assert_eq!(Species::ALL.get(6), Some(&zoro));
+        assert_eq!(luffy.index(), 5);
+        assert_eq!(zoro.index(), 6);
+    }
+
+    #[test]
+    fn new_species_have_full_frames_and_distinct_art() {
+        for keyword in ["luffy", "zoro"] {
+            let species = Species::from_keyword(keyword).expect("new species keyword");
+            assert_eq!(frames_for(species, BehaviorState::Idle).len(), 2);
+            assert_eq!(frames_for(species, BehaviorState::Walk).len(), 4);
+            assert_eq!(frames_for(species, BehaviorState::Sit).len(), 2);
+            assert_eq!(frames_for(species, BehaviorState::Sleep).len(), 2);
+            assert_eq!(frames_for(species, BehaviorState::Dragged).len(), 2);
+            assert_eq!(frames_for(species, BehaviorState::Falling).len(), 2);
+
+            for state in BehaviorState::ALL {
+                let frames = frames_for(species, state);
+                assert!(!frames.is_empty());
+                for frame in &frames {
+                    assert_eq!((frame.width(), frame.height()), (32, 32));
+                    let opaque = frame.pixels.iter().filter(|p| p.a == 255).count();
+                    assert!(
+                        opaque >= 100,
+                        "{species:?} {state:?} has only {opaque} opaque pixels"
+                    );
+                    for (x, y) in [(0, 0), (31, 0), (0, 31), (31, 31)] {
+                        assert_eq!(frame.pixel(x, y).a, 0, "{species:?} corner ({x},{y})");
+                    }
+                    for other in Species::ALL {
+                        if other == species {
+                            continue;
+                        }
+                        for other_frame in &frames_for(other, state) {
+                            assert_ne!(
+                                frame.pixels, other_frame.pixels,
+                                "{species:?} {state:?} must differ from {other:?}"
+                            );
+                        }
+                    }
+                }
+            }
+
+            let idle = frames_for(species, BehaviorState::Idle);
+            assert_ne!(idle[0].pixels, idle[1].pixels);
+            let walk = frames_for(species, BehaviorState::Walk);
+            for pair in walk.windows(2) {
+                assert_ne!(pair[0].pixels, pair[1].pixels);
+            }
+            assert_ne!(walk[0].pixels, walk[2].pixels);
+            assert_ne!(
+                frames_for(species, BehaviorState::Sit)[0].pixels,
+                frames_for(species, BehaviorState::Sit)[1].pixels
+            );
+            assert_ne!(
+                frames_for(species, BehaviorState::Sleep)[0].pixels,
+                frames_for(species, BehaviorState::Sleep)[1].pixels
+            );
+            assert_ne!(
+                frames_for(species, BehaviorState::Dragged)[0].pixels,
+                frames_for(species, BehaviorState::Dragged)[1].pixels
+            );
+            assert_ne!(
+                frames_for(species, BehaviorState::Falling)[0].pixels,
+                frames_for(species, BehaviorState::Falling)[1].pixels
+            );
+            let idle_frame = idle[0].clone();
+            assert_ne!(idle_frame.flip_horizontal(), idle_frame);
+        }
     }
 
     #[test]
