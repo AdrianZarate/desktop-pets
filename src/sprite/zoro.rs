@@ -18,19 +18,19 @@ const PANTS_LIGHT: Rgba = Rgba::new(78, 84, 108, 255);
 const BOOT: Rgba = Rgba::new(74, 54, 44, 255);
 const BOOT_DARK: Rgba = Rgba::new(46, 34, 30, 255);
 const BOOT_LIGHT: Rgba = Rgba::new(116, 90, 72, 255);
-const GOLD: Rgba = Rgba::new(246, 204, 84, 255);
-const GOLD_DARK: Rgba = Rgba::new(196, 148, 48, 255);
-const SWORD_DARK: Rgba = Rgba::new(52, 48, 58, 255);
-const SWORD_LIGHT: Rgba = Rgba::new(96, 90, 106, 255);
-const HILT_WHITE: Rgba = Rgba::new(240, 236, 224, 255);
-const HILT_WHITE_SHADE: Rgba = Rgba::new(196, 191, 180, 255);
-const HILT_BLACK: Rgba = Rgba::new(46, 44, 54, 255);
-const HILT_BLACK_LIGHT: Rgba = Rgba::new(80, 76, 92, 255);
-const HILT_RED: Rgba = Rgba::new(138, 38, 44, 255);
-const HILT_RED_LIGHT: Rgba = Rgba::new(176, 64, 60, 255);
+pub(super) const GOLD: Rgba = Rgba::new(246, 204, 84, 255);
+pub(super) const GOLD_DARK: Rgba = Rgba::new(196, 148, 48, 255);
+pub(super) const SWORD_DARK: Rgba = Rgba::new(52, 48, 58, 255);
+pub(super) const SWORD_LIGHT: Rgba = Rgba::new(96, 90, 106, 255);
+pub(super) const HILT_WHITE: Rgba = Rgba::new(240, 236, 224, 255);
+pub(super) const HILT_WHITE_SHADE: Rgba = Rgba::new(196, 191, 180, 255);
+pub(super) const HILT_BLACK: Rgba = Rgba::new(46, 44, 54, 255);
+pub(super) const HILT_BLACK_LIGHT: Rgba = Rgba::new(80, 76, 92, 255);
+pub(super) const HILT_RED: Rgba = Rgba::new(138, 38, 44, 255);
+pub(super) const HILT_RED_LIGHT: Rgba = Rgba::new(176, 64, 60, 255);
 const BLADE: Rgba = Rgba::new(200, 208, 220, 255);
 const BLADE_LIGHT: Rgba = Rgba::new(250, 252, 255, 255);
-const SCAR: Rgba = Rgba::new(188, 122, 94, 255);
+pub(super) const SCAR: Rgba = Rgba::new(188, 122, 94, 255);
 const TEETH: Rgba = Rgba::new(255, 250, 240, 255);
 const MOUTH_INSIDE: Rgba = Rgba::new(150, 62, 60, 255);
 const MOUTH: Rgba = Rgba::new(112, 56, 54, 255);
@@ -187,35 +187,34 @@ fn draw_tsuba(canvas: &mut Canvas, center: (i32, i32)) {
     canvas.set(center.0, center.1, GOLD_DARK);
 }
 
-/// Three slim katanas worn together at his left hip (viewer's right side):
+/// Three slim katanas tucked together at his left hip (viewer's right side):
 /// short distinct hilts (white Wado Ichimonji, black, dark red), small round
-/// gold tsuba and 2px dark scabbards with a subtle highlight slanting
-/// diagonally down-and-back. Nothing sticks out on the other side.
+/// gold tsuba and 2px dark scabbards with a subtle highlight. The hilts touch
+/// the haramaki/hip and the scabbards hang along the leg line so the swords
+/// never float away from the body (S13). Nothing sticks out on the other side.
 fn draw_hip_katanas(canvas: &mut Canvas, cx: i32, oy: i32, dy: i32) {
-    // Three parallel slim katanas spaced ~5px apart so they never merge:
-    // hilts point up-right over the open background, scabbards slant down-right
-    // behind the hip, all on the viewer's right (his left) side.
     let y = oy + dy;
-    // (tsuba, pommel, tip, hilt edge, hilt body)
+    // (tsuba, pommel, tip, hilt edge, hilt body). The three blades are spaced
+    // ~5px apart so they read as three separate swords.
     let swords = [
         (
-            (cx + 19, 44 + y),
-            (cx + 15, 41 + y),
-            (cx + 28, 51 + y),
+            (cx + 12, 44 + y),
+            (cx + 9, 41 + y),
+            (cx + 22, 58 + y),
             HILT_WHITE,
             HILT_WHITE_SHADE,
         ),
         (
-            (cx + 16, 48 + y),
-            (cx + 12, 45 + y),
-            (cx + 25, 55 + y),
+            (cx + 11, 47 + y),
+            (cx + 8, 44 + y),
+            (cx + 17, 61 + y),
             HILT_BLACK_LIGHT,
             HILT_BLACK,
         ),
         (
-            (cx + 13, 52 + y),
-            (cx + 9, 49 + y),
-            (cx + 22, 59 + y),
+            (cx + 8, 51 + y),
+            (cx + 6, 47 + y),
+            (cx + 10, 62 + y),
             HILT_RED_LIGHT,
             HILT_RED,
         ),
@@ -311,7 +310,7 @@ fn draw_torso(canvas: &mut Canvas, cx: i32, top: i32) {
     canvas.fill_rect(cx - 7, top + 10, cx - 5, top + 10, HARAMAKI_LIGHT);
 }
 
-fn draw_head(canvas: &mut Canvas, cx: i32, cy: i32, face: &Face) {
+fn draw_head(canvas: &mut Canvas, details: &mut Canvas, cx: i32, cy: i32, face: &Face) {
     // Short spiky green hair.
     canvas.fill_ellipse(cx, cy - 2, 11, 8, HAIR);
     canvas.fill_triangle((cx - 8, cy - 5), (cx - 4, cy - 5), (cx - 7, cy - 10), HAIR);
@@ -355,49 +354,72 @@ fn draw_head(canvas: &mut Canvas, cx: i32, cy: i32, face: &Face) {
     );
     canvas.fill_rect(cx - 10, cy - 2, cx - 9, cy + 2, HAIR_DARK);
     canvas.fill_rect(cx + 9, cy - 2, cx + 10, cy + 2, HAIR_DARK);
+    // Eyes, brows, the scarred closed eye and the earrings live on the
+    // post-flip details layer so they keep their anatomical side when the
+    // sprite is mirrored (S12).
+    draw_face_details(details, cx, cy, face);
+    draw_earrings(details, cx, cy);
     draw_face(canvas, cx, cy, face);
-    // Three gold earrings hanging from his left ear (viewer's right).
-    for x in [cx + 9, cx + 11, cx + 13] {
-        canvas.set(x, cy + 5, GOLD);
-        canvas.set(x, cy + 6, GOLD_DARK);
-    }
 }
 
-fn draw_face(canvas: &mut Canvas, cx: i32, cy: i32, face: &Face) {
+/// Three gold earrings hanging from his left ear (viewer's right), drawn on
+/// the details layer together with the eyelid/eye pixels they hang next to.
+/// The small dark ring around each drop matches the outline the shared
+/// silhouette pass used to add around them.
+fn draw_earrings(details: &mut Canvas, cx: i32, cy: i32) {
+    for x in [cx + 9, cx + 11, cx + 13] {
+        details.set(x, cy + 4, OUTLINE);
+        details.set(x, cy + 5, GOLD);
+        details.set(x, cy + 6, GOLD_DARK);
+        details.set(x, cy + 7, OUTLINE);
+    }
+    // Neighbours the shared silhouette pass used to outline; (cx + 8, cy + 5)
+    // is already face skin in the base art, so only the transparent ones are
+    // drawn here.
+    for x in [cx + 10, cx + 12, cx + 14] {
+        details.set(x, cy + 5, OUTLINE);
+        details.set(x, cy + 6, OUTLINE);
+    }
+    details.set(cx + 8, cy + 6, OUTLINE);
+}
+
+fn draw_face_details(details: &mut Canvas, cx: i32, cy: i32, face: &Face) {
     let eye_y = cy;
-    // Open (viewer's left) eye.
+    // Open (viewer's left) eye, his right eye.
     let ex = cx - 4;
     match face.eyes {
         ZoroEyes::Open => {
-            canvas.fill_ellipse(ex, eye_y, 3, 2, TEETH);
-            canvas.fill_rect(ex - 1 + face.look, eye_y - 1, ex + face.look, eye_y, EYE);
-            canvas.set(ex - 1 + face.look, eye_y - 1, HIGHLIGHT);
+            details.fill_ellipse(ex, eye_y, 3, 2, TEETH);
+            details.fill_rect(ex - 1 + face.look, eye_y - 1, ex + face.look, eye_y, EYE);
+            details.set(ex - 1 + face.look, eye_y - 1, HIGHLIGHT);
         }
         ZoroEyes::Narrow => {
-            canvas.fill_ellipse(ex, eye_y + 1, 3, 1, TEETH);
-            canvas.fill_rect(ex - 1 + face.look, eye_y, ex + face.look, eye_y + 1, EYE);
+            details.fill_ellipse(ex, eye_y + 1, 3, 1, TEETH);
+            details.fill_rect(ex - 1 + face.look, eye_y, ex + face.look, eye_y + 1, EYE);
         }
         ZoroEyes::Blink | ZoroEyes::Closed => {
-            canvas.fill_rect(ex - 3, eye_y + 1, ex + 3, eye_y + 1, EYE);
-            canvas.set(ex - 4, eye_y, EYE);
-            canvas.set(ex + 4, eye_y, EYE);
+            details.fill_rect(ex - 3, eye_y + 1, ex + 3, eye_y + 1, EYE);
+            details.set(ex - 4, eye_y, EYE);
+            details.set(ex + 4, eye_y, EYE);
         }
     }
     // Confident angled brow (relaxed when meditating).
     if face.eyes == ZoroEyes::Closed {
-        canvas.fill_rect(ex - 3, eye_y - 4, ex + 2, eye_y - 4, HAIR_DARK);
+        details.fill_rect(ex - 3, eye_y - 4, ex + 2, eye_y - 4, HAIR_DARK);
     } else {
-        canvas.set(ex - 3, eye_y - 3, HAIR_DARK);
-        canvas.fill_rect(ex - 2, eye_y - 4, ex + 1, eye_y - 4, HAIR_DARK);
-        canvas.set(ex + 2, eye_y - 3, HAIR_DARK);
+        details.set(ex - 3, eye_y - 3, HAIR_DARK);
+        details.fill_rect(ex - 2, eye_y - 4, ex + 1, eye_y - 4, HAIR_DARK);
+        details.set(ex + 2, eye_y - 3, HAIR_DARK);
     }
-    // Closed scarred eye (viewer's right) with a thin, skin-toned scar.
-    canvas.set(cx + 4, cy - 3, SCAR);
-    canvas.set(cx + 4, cy - 2, SCAR);
-    canvas.set(cx + 4, cy + 2, SCAR);
-    canvas.set(cx + 4, cy + 3, SCAR);
-    closed_eye(canvas, cx + 4, eye_y);
+    // Closed scarred eye (viewer's right = his left eye) with a thin scar.
+    details.set(cx + 4, cy - 3, SCAR);
+    details.set(cx + 4, cy - 2, SCAR);
+    details.set(cx + 4, cy + 2, SCAR);
+    details.set(cx + 4, cy + 3, SCAR);
+    closed_eye(details, cx + 4, eye_y);
+}
 
+fn draw_face(canvas: &mut Canvas, cx: i32, cy: i32, face: &Face) {
     // Nose, blush and sweat drop.
     canvas.set(cx, cy + 3, SKIN_SHADOW);
     if face.blush {
@@ -479,16 +501,31 @@ fn crossed_arms(canvas: &mut Canvas, cx: i32, oy: i32) {
     draw_fist(canvas, (cx + 6, t + 7));
 }
 
-fn draw_core(canvas: &mut Canvas, cx: i32, feet_y: i32, bob: i32, legs: [Leg; 2], face: &Face) {
+fn draw_core(
+    canvas: &mut Canvas,
+    details: &mut Canvas,
+    cx: i32,
+    feet_y: i32,
+    bob: i32,
+    legs: [Leg; 2],
+    face: &Face,
+) {
     let oy = oy_of(feet_y, bob);
     draw_legs(canvas, cx, feet_y, oy, legs);
     draw_hips(canvas, cx, oy);
     draw_torso(canvas, cx, 37 + oy);
-    draw_head(canvas, cx + face.head_dx, 26 + oy + face.head_dy, face);
+    draw_head(
+        canvas,
+        details,
+        cx + face.head_dx,
+        26 + oy + face.head_dy,
+        face,
+    );
 }
 
 fn idle(index: usize) -> Sprite {
     let mut canvas = character_canvas();
+    let mut details = character_canvas();
     let feet_y = BASE_FEET_Y;
     let spec = match index % 4 {
         0 => (0, ZoroEyes::Open, 0),
@@ -500,6 +537,7 @@ fn idle(index: usize) -> Sprite {
     let face = Face::new(eyes, ZoroMouth::Smirk).head(head_dx, 0);
     draw_core(
         &mut canvas,
+        &mut details,
         32,
         feet_y,
         bob,
@@ -509,11 +547,12 @@ fn idle(index: usize) -> Sprite {
     let oy = oy_of(feet_y, bob);
     crossed_arms(&mut canvas, 32, oy);
     draw_hip_katanas(&mut canvas, 32, oy, 0);
-    finish(canvas)
+    finish_layered(canvas, None, Some((details, 32 + face.head_dx)), |_| {})
 }
 
 fn walk(phase: u32) -> Sprite {
     let mut canvas = character_canvas();
+    let mut details = character_canvas();
     let feet_y = BASE_FEET_Y;
     // Alternating steps that keep the two boots apart (never crossing into a
     // single blob) with bouncy bob and swinging arm.
@@ -524,7 +563,7 @@ fn walk(phase: u32) -> Sprite {
         _ => (0, [Leg::step(-3, 0), Leg::step(3, 2)], -1, 1),
     };
     let face = Face::new(ZoroEyes::Open, ZoroMouth::Smirk);
-    draw_core(&mut canvas, 32, feet_y, bob, legs, &face);
+    draw_core(&mut canvas, &mut details, 32, feet_y, bob, legs, &face);
     let oy = oy_of(feet_y, bob);
     draw_hip_katanas(&mut canvas, 32, oy, sword_dy);
     let (l_sh, r_sh) = shoulders(32, oy);
@@ -535,7 +574,7 @@ fn walk(phase: u32) -> Sprite {
     let r_hand = (45, 47 + oy);
     draw_arm(&mut canvas, r_sh, (44, 43 + oy), r_hand, true);
     draw_fist(&mut canvas, r_hand);
-    finish(canvas)
+    finish_layered(canvas, None, Some((details, 32 + face.head_dx)), |_| {})
 }
 
 /// Slim drawn katana for SwordTraining: 2px light-grey blade with a white
@@ -590,6 +629,7 @@ fn draw_slash_arc(
 
 fn sword_training(index: usize) -> Sprite {
     let mut canvas = character_canvas();
+    let mut details = character_canvas();
     let feet_y = BASE_FEET_Y;
     let cx = 32;
     let legs = [Leg::step(-4, 0), Leg::step(5, 0)];
@@ -643,7 +683,7 @@ fn sword_training(index: usize) -> Sprite {
     };
     let (bob, elbow, hand, tip, left_hand, eyes, mouth) = spec;
     let face = Face::new(eyes, mouth);
-    draw_core(&mut canvas, cx, feet_y, bob, legs, &face);
+    draw_core(&mut canvas, &mut details, cx, feet_y, bob, legs, &face);
     let oy = oy_of(feet_y, bob);
     draw_hip_katanas(&mut canvas, cx, oy, 0);
     let (l_sh, r_sh) = shoulders(cx, oy);
@@ -656,25 +696,27 @@ fn sword_training(index: usize) -> Sprite {
     draw_arm(&mut canvas, r_sh, elbow, hand, true);
     draw_katana(&mut canvas, hand, tip);
     draw_fist(&mut canvas, hand);
+    let anchor = cx + face.head_dx;
     match index {
-        2 => finish_with(canvas, |canvas| {
+        2 => finish_layered(canvas, None, Some((details, anchor)), |canvas| {
             draw_slash_arc(canvas, (cx + 2, 40 + oy), 22.0, -70.0, 25.0, 2, SLASH);
             draw_slash_arc(canvas, (cx + 2, 40 + oy), 17.0, -45.0, 10.0, 1, SLASH_FAINT);
         }),
-        3 => finish_with(canvas, |canvas| {
+        3 => finish_layered(canvas, None, Some((details, anchor)), |canvas| {
             draw_slash_arc(canvas, (cx + 2, 38 + oy), 24.0, 8.0, 84.0, 2, SLASH);
             draw_slash_arc(canvas, (cx + 2, 38 + oy), 19.0, 20.0, 76.0, 1, SLASH_FAINT);
         }),
-        4 => finish_with(canvas, |canvas| {
+        4 => finish_layered(canvas, None, Some((details, anchor)), |canvas| {
             draw_slash_arc(canvas, (cx + 2, 38 + oy), 24.0, 66.0, 88.0, 1, SLASH_FAINT);
             draw_slash_arc(canvas, (cx + 2, 38 + oy), 19.0, 70.0, 86.0, 1, SLASH_FAINT);
         }),
-        _ => finish(canvas),
+        _ => finish_layered(canvas, None, Some((details, anchor)), |_| {}),
     }
 }
 
 fn lost(index: usize) -> Sprite {
     let mut canvas = Canvas::new(64, 80);
+    let mut details = Canvas::new(64, 80);
     let feet_y = 79;
     let cx = 32;
     let legs = [Leg::stand(), Leg::stand()];
@@ -731,7 +773,7 @@ fn lost(index: usize) -> Sprite {
         .look(look)
         .head(head_dx, 0)
         .sweat(sweat);
-    draw_core(&mut canvas, cx, feet_y, 0, legs, &face);
+    draw_core(&mut canvas, &mut details, cx, feet_y, 0, legs, &face);
     let oy = oy_of(feet_y, 0);
     draw_hip_katanas(&mut canvas, cx, oy, 0);
     let (l_sh, r_sh) = shoulders(cx, oy);
@@ -751,18 +793,24 @@ fn lost(index: usize) -> Sprite {
     let mut bubble = Canvas::new(64, 80);
     text::draw_bubble(&mut bubble, 42, 10, "?");
     let lx = 18;
-    finish_layered(canvas, Some(bubble), move |canvas| {
-        if index == 4 {
-            for offset in 0..3 {
-                let x = lx - offset * 3;
-                canvas.fill_rect(x, 56 + oy, x, 68 + oy, TURN);
+    finish_layered(
+        canvas,
+        Some(bubble),
+        Some((details, cx + face.head_dx)),
+        move |canvas| {
+            if index == 4 {
+                for offset in 0..3 {
+                    let x = lx - offset * 3;
+                    canvas.fill_rect(x, 56 + oy, x, 68 + oy, TURN);
+                }
             }
-        }
-    })
+        },
+    )
 }
 
 fn meditate(index: usize) -> Sprite {
     let mut canvas = Canvas::new(64, 80);
+    let mut details = Canvas::new(64, 80);
     let cx = 32;
     let sit_bob = [0, -1, 0, -1, 0][index % 5];
     let dots = [1, 2, 3, 3, 2][index % 5];
@@ -808,7 +856,7 @@ fn meditate(index: usize) -> Sprite {
     let top = 54 + sit_bob;
     draw_torso(&mut canvas, cx, top);
     let face = Face::new(ZoroEyes::Closed, ZoroMouth::Smirk);
-    draw_head(&mut canvas, cx, top - 11, &face);
+    draw_head(&mut canvas, &mut details, cx, top - 11, &face);
     // Arms resting on the knees.
     let l_sh = (cx - 7, top + 1);
     let r_sh = (cx + 7, top + 1);
@@ -821,7 +869,12 @@ fn meditate(index: usize) -> Sprite {
     // "..." bubble on its own unmirrored layer.
     let mut bubble = Canvas::new(64, 80);
     text::draw_dots_bubble(&mut bubble, 42, 8, dots);
-    finish_layered(canvas, Some(bubble), |_| {})
+    finish_layered(
+        canvas,
+        Some(bubble),
+        Some((details, cx + face.head_dx)),
+        |_| {},
+    )
 }
 
 fn draw_gourd(canvas: &mut Canvas, center: (i32, i32)) {
@@ -836,6 +889,7 @@ fn draw_gourd(canvas: &mut Canvas, center: (i32, i32)) {
 
 fn drink_sake(index: usize) -> Sprite {
     let mut canvas = character_canvas();
+    let mut details = character_canvas();
     let feet_y = BASE_FEET_Y;
     let cx = 32;
     let legs = [Leg::stand(), Leg::stand()];
@@ -894,7 +948,7 @@ fn drink_sake(index: usize) -> Sprite {
     };
     let (bob, head_dy, gourd, right_hand, eyes, mouth, blush, left_on_hip) = spec;
     let face = Face::new(eyes, mouth).head(0, head_dy).blush(blush);
-    draw_core(&mut canvas, cx, feet_y, bob, legs, &face);
+    draw_core(&mut canvas, &mut details, cx, feet_y, bob, legs, &face);
     let oy = oy_of(feet_y, bob);
     draw_hip_katanas(&mut canvas, cx, oy, 0);
     let (l_sh, r_sh) = shoulders(cx, oy);
@@ -922,11 +976,12 @@ fn drink_sake(index: usize) -> Sprite {
     draw_arm(&mut canvas, r_sh, r_elbow, right_hand, true);
     draw_gourd(&mut canvas, gourd);
     draw_fist(&mut canvas, right_hand);
-    finish(canvas)
+    finish_layered(canvas, None, Some((details, cx + face.head_dx)), |_| {})
 }
 
 fn dragged(index: usize) -> Sprite {
     let mut canvas = character_canvas();
+    let mut details = character_canvas();
     let feet_y = BASE_FEET_Y;
     let (dx, bob, legs) = match index % 3 {
         0 => (-1, 0, [Leg::step(-2, 0), Leg::step(1, 0)]),
@@ -934,15 +989,21 @@ fn dragged(index: usize) -> Sprite {
         _ => (1, 0, [Leg::step(1, 0), Leg::step(-2, 0)]),
     };
     let face = Face::new(ZoroEyes::Narrow, ZoroMouth::Frown);
-    draw_core(&mut canvas, 32 + dx, feet_y, bob, legs, &face);
+    draw_core(&mut canvas, &mut details, 32 + dx, feet_y, bob, legs, &face);
     let oy = oy_of(feet_y, bob);
     crossed_arms(&mut canvas, 32 + dx, oy);
     draw_hip_katanas(&mut canvas, 32 + dx, oy, 0);
-    finish(canvas)
+    finish_layered(
+        canvas,
+        None,
+        Some((details, 32 + dx + face.head_dx)),
+        |_| {},
+    )
 }
 
 fn falling(index: usize) -> Sprite {
     let mut canvas = character_canvas();
+    let mut details = character_canvas();
     let feet_y = BASE_FEET_Y;
     let cx = 32;
     let spec = match index % 3 {
@@ -954,9 +1015,9 @@ fn falling(index: usize) -> Sprite {
     let face = Face::new(ZoroEyes::Narrow, ZoroMouth::Frown)
         .head(head_dx, 0)
         .sweat(sweat);
-    draw_core(&mut canvas, cx, feet_y, bob, legs, &face);
+    draw_core(&mut canvas, &mut details, cx, feet_y, bob, legs, &face);
     let oy = oy_of(feet_y, bob);
     crossed_arms(&mut canvas, cx, oy);
     draw_hip_katanas(&mut canvas, cx, oy, sword_dy);
-    finish(canvas)
+    finish_layered(canvas, None, Some((details, cx + face.head_dx)), |_| {})
 }

@@ -12,13 +12,16 @@ const BEAK_DARK: Rgba = Rgba::new(224, 124, 40, 255);
 const LEG: Rgba = Rgba::new(250, 156, 58, 255);
 const LEG_DARK: Rgba = Rgba::new(216, 116, 36, 255);
 const BLUSH: Rgba = Rgba::new(255, 186, 188, 255);
+const CORN: Rgba = Rgba::new(255, 214, 82, 255);
+const CORN_LIGHT: Rgba = Rgba::new(255, 240, 160, 255);
+const CORN_DARK: Rgba = Rgba::new(214, 158, 40, 255);
 
 pub(super) fn frames(state: BehaviorState) -> Vec<Sprite> {
     match state {
         BehaviorState::Idle => vec![idle(false), idle(true)],
         BehaviorState::Walk => (0..4).map(walk).collect(),
         BehaviorState::Sit => vec![sit(false), sit(true)],
-        BehaviorState::Sleep => vec![sleep(false), sleep(true)],
+        BehaviorState::PeckCorn => (0..5).map(peck_corn).collect(),
         BehaviorState::Dragged => vec![dragged(false), dragged(true)],
         BehaviorState::Falling => (0..2).map(falling).collect(),
         _ => Vec::new(),
@@ -124,18 +127,34 @@ fn sit(blink: bool) -> Sprite {
     finish(canvas)
 }
 
-fn sleep(show_z: bool) -> Sprite {
+fn draw_kernel(canvas: &mut Canvas, x: i32, y: i32) {
+    canvas.fill_rect(x, y, x + 1, y, CORN);
+    canvas.set(x, y, CORN_LIGHT);
+    canvas.set(x, y + 1, CORN);
+    canvas.set(x + 1, y + 1, CORN_DARK);
+}
+
+fn peck_corn(index: usize) -> Sprite {
     let mut canvas = circle_canvas();
-    draw_tail(&mut canvas, 0, 3, true);
-    canvas.fill_ellipse(14, 23, 9, 5, BODY);
-    canvas.fill_ellipse(12, 21, 4, 2, BODY_LIGHT);
-    canvas.fill_ellipse(16, 26, 4, 2, BODY_SHADE);
-    canvas.fill_ellipse(13, 23, 4, 3, WING);
-    canvas.fill_ellipse(12, 22, 2, 1, BODY_LIGHT);
-    draw_head(&mut canvas, 21, 21, true);
-    if show_z {
-        draw_sleep_z(&mut canvas, 6, 7);
+    // (head cx, head cy, body bob, tail droop, kernels still on the ground)
+    let spec = [
+        (21, 13, 0, false, 4),
+        (22, 17, 0, false, 4),
+        (23, 21, 1, true, 3),
+        (23, 24, 1, true, 3),
+        (21, 16, -1, false, 3),
+    ];
+    let (head_x, head_y, bob, droop, kernels) = spec[index % 5];
+    draw_tail(&mut canvas, 0, bob, droop);
+    draw_body(&mut canvas, 13, 20 + bob);
+    draw_leg(&mut canvas, 11, 25 + bob, 29, 0, false);
+    draw_leg(&mut canvas, 16, 25 + bob, 29, 0, false);
+    // Yellow corn kernels scattered on the ground in front of the chicken.
+    let spots = [(19, 29), (23, 29), (27, 29), (25, 30)];
+    for &(x, y) in spots.iter().take(kernels) {
+        draw_kernel(&mut canvas, x, y);
     }
+    draw_head(&mut canvas, head_x, head_y, false);
     finish(canvas)
 }
 

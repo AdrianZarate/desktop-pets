@@ -576,7 +576,7 @@ mod tests {
             BehaviorState::Laugh,
             BehaviorState::JumpForJoy,
         ] {
-            assert!((3..=6).contains(&luffy.frame_count(state)), "{state:?}");
+            assert!((3..=10).contains(&luffy.frame_count(state)), "{state:?}");
         }
         let pistol_widths: Vec<u32> = (0..luffy.frame_count(BehaviorState::GomuPistol))
             .map(|frame| luffy.image(BehaviorState::GomuPistol, false, frame).width)
@@ -597,7 +597,7 @@ mod tests {
             BehaviorState::Meditate,
             BehaviorState::DrinkSake,
         ] {
-            assert!((3..=6).contains(&zoro.frame_count(state)), "{state:?}");
+            assert!((3..=10).contains(&zoro.frame_count(state)), "{state:?}");
         }
 
         for species in Species::ALL {

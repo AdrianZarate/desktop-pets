@@ -22,6 +22,24 @@ enum RowMode {
     State,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum Facing {
+    #[default]
+    Right,
+    Left,
+    Both,
+}
+
+impl Facing {
+    fn passes(self) -> &'static [bool] {
+        match self {
+            Facing::Right => &[false],
+            Facing::Left => &[true],
+            Facing::Both => &[false, true],
+        }
+    }
+}
+
 #[derive(Default)]
 struct Options {
     output: String,
@@ -30,13 +48,15 @@ struct Options {
     zoom: u32,
     limit: Option<usize>,
     rows: Option<RowMode>,
+    columns: Option<usize>,
+    facing: Facing,
 }
 
 fn parse_options() -> Result<Options, String> {
     let mut args = std::env::args().skip(1);
     let output = args
         .next()
-        .ok_or("usage: sprite_sheet <output.png> [--only a,b] [--states idle,walk] [--zoom N] [--rows species|state]")?;
+        .ok_or("usage: sprite_sheet <output.png> [--only a,b] [--states idle,walk] [--zoom N] [--limit N] [--columns N] [--facing right|left|both] [--rows species|state]")?;
     let mut options = Options {
         output,
         species: Species::ALL.to_vec(),
@@ -44,6 +64,8 @@ fn parse_options() -> Result<Options, String> {
         zoom: 1,
         limit: None,
         rows: None,
+        columns: None,
+        facing: Facing::Right,
     };
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -92,6 +114,25 @@ fn parse_options() -> Result<Options, String> {
                         .filter(|limit| *limit >= 1)
                         .ok_or_else(|| format!("invalid limit: {value}"))?,
                 );
+            }
+            "--columns" => {
+                let value = args.next().ok_or("--columns needs a number")?;
+                options.columns = Some(
+                    value
+                        .parse::<usize>()
+                        .ok()
+                        .filter(|columns| *columns >= 1)
+                        .ok_or_else(|| format!("invalid columns: {value}"))?,
+                );
+            }
+            "--facing" => {
+                let value = args.next().ok_or("--facing needs right, left or both")?;
+                options.facing = match value.as_str() {
+                    "right" => Facing::Right,
+                    "left" => Facing::Left,
+                    "both" => Facing::Both,
+                    other => return Err(format!("invalid --facing value: {other}")),
+                };
             }
             "--rows" => {
                 let value = args.next().ok_or("--rows needs species or state")?;
@@ -148,38 +189,60 @@ fn state_allowed(options: &Options, state: BehaviorState) -> bool {
     options.states.is_empty() || options.states.contains(&state)
 }
 
+fn push_row(rows: &mut Vec<Row>, cells: Vec<Cell>, columns: Option<usize>) {
+    match columns {
+        Some(columns) => {
+            let mut chunk = Vec::new();
+            for cell in cells {
+                chunk.push(cell);
+                if chunk.len() == columns {
+                    rows.extend(Row::new(std::mem::take(&mut chunk)));
+                }
+            }
+            rows.extend(Row::new(chunk));
+        }
+        None => rows.extend(Row::new(cells)),
+    }
+}
+
 fn build_rows(options: &Options) -> Vec<Row> {
     let row_mode = options.rows.unwrap_or(RowMode::Species);
     let mut rows = Vec::new();
     for &species in &options.species {
         let pixel = species.scale() * options.zoom;
+        let mut groups: Vec<(Vec<Sprite>, u32)> = Vec::new();
         if row_mode == RowMode::Species {
-            let mut cells = Vec::new();
+            let mut frames = Vec::new();
             for &state in species.states() {
                 if !state_allowed(options, state) {
                     continue;
                 }
-                for frame in limit_frames(frames_for(species, state), options.limit) {
-                    cells.push(Cell {
-                        sprite: frame,
-                        pixel,
-                    });
-                }
+                frames.extend(limit_frames(frames_for(species, state), options.limit));
             }
-            rows.extend(Row::new(cells));
+            groups.push((frames, pixel));
         } else {
             for &state in species.states() {
                 if !state_allowed(options, state) {
                     continue;
                 }
-                let cells = limit_frames(frames_for(species, state), options.limit)
-                    .into_iter()
+                let frames = limit_frames(frames_for(species, state), options.limit);
+                groups.push((frames, pixel));
+            }
+        }
+        for (frames, pixel) in groups {
+            for &flip in options.facing.passes() {
+                let cells = frames
+                    .iter()
                     .map(|frame| Cell {
-                        sprite: frame,
+                        sprite: if flip {
+                            frame.flip_horizontal()
+                        } else {
+                            frame.clone()
+                        },
                         pixel,
                     })
                     .collect();
-                rows.extend(Row::new(cells));
+                push_row(&mut rows, cells, options.columns);
             }
         }
     }

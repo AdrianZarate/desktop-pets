@@ -272,7 +272,10 @@ pub fn animation_frame(state: BehaviorState, tick: u32, frame_count: usize) -> u
         | BehaviorState::SwordTraining
         | BehaviorState::Lost
         | BehaviorState::Meditate
-        | BehaviorState::DrinkSake => ((tick / ANIMATION_INTERVAL_TICKS) as usize) % frame_count,
+        | BehaviorState::DrinkSake
+        | BehaviorState::Bark
+        | BehaviorState::Graze
+        | BehaviorState::PeckCorn => ((tick / ANIMATION_INTERVAL_TICKS) as usize) % frame_count,
     }
 }
 

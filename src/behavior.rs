@@ -16,11 +16,17 @@ pub enum BehaviorState {
     Lost,
     Meditate,
     DrinkSake,
+    /// Dog replacement for Sleep: barking with a "¡Guau!" bubble.
+    Bark,
+    /// Cow and horse replacement for Sleep: grazing on grass at their feet.
+    Graze,
+    /// Chicken replacement for Sleep: pecking corn kernels off the ground.
+    PeckCorn,
 }
 
 impl BehaviorState {
     /// Every state defined by the app (superset of any single species set).
-    pub const ALL: [BehaviorState; 14] = [
+    pub const ALL: [BehaviorState; 17] = [
         BehaviorState::Idle,
         BehaviorState::Walk,
         BehaviorState::Sit,
@@ -35,14 +41,53 @@ impl BehaviorState {
         BehaviorState::Lost,
         BehaviorState::Meditate,
         BehaviorState::DrinkSake,
+        BehaviorState::Bark,
+        BehaviorState::Graze,
+        BehaviorState::PeckCorn,
     ];
 
-    /// Animal behavior set (unchanged since T2).
-    pub const ANIMAL_STATES: [BehaviorState; 6] = [
+    /// The cat is the only animal that still sleeps.
+    pub const CAT_STATES: [BehaviorState; 6] = [
         BehaviorState::Idle,
         BehaviorState::Walk,
         BehaviorState::Sit,
         BehaviorState::Sleep,
+        BehaviorState::Dragged,
+        BehaviorState::Falling,
+    ];
+
+    pub const DOG_STATES: [BehaviorState; 6] = [
+        BehaviorState::Idle,
+        BehaviorState::Walk,
+        BehaviorState::Sit,
+        BehaviorState::Bark,
+        BehaviorState::Dragged,
+        BehaviorState::Falling,
+    ];
+
+    pub const COW_STATES: [BehaviorState; 6] = [
+        BehaviorState::Idle,
+        BehaviorState::Walk,
+        BehaviorState::Sit,
+        BehaviorState::Graze,
+        BehaviorState::Dragged,
+        BehaviorState::Falling,
+    ];
+
+    pub const HORSE_STATES: [BehaviorState; 6] = [
+        BehaviorState::Idle,
+        BehaviorState::Walk,
+        BehaviorState::Sit,
+        BehaviorState::Graze,
+        BehaviorState::Dragged,
+        BehaviorState::Falling,
+    ];
+
+    pub const CHICKEN_STATES: [BehaviorState; 6] = [
+        BehaviorState::Idle,
+        BehaviorState::Walk,
+        BehaviorState::Sit,
+        BehaviorState::PeckCorn,
         BehaviorState::Dragged,
         BehaviorState::Falling,
     ];
@@ -85,6 +130,9 @@ impl BehaviorState {
             BehaviorState::Lost => 11,
             BehaviorState::Meditate => 12,
             BehaviorState::DrinkSake => 13,
+            BehaviorState::Bark => 14,
+            BehaviorState::Graze => 15,
+            BehaviorState::PeckCorn => 16,
         }
     }
 
@@ -96,13 +144,19 @@ impl BehaviorState {
             BehaviorState::Sleep => (120, 300),
             BehaviorState::Dragged | BehaviorState::Falling => (0, 0),
             BehaviorState::EatMeat => (70, 110),
-            BehaviorState::GomuPistol => (48, 48),
+            // 10 frames x 8 ticks: wind-up, long stretch, hold at full
+            // extension, then the snap back.
+            BehaviorState::GomuPistol => (80, 80),
             BehaviorState::Laugh => (56, 72),
             BehaviorState::JumpForJoy => (45, 55),
             BehaviorState::SwordTraining => (56, 72),
             BehaviorState::Lost => (64, 72),
             BehaviorState::Meditate => (96, 140),
             BehaviorState::DrinkSake => (56, 72),
+            // The three animal actions replace Sleep, so they keep its long
+            // duration range: the transition table stays identical to the
+            // cat's with Sleep swapped for the species action.
+            BehaviorState::Bark | BehaviorState::Graze | BehaviorState::PeckCorn => (120, 300),
         }
     }
 }
@@ -232,22 +286,34 @@ fn choose_next(species: Species, from: BehaviorState, rng: &mut Xorshift64) -> B
 }
 
 /// Transition weights for one species. Animals keep the exact original table
-/// (and therefore the exact original random sequence); Luffy and Zoro only
-/// list their own characteristic states, so Sit/Sleep are unreachable for them.
+/// with Sleep replaced by their own action (so the cat's sequence is unchanged
+/// and the others only swap that one state); Luffy and Zoro only list their own
+/// characteristic states, so Sit/Sleep are unreachable for them.
 fn transition_table(species: Species, from: BehaviorState) -> &'static [(BehaviorState, u32)] {
     use BehaviorState::*;
+    macro_rules! animal_rest_table {
+        ($action:ident) => {
+            match from {
+                Idle => &[(Walk, 55), (Sit, 25), ($action, 20)],
+                Walk => &[(Idle, 55), (Sit, 45)],
+                Sit => &[(Walk, 50), (Idle, 20), ($action, 30)],
+                Dragged | Falling => &[(Idle, 100)],
+                _ => &[(Idle, 100)],
+            }
+        };
+    }
     match species {
         Species::Luffy => match from {
             Idle => &[
-                (Walk, 45),
-                (EatMeat, 15),
-                (GomuPistol, 12),
-                (Laugh, 15),
-                (JumpForJoy, 13),
+                (Walk, 24),
+                (GomuPistol, 45),
+                (EatMeat, 9),
+                (Laugh, 11),
+                (JumpForJoy, 11),
             ],
-            Walk => &[(Idle, 60), (EatMeat, 20), (JumpForJoy, 20)],
-            EatMeat => &[(Idle, 60), (Laugh, 40)],
-            GomuPistol => &[(Idle, 50), (Laugh, 25), (JumpForJoy, 25)],
+            Walk => &[(Idle, 32), (GomuPistol, 42), (EatMeat, 8), (JumpForJoy, 18)],
+            EatMeat => &[(Idle, 50), (GomuPistol, 30), (Laugh, 20)],
+            GomuPistol => &[(Idle, 40), (Laugh, 30), (JumpForJoy, 30)],
             Laugh => &[(Idle, 60), (Walk, 40)],
             JumpForJoy => &[(Idle, 50), (Walk, 50)],
             Dragged | Falling => &[(Idle, 100)],
@@ -269,14 +335,10 @@ fn transition_table(species: Species, from: BehaviorState) -> &'static [(Behavio
             Dragged | Falling => &[(Idle, 100)],
             _ => &[(Idle, 100)],
         },
-        _ => match from {
-            Idle => &[(Walk, 55), (Sit, 25), (Sleep, 20)],
-            Walk => &[(Idle, 55), (Sit, 45)],
-            Sit => &[(Walk, 50), (Idle, 20), (Sleep, 30)],
-            Sleep => &[(Idle, 100)],
-            Dragged | Falling => &[(Idle, 100)],
-            _ => &[(Idle, 100)],
-        },
+        Species::Cat => animal_rest_table!(Sleep),
+        Species::Dog => animal_rest_table!(Bark),
+        Species::Cow | Species::Horse => animal_rest_table!(Graze),
+        Species::Chicken => animal_rest_table!(PeckCorn),
     }
 }
 
@@ -333,15 +395,75 @@ mod tests {
     }
 
     #[test]
-    fn animals_keep_the_exact_original_sequence() {
+    fn animals_replace_only_sleep_with_their_own_action() {
+        let replacement = |species: Species| match species {
+            Species::Cat => BehaviorState::Sleep,
+            Species::Dog => BehaviorState::Bark,
+            Species::Cow | Species::Horse => BehaviorState::Graze,
+            Species::Chicken => BehaviorState::PeckCorn,
+            _ => unreachable!(),
+        };
         for species in animal_species() {
+            let action = replacement(species);
             let mut animal = Behavior::new(species, 42);
             let mut cat = Behavior::new(Species::Cat, 42);
-            for _ in 0..2000 {
-                assert_eq!(animal.tick(), cat.tick(), "{species:?}");
-                assert_eq!(animal.state(), cat.state(), "{species:?}");
+            assert_eq!(animal.ticks_remaining(), cat.ticks_remaining());
+            for step in 0..5000 {
+                let animal_tick = animal.tick();
+                let cat_tick = cat.tick();
+                let expected = cat_tick.map(|state| {
+                    if state == BehaviorState::Sleep {
+                        action
+                    } else {
+                        state
+                    }
+                });
+                assert_eq!(animal_tick, expected, "{species:?} step {step}");
                 assert_eq!(animal.ticks_remaining(), cat.ticks_remaining());
             }
+        }
+    }
+
+    #[test]
+    fn only_the_cat_sleeps_and_every_animal_reaches_its_own_action() {
+        for seed in 1..=40u64 {
+            let mut cat = Behavior::new(Species::Cat, seed * 7919);
+            let mut saw_cat_sleep = false;
+            for _ in 0..20_000 {
+                cat.tick();
+                if cat.state() == BehaviorState::Sleep {
+                    saw_cat_sleep = true;
+                }
+            }
+            assert!(saw_cat_sleep, "the cat keeps sleeping (seed {seed})");
+        }
+        for (species, action) in [
+            (Species::Dog, BehaviorState::Bark),
+            (Species::Cow, BehaviorState::Graze),
+            (Species::Horse, BehaviorState::Graze),
+            (Species::Chicken, BehaviorState::PeckCorn),
+        ] {
+            let mut saw_action = 0u32;
+            for seed in 1..=40u64 {
+                let mut behavior = Behavior::new(species, seed * 7919);
+                for _ in 0..20_000 {
+                    behavior.tick();
+                    assert_ne!(
+                        behavior.state(),
+                        BehaviorState::Sleep,
+                        "{species:?} seed {seed} must never sleep"
+                    );
+                    assert!(
+                        species.states().contains(&behavior.state()),
+                        "{species:?} entered undeclared {:?}",
+                        behavior.state()
+                    );
+                    if behavior.state() == action {
+                        saw_action += 1;
+                    }
+                }
+            }
+            assert!(saw_action > 0, "{species:?} must reach {action:?}");
         }
     }
 
@@ -498,6 +620,59 @@ mod tests {
     }
 
     #[test]
+    fn luffy_gomu_pistol_is_frequent_and_reachable_from_idle_and_walk() {
+        let mut total = 0u64;
+        let mut pistol = 0u64;
+        let mut from_idle = 0u32;
+        let mut from_walk = 0u32;
+        let mut counts = vec![0u64; BehaviorState::ALL.len()];
+        for seed in 1..=40u64 {
+            let mut behavior =
+                Behavior::new(Species::Luffy, seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            let mut previous = behavior.state();
+            for _ in 0..20_000 {
+                if let Some(next) = behavior.tick() {
+                    if next == BehaviorState::GomuPistol {
+                        match previous {
+                            BehaviorState::Idle => from_idle += 1,
+                            BehaviorState::Walk => from_walk += 1,
+                            _ => {}
+                        }
+                    }
+                    previous = next;
+                }
+                total += 1;
+                counts[behavior.state().index()] += 1;
+                if behavior.state() == BehaviorState::GomuPistol {
+                    pistol += 1;
+                }
+            }
+        }
+        let share = pistol as f64 / total as f64;
+        assert!(
+            share >= 0.20,
+            "GomuPistol must be one of Luffy's most frequent actions: share {share:.3}, counts {counts:?}"
+        );
+        for other in [
+            BehaviorState::EatMeat,
+            BehaviorState::Laugh,
+            BehaviorState::JumpForJoy,
+        ] {
+            assert!(
+                counts[BehaviorState::GomuPistol.index()] >= counts[other.index()],
+                "GomuPistol should not be rarer than {other:?}: {counts:?}"
+            );
+        }
+        assert!(from_idle > 0, "GomuPistol must be reachable from Idle");
+        assert!(from_walk > 0, "GomuPistol must be reachable from Walk");
+        let (min, max) = duration_range_for(Species::Luffy, BehaviorState::GomuPistol);
+        assert!(
+            min >= 64,
+            "GomuPistol must last longer than the old 48 ticks ({min}..={max})"
+        );
+    }
+
+    #[test]
     fn zoro_lost_always_leads_back_to_walk() {
         let mut saw_lost = false;
         for seed in 1..=20u64 {
@@ -518,7 +693,25 @@ mod tests {
 
     #[test]
     fn state_sets_are_species_specific() {
-        assert_eq!(BehaviorState::ANIMAL_STATES.len(), 6);
+        assert_eq!(BehaviorState::CAT_STATES.len(), 6);
+        assert_eq!(BehaviorState::DOG_STATES.len(), 6);
+        assert_eq!(BehaviorState::COW_STATES.len(), 6);
+        assert_eq!(BehaviorState::HORSE_STATES.len(), 6);
+        assert_eq!(BehaviorState::CHICKEN_STATES.len(), 6);
+        assert!(BehaviorState::CAT_STATES.contains(&BehaviorState::Sleep));
+        assert!(BehaviorState::DOG_STATES.contains(&BehaviorState::Bark));
+        assert!(BehaviorState::COW_STATES.contains(&BehaviorState::Graze));
+        assert!(BehaviorState::HORSE_STATES.contains(&BehaviorState::Graze));
+        assert!(BehaviorState::CHICKEN_STATES.contains(&BehaviorState::PeckCorn));
+        for species in animal_species() {
+            if species != Species::Cat {
+                assert!(!species.states().contains(&BehaviorState::Sleep));
+            }
+            assert!(!species.states().contains(&BehaviorState::Bark) || species == Species::Dog);
+            assert!(
+                !species.states().contains(&BehaviorState::PeckCorn) || species == Species::Chicken
+            );
+        }
         assert_eq!(BehaviorState::LUFFY_STATES.len(), 8);
         assert_eq!(BehaviorState::ZORO_STATES.len(), 8);
         for state in [

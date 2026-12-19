@@ -17,7 +17,7 @@ pub(super) fn frames(state: BehaviorState) -> Vec<Sprite> {
         BehaviorState::Idle => vec![idle(false), idle(true)],
         BehaviorState::Walk => (0..4).map(walk).collect(),
         BehaviorState::Sit => vec![sit(false), sit(true)],
-        BehaviorState::Sleep => vec![sleep(false), sleep(true)],
+        BehaviorState::Bark => (0..5).map(bark).collect(),
         BehaviorState::Dragged => vec![dragged(false), dragged(true)],
         BehaviorState::Falling => (0..2).map(falling).collect(),
         _ => Vec::new(),
@@ -190,24 +190,61 @@ fn sit(blink: bool) -> Sprite {
     finish(canvas)
 }
 
-fn sleep(show_z: bool) -> Sprite {
-    let mut canvas = circle_canvas();
-    let tail_points = [(7, 27), (4, 26), (3, 23)];
-    for &(x, y) in &tail_points {
-        canvas.fill_ellipse(x, y, 2, 2, FUR_DARK);
-    }
-    canvas.fill_ellipse(3, 23, 1, 1, FUR_LIGHT);
+/// The bark frames are taller than the 32x32 base box so the "¡Guau!"
+/// bubble fits above the dog; the dog itself is shifted down by `BARK_DY`.
+const BARK_DY: i32 = 14;
+const BARK_WIDTH: u32 = 44;
+const BARK_HEIGHT: u32 = 46;
 
-    canvas.fill_ellipse(13, 23, 9, 5, FUR);
-    canvas.fill_ellipse(11, 25, 5, 3, FUR_DARK);
-    canvas.fill_ellipse(12, 20, 4, 2, FUR_LIGHT);
-    canvas.fill_ellipse(15, 28, 2, 1, CREAM);
-    canvas.fill_ellipse(19, 28, 2, 1, CREAM);
-    draw_head(&mut canvas, 21, 21, true, false, false, 0);
-    if show_z {
-        draw_sleep_z(&mut canvas, 6, 7);
-    }
-    finish(canvas)
+fn bark(index: usize) -> Sprite {
+    let mut canvas = Canvas::new(BARK_WIDTH, BARK_HEIGHT);
+    let dy = BARK_DY;
+    // (head bob, mouth openness, tail wag side)
+    let spec = [
+        (0, 2, false),
+        (-1, 3, true),
+        (-1, 2, false),
+        (0, 3, true),
+        (0, 1, false),
+    ];
+    let (head_bob, open, wag) = spec[index % 5];
+    draw_tail(&mut canvas, 0, dy, wag);
+    draw_leg(&mut canvas, 8, 21 + dy, 28 + dy, FUR_DARK, CREAM_SHADOW);
+    draw_leg(&mut canvas, 17, 21 + dy, 28 + dy, FUR_DARK, CREAM_SHADOW);
+    draw_body(&mut canvas, dy);
+    draw_leg(&mut canvas, 11, 22 + dy, 28 + dy, FUR, CREAM);
+    draw_leg(&mut canvas, 20, 22 + dy, 28 + dy, FUR, CREAM);
+    draw_collar(&mut canvas, 17 + dy);
+    draw_bark_head(&mut canvas, 21, 11 + dy + head_bob, open);
+    // The bubble lives on the unmirrored overlay layer so "¡Guau!" never
+    // reads backwards when the dog faces left.
+    let mut bubble = Canvas::new(BARK_WIDTH, BARK_HEIGHT);
+    text::draw_bubble(&mut bubble, 5, 2, "¡Guau!");
+    finish_layered(canvas, Some(bubble), None, |_| {})
+}
+
+fn draw_bark_head(canvas: &mut Canvas, cx: i32, cy: i32, open: i32) {
+    canvas.fill_ellipse(cx - 6, cy + 1, 2, 5, EAR);
+    canvas.fill_ellipse(cx - 6, cy + 3, 1, 3, EAR_DARK);
+    canvas.fill_ellipse(cx + 6, cy + 1, 2, 5, EAR);
+    canvas.fill_ellipse(cx + 6, cy + 3, 1, 3, EAR_DARK);
+
+    canvas.fill_ellipse(cx, cy, 7, 6, FUR);
+    canvas.fill_ellipse(cx - 2, cy - 3, 4, 2, FUR_LIGHT);
+    canvas.fill_rect(cx - 3, cy - 2, cx - 1, cy - 2, FUR_LIGHT);
+    canvas.fill_rect(cx + 1, cy - 2, cx + 3, cy - 2, FUR_LIGHT);
+
+    // Upper snout and dark open mouth cavity; the jaw drops with `open`.
+    canvas.fill_ellipse(cx + 1, cy + 2, 4, 2, CREAM);
+    let cavity_y = cy + 4 + open / 2;
+    canvas.fill_ellipse(cx + 1, cavity_y, 2, open, OUTLINE);
+    canvas.fill_rect(cx, cavity_y, cx + 2, cavity_y, TONGUE);
+    canvas.fill_ellipse(cx + 1, cy + 4 + open, 3, 1, CREAM);
+    canvas.set(cx + 1, cy + 4 + open, CREAM_SHADOW);
+
+    open_eye(canvas, cx - 2, cy - 1);
+    open_eye(canvas, cx + 2, cy - 1);
+    canvas.fill_ellipse(cx + 2, cy + 1, 1, 1, OUTLINE);
 }
 
 fn dragged(sway: bool) -> Sprite {

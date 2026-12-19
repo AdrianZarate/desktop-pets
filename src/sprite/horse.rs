@@ -9,13 +9,17 @@ const MANE_LIGHT: Rgba = Rgba::new(118, 78, 68, 255);
 const MUZZLE: Rgba = Rgba::new(246, 224, 198, 255);
 const MUZZLE_DARK: Rgba = Rgba::new(214, 178, 152, 255);
 const HOOF: Rgba = Rgba::new(66, 54, 60, 255);
+const GRASS: Rgba = Rgba::new(108, 184, 88, 255);
+const GRASS_DARK: Rgba = Rgba::new(70, 138, 66, 255);
+const GRASS_LIGHT: Rgba = Rgba::new(163, 220, 120, 255);
+const MOUTH: Rgba = Rgba::new(112, 60, 58, 255);
 
 pub(super) fn frames(state: BehaviorState) -> Vec<Sprite> {
     match state {
         BehaviorState::Idle => vec![idle(false), idle(true)],
         BehaviorState::Walk => (0..4).map(walk).collect(),
         BehaviorState::Sit => vec![sit(false), sit(true)],
-        BehaviorState::Sleep => vec![sleep(false), sleep(true)],
+        BehaviorState::Graze => (0..5).map(graze).collect(),
         BehaviorState::Dragged => vec![dragged(false), dragged(true)],
         BehaviorState::Falling => (0..2).map(falling).collect(),
         _ => Vec::new(),
@@ -183,28 +187,88 @@ fn sit(blink: bool) -> Sprite {
     finish(canvas)
 }
 
-fn sleep(show_z: bool) -> Sprite {
+fn draw_grass(canvas: &mut Canvas, x: i32, base_y: i32, height: i32) {
+    canvas.fill_rect(x, base_y - height, x, base_y, GRASS);
+    canvas.fill_rect(x - 2, base_y - height + 1, x - 2, base_y, GRASS_DARK);
+    canvas.fill_rect(x + 2, base_y - height + 2, x + 2, base_y, GRASS_LIGHT);
+    canvas.set(x, base_y - height, GRASS_LIGHT);
+    canvas.set(x - 1, base_y, GRASS_DARK);
+    canvas.set(x + 1, base_y, GRASS_DARK);
+    canvas.set(x + 2, base_y - height + 2, GRASS);
+}
+
+fn graze(index: usize) -> Sprite {
     let mut canvas = circle_canvas();
-    let tail_points = [(6, 26), (3, 24), (3, 21), (5, 19)];
-    for &(x, y) in &tail_points {
+    // (head dy, chew phase, tail wave)
+    let spec = [
+        (0, 0, false),
+        (0, 1, true),
+        (1, 0, false),
+        (0, 2, true),
+        (0, 1, false),
+    ];
+    let (head_dy, chew, wave) = spec[index % 5];
+
+    draw_tail(&mut canvas, 0, 0, wave);
+    draw_leg(&mut canvas, 8, 21, 29, BODY_DARK, false);
+    draw_leg(&mut canvas, 18, 21, 29, BODY_DARK, false);
+    draw_body(&mut canvas, 12, 20);
+    draw_leg(&mut canvas, 11, 22, 29, BODY, true);
+    draw_leg(&mut canvas, 20, 22, 29, BODY, false);
+
+    // Neck drops to the grass with the head and mane hanging down.
+    canvas.fill_ellipse(20, 20, 3, 5, BODY);
+    canvas.fill_ellipse(19, 21, 1, 4, BODY_DARK);
+    for (x, y) in [(16, 17), (15, 19), (15, 22), (16, 25)] {
         canvas.fill_ellipse(x, y, 2, 2, MANE);
     }
-    canvas.fill_ellipse(5, 19, 1, 1, MANE_LIGHT);
-    canvas.fill_ellipse(3, 22, 1, 1, MANE_LIGHT);
-
-    canvas.fill_ellipse(13, 23, 10, 5, BODY);
-    canvas.fill_ellipse(11, 25, 5, 2, BODY_DARK);
-    canvas.fill_ellipse(10, 20, 4, 2, BODY_LIGHT);
-    canvas.fill_ellipse(9, 28, 2, 1, HOOF);
-    canvas.fill_ellipse(13, 28, 2, 1, HOOF);
-
-    canvas.fill_ellipse(20, 22, 4, 3, BODY);
-    draw_mane(&mut canvas, 18, 18, -1);
-    draw_head(&mut canvas, 23, 22, true);
-    if show_z {
-        draw_sleep_z(&mut canvas, 6, 7);
-    }
+    canvas.fill_ellipse(16, 17, 1, 1, MANE_LIGHT);
+    canvas.fill_ellipse(15, 22, 1, 1, MANE_LIGHT);
+    draw_graze_head(&mut canvas, 23, 23 + head_dy, chew);
+    // Grass tufts at the hooves, in front of them and of the muzzle.
+    draw_grass(&mut canvas, 8, 29, 4);
+    draw_grass(&mut canvas, 23, 29, 5);
+    draw_grass(&mut canvas, 28, 29, 3);
     finish(canvas)
+}
+
+fn draw_graze_head(canvas: &mut Canvas, cx: i32, cy: i32, chew: i32) {
+    for ear_x in [cx - 2, cx + 2] {
+        canvas.fill_triangle_peak(ear_x, cy - 7, 4, 2, BODY);
+        canvas.set(ear_x, cy - 5, PINK);
+    }
+    canvas.fill_ellipse(cx, cy, 4, 4, BODY);
+    canvas.fill_ellipse(cx - 1, cy - 2, 2, 1, BODY_LIGHT);
+    canvas.fill_rect(cx + 1, cy - 3, cx + 1, cy - 2, MUZZLE);
+    open_eye(canvas, cx, cy - 1);
+
+    let muzzle_x = cx + 3;
+    let muzzle_y = cy + 4;
+    canvas.fill_ellipse(muzzle_x, muzzle_y, 3, 2, MUZZLE);
+    canvas.fill_ellipse(muzzle_x, muzzle_y + 1, 2, 1, MUZZLE_DARK);
+    canvas.fill_rect(muzzle_x - 1, muzzle_y, muzzle_x - 1, muzzle_y + 1, OUTLINE);
+    if chew == 0 {
+        canvas.fill_rect(
+            muzzle_x - 2,
+            muzzle_y + 1,
+            muzzle_x,
+            muzzle_y + 1,
+            MUZZLE_DARK,
+        );
+    } else {
+        // Chewing: the mouth opens inside the muzzle and a grass blade moves.
+        canvas.fill_rect(
+            muzzle_x - 2,
+            muzzle_y + 1,
+            muzzle_x,
+            muzzle_y + 1,
+            MUZZLE_DARK,
+        );
+        canvas.set(muzzle_x - 2, muzzle_y + 1 + chew, MOUTH);
+        canvas.set(muzzle_x - 1, muzzle_y + 1 + chew, MOUTH);
+        canvas.set(muzzle_x - 3, muzzle_y + 1 + chew, GRASS);
+        canvas.set(muzzle_x - 4, muzzle_y + chew, GRASS_DARK);
+    }
 }
 
 fn dragged(sway: bool) -> Sprite {

@@ -2,8 +2,8 @@
 
 Aplicación de escritorio para Windows escrita en Rust. Una o varias mascotas
 virtuales de pixel art dibujadas por código pasean por encima de todas las
-ventanas y de todos los monitores, caminan, se sientan, duermen y se pueden
-arrastrar con el mouse. Incluye un selector nativo de mascotas y un ícono en
+ventanas y de todos los monitores, caminan, se sientan, tienen sus
+comportamientos propios y se pueden arrastrar con el mouse. Incluye un selector nativo de mascotas y un ícono en
 la bandeja del sistema para controlar la app.
 
 ## Requisitos
@@ -45,7 +45,8 @@ Especies disponibles: **Gato**, **Perro**, **Vaca**, **Caballo**, **Pollo**,
 **Luffy** y **Zoro**. Todas tienen arte pixel art propio y animaciones para
 reposo, caminata, ser arrastradas y caer. Los animales (Gato, Perro, Vaca,
 Caballo y Pollo) se dibujan en 32×32 píxeles lógicos escalados ×3 y además se
-sientan y duermen (con la “z”).
+sientan; solo el gato duerme (con la “z”), mientras que el perro ladra, la vaca
+y el caballo comen pasto y el pollo picotea maíz.
 
 Luffy y Zoro son fan art chibi de One Piece, también dibujado por código pero
 con más resolución y proporciones más naturales: 64×64 píxeles lógicos
@@ -54,7 +55,11 @@ apoyados en el piso). Luffy tiene su sombrero de paja con banda roja, pelo negro
 despeinado, cicatriz bajo el ojo izquierdo, chaleco rojo abierto, short azul,
 sandalias y gran sonrisa; Zoro tiene el pelo verde corto, tres katanas en la
 cadera, camisa blanca, haramaki verde, pantalón oscuro, botas y tres aros
-dorados en la oreja izquierda.
+dorados en la oreja izquierda. Los detalles asimétricos (la cicatriz y el ojo
+cerrado de Zoro, sus aros en la oreja izquierda y la cicatriz de Luffy) quedan
+siempre del mismo lado del cuerpo: no se intercambian cuando el personaje mira
+hacia la izquierda, y las katanas de Zoro van bien pegadas a la cadera y al
+haramaki con las vainas junto a la pierna en todos sus estados.
 
 ## Ícono de la aplicación
 
@@ -111,7 +116,9 @@ reemplaza el directorio de configuración.
 - Soltá el mouse y la mascota cae con gravedad hasta el borde inferior del área
   de trabajo del monitor que tenga debajo.
 - Por su cuenta, los animales alternan al azar entre reposo, caminata
-  (incluso entre monitores), sentarse y dormir.
+  (incluso entre monitores), sentarse y su acción característica: el perro
+  ladra con un globo de “¡Guau!”, la vaca y el caballo bajan la cabeza a comer
+  pasto y el pollo picotea granos de maíz. Solo el gato duerme.
 - Podés arrastrar a tus mascotas con el mouse en cualquier momento.
 
 ## Comportamientos de Luffy y Zoro
@@ -124,8 +131,11 @@ su propio conjunto de comportamientos característicos, también elegidos al aza
 - Reposo: sonríe con su gran sonrisa y de vez en cuando se acomoda el sombrero.
 - Caminata saltarina.
 - Come carne: sostiene un gran hueso con carne, mastica y hincha los cachetes.
-- Gomu Gomu no Pistol: estira el brazo hacia el lado al que mira, con el puño
-al final, y lo encoge de vuelta.
+- Gomu Gomu no Pistol: es uno de sus movimientos más frecuentes, tanto desde
+el reposo como al caminar. Estira el brazo mucho más lejos hacia el lado al
+que mira, con un puño grande y bien marcado y líneas de velocidad, mantiene el
+puño extendido un instante y después lo encoge de vuelta de golpe. Los pies
+quedan siempre apoyados en el piso.
 - Se ríe a carcajadas con el cuerpo temblando y un globo de diálogo que dice
 “Shishishi”.
 - Salta de alegría con los brazos arriba y vuelve a quedar apoyado en el piso.
@@ -133,7 +143,8 @@ al final, y lo encoge de vuelta.
 **Zoro**
 
 - Reposo con los brazos cruzados.
-- Caminata con una mano apoyada en las katanas.
+- Caminata con una mano apoyada en las katanas, que descansan pegadas al
+  haramaki y a la pierna.
 - Entrenamiento con espada: desenvaina una katana y da un tajo con su arco de
 filo.
 - Se pierde: se detiene, mira a un lado y al otro con un globo de “?”, da la

@@ -118,12 +118,17 @@ impl Species {
     }
 
     /// Behavior states this species can be in (including input-driven
-    /// Dragged/Falling). Luffy and Zoro never sit or sleep like the animals.
+    /// Dragged/Falling). Only the cat sleeps; Luffy and Zoro never sit or
+    /// sleep like the animals.
     pub fn states(self) -> &'static [BehaviorState] {
         match self {
             Species::Luffy => &BehaviorState::LUFFY_STATES,
             Species::Zoro => &BehaviorState::ZORO_STATES,
-            _ => &BehaviorState::ANIMAL_STATES,
+            Species::Cat => &BehaviorState::CAT_STATES,
+            Species::Dog => &BehaviorState::DOG_STATES,
+            Species::Cow => &BehaviorState::COW_STATES,
+            Species::Horse => &BehaviorState::HORSE_STATES,
+            Species::Chicken => &BehaviorState::CHICKEN_STATES,
         }
     }
 }
@@ -171,6 +176,18 @@ pub(super) const OUTLINE: Rgba = Rgba::new(45, 35, 40, 255);
 pub const EYE: Rgba = Rgba::new(28, 28, 36, 255);
 pub(super) const HIGHLIGHT: Rgba = Rgba::new(255, 255, 255, 255);
 
+/// Post-flip details layer for asymmetric art (eye scar, closed scarred eye,
+/// earrings). The characters are drawn front-facing, so a detail's anatomical
+/// side is its side relative to the face centre in both facings. The layer
+/// keeps its pixel content unmirrored and follows the face centre: flipping
+/// mirrors the anchor and moves the details with it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DetailLayer {
+    pixels: Vec<Rgba>,
+    /// Face centre x the details are attached to.
+    anchor_x: i32,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sprite {
     width: u32,
@@ -180,6 +197,8 @@ pub struct Sprite {
     /// must never be mirrored: when the sprite is flipped only this layer's
     /// position is mirrored, its pixel content keeps its left-to-right order.
     overlay: Option<Vec<Rgba>>,
+    /// Asymmetric details that keep their anatomical side when facing left.
+    details: Option<DetailLayer>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -209,6 +228,12 @@ impl Sprite {
                 return pixel;
             }
         }
+        if let Some(details) = &self.details {
+            let pixel = details.pixels[index];
+            if pixel.a != 0 {
+                return pixel;
+            }
+        }
         self.pixels[index]
     }
 
@@ -216,6 +241,32 @@ impl Sprite {
     #[cfg(test)]
     pub fn has_overlay(&self) -> bool {
         self.overlay.is_some()
+    }
+
+    /// The unlayered art pixels, used by tests to check that the body still
+    /// mirrors normally while the details layer does not.
+    #[cfg(test)]
+    pub fn base_pixel(&self, x: u32, y: u32) -> Rgba {
+        if x >= self.width || y >= self.height {
+            return Rgba::transparent();
+        }
+        self.pixels[(y * self.width + x) as usize]
+    }
+
+    #[cfg(test)]
+    pub fn detail_pixel(&self, x: u32, y: u32) -> Rgba {
+        if x >= self.width || y >= self.height {
+            return Rgba::transparent();
+        }
+        match &self.details {
+            Some(details) => details.pixels[(y * self.width + x) as usize],
+            None => Rgba::transparent(),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn detail_anchor(&self) -> Option<i32> {
+        self.details.as_ref().map(|details| details.anchor_x)
     }
 
     pub fn flip_horizontal(&self) -> Sprite {
@@ -255,11 +306,34 @@ impl Sprite {
             }
             out
         });
+        let details = self.details.as_ref().map(|layer| {
+            let anchor_x = self.width as i32 - 1 - layer.anchor_x;
+            let delta = anchor_x - layer.anchor_x;
+            let mut out = vec![Rgba::transparent(); layer.pixels.len()];
+            for y in 0..self.height {
+                for x in 0..self.width {
+                    let pixel = layer.pixels[(y * self.width + x) as usize];
+                    if pixel.a == 0 {
+                        continue;
+                    }
+                    let target_x = x as i32 + delta;
+                    if target_x < 0 || target_x >= self.width as i32 {
+                        continue;
+                    }
+                    out[(y * self.width + target_x as u32) as usize] = pixel;
+                }
+            }
+            DetailLayer {
+                pixels: out,
+                anchor_x,
+            }
+        });
         Sprite {
             width: self.width,
             height: self.height,
             pixels,
             overlay,
+            details,
         }
     }
 
@@ -496,6 +570,7 @@ impl Canvas {
             height: self.height,
             pixels: self.pixels,
             overlay: None,
+            details: None,
         }
     }
 }
@@ -505,20 +580,16 @@ pub(super) fn finish(mut canvas: Canvas) -> Sprite {
     canvas.into_sprite()
 }
 
-/// Finishes the sprite and then paints extra effect pixels (slash arcs, speed
-/// lines) on top without outlining them.
-pub(super) fn finish_with(mut canvas: Canvas, effects: impl FnOnce(&mut Canvas)) -> Sprite {
-    canvas.add_outline(OUTLINE);
-    effects(&mut canvas);
-    canvas.into_sprite()
-}
-
 /// Finishes a sprite that carries an unmirrored text overlay layer (speech
-/// bubble with its glyphs). The layer is outlined on its own and kept separate
-/// so `Sprite::flip_horizontal` mirrors its position but never its content.
+/// bubble with its glyphs) and/or a post-flip details layer (asymmetric face
+/// details anchored to `anchor_x`). The overlay is outlined on its own and
+/// kept separate so `Sprite::flip_horizontal` mirrors its position but never
+/// its content; the details layer never mirrors at all, it only follows the
+/// mirrored face anchor.
 pub(super) fn finish_layered(
     mut canvas: Canvas,
     overlay: Option<Canvas>,
+    details: Option<(Canvas, i32)>,
     effects: impl FnOnce(&mut Canvas),
 ) -> Sprite {
     canvas.add_outline(OUTLINE);
@@ -527,11 +598,16 @@ pub(super) fn finish_layered(
         layer.add_outline(OUTLINE);
         layer.pixels
     });
+    let details = details.map(|(layer, anchor_x)| DetailLayer {
+        pixels: layer.pixels,
+        anchor_x,
+    });
     Sprite {
         width: canvas.width,
         height: canvas.height,
         pixels: canvas.pixels,
         overlay: overlay_pixels,
+        details,
     }
 }
 
@@ -764,11 +840,6 @@ mod tests {
             ),
             (
                 Species::Dog,
-                BehaviorState::Sleep,
-                &[0xb0c7ba587d861824, 0x48fbe9d394186c59],
-            ),
-            (
-                Species::Dog,
                 BehaviorState::Dragged,
                 &[0xa625fa913beb3ace, 0xb4bb78455eaccbea],
             ),
@@ -796,11 +867,6 @@ mod tests {
                 Species::Cow,
                 BehaviorState::Sit,
                 &[0x62769bb8dd758eb6, 0x7e2b4b2f36bcc0c6],
-            ),
-            (
-                Species::Cow,
-                BehaviorState::Sleep,
-                &[0x82c87fc4a8c1035c, 0xfbae6411af52d501],
             ),
             (
                 Species::Cow,
@@ -834,11 +900,6 @@ mod tests {
             ),
             (
                 Species::Horse,
-                BehaviorState::Sleep,
-                &[0xcdf46d1383c34121, 0xaff486d061edea74],
-            ),
-            (
-                Species::Horse,
                 BehaviorState::Dragged,
                 &[0x581853a9ec39a186, 0xf96783eab6c396e6],
             ),
@@ -869,11 +930,6 @@ mod tests {
             ),
             (
                 Species::Chicken,
-                BehaviorState::Sleep,
-                &[0x6f47bf8f5d6a18ad, 0x02addc97fcc6bd40],
-            ),
-            (
-                Species::Chicken,
                 BehaviorState::Dragged,
                 &[0xd84d1ce1e34dfbf3, 0x4cea3b31efd3bb66],
             ),
@@ -893,6 +949,76 @@ mod tests {
                     "{species:?} {state:?} frame {index} changed"
                 );
             }
+        }
+    }
+
+    /// Frames for the animal actions that replaced Sleep (T14). Dog, cow,
+    /// horse and chicken no longer draw Sleep frames; every other animal
+    /// frame is still pinned by `animal_frames_match_pre_change_hashes`.
+    #[test]
+    fn replacement_animal_action_frames_match_hashes() {
+        let expected: &[(Species, BehaviorState, &[u64])] = &[
+            (
+                Species::Dog,
+                BehaviorState::Bark,
+                &[
+                    0xe4492d630781f9bb,
+                    0xb7e2bc3e28c68c32,
+                    0x3767162e5fea38fc,
+                    0x2f649ffa2fa78cc9,
+                    0x8e2a9be17a1439d7,
+                ],
+            ),
+            (
+                Species::Cow,
+                BehaviorState::Graze,
+                &[
+                    0x7ab0e7882eb6e0cd,
+                    0x7f830d7ff4c744e6,
+                    0x9ecbce037940880d,
+                    0x81a5377c2c95fde3,
+                    0x54965cc546fe7112,
+                ],
+            ),
+            (
+                Species::Horse,
+                BehaviorState::Graze,
+                &[
+                    0x033ad4d60e61ab4b,
+                    0xff4becac862cb238,
+                    0x0e0aad520f41a5cc,
+                    0x17b54d000dd74873,
+                    0xee971a05eadf3e15,
+                ],
+            ),
+            (
+                Species::Chicken,
+                BehaviorState::PeckCorn,
+                &[
+                    0x0ec2744ba24b1159,
+                    0x5efe8a5ac836c98d,
+                    0x69a18041fe9963b6,
+                    0xa65305ea1db2aaa0,
+                    0xbfdd58f1f80db19f,
+                ],
+            ),
+        ];
+        for (species, state, hashes) in expected {
+            let frames = frames_for(*species, *state);
+            assert_eq!(frames.len(), hashes.len(), "{species:?} {state:?} frames");
+            for (index, (frame, expected_hash)) in frames.iter().zip(hashes.iter()).enumerate() {
+                assert_eq!(
+                    fnv1a(frame),
+                    *expected_hash,
+                    "{species:?} {state:?} frame {index} changed"
+                );
+            }
+        }
+        for species in [Species::Dog, Species::Cow, Species::Horse, Species::Chicken] {
+            assert!(
+                frames_for(species, BehaviorState::Sleep).is_empty(),
+                "{species:?} no longer has Sleep frames"
+            );
         }
     }
 
@@ -921,24 +1047,57 @@ mod tests {
             assert!(frames_for(species, BehaviorState::Sit).is_empty());
             assert!(frames_for(species, BehaviorState::Sleep).is_empty());
         }
-        for species in [
-            Species::Cat,
-            Species::Dog,
-            Species::Cow,
-            Species::Horse,
-            Species::Chicken,
+        for (species, action) in [
+            (Species::Cat, BehaviorState::Sleep),
+            (Species::Dog, BehaviorState::Bark),
+            (Species::Cow, BehaviorState::Graze),
+            (Species::Horse, BehaviorState::Graze),
+            (Species::Chicken, BehaviorState::PeckCorn),
         ] {
             let states = species.states();
             for state in [
                 BehaviorState::Idle,
                 BehaviorState::Walk,
                 BehaviorState::Sit,
-                BehaviorState::Sleep,
+                action,
                 BehaviorState::Dragged,
                 BehaviorState::Falling,
             ] {
                 assert!(states.contains(&state), "{species:?} keeps {state:?}");
             }
+            assert_eq!(states.len(), 6, "{species:?} keeps the six animal states");
+        }
+    }
+
+    #[test]
+    fn animals_replace_sleep_with_their_own_action_frames() {
+        assert_eq!(
+            frames_for(Species::Cat, BehaviorState::Sleep).len(),
+            2,
+            "cat keeps its Sleep frames"
+        );
+        for (species, action) in [
+            (Species::Dog, BehaviorState::Bark),
+            (Species::Cow, BehaviorState::Graze),
+            (Species::Horse, BehaviorState::Graze),
+            (Species::Chicken, BehaviorState::PeckCorn),
+        ] {
+            assert!(
+                frames_for(species, BehaviorState::Sleep).is_empty(),
+                "{species:?} must not draw Sleep frames"
+            );
+            let frames = frames_for(species, action);
+            assert!(
+                (3..=6).contains(&frames.len()),
+                "{species:?} {action:?} needs 3-6 frames, got {}",
+                frames.len()
+            );
+            assert!(
+                frames
+                    .iter()
+                    .all(|frame| frame.width() >= 32 && frame.height() >= 32),
+                "{species:?} {action:?} keeps the 32x32 base canvas"
+            );
         }
     }
 
@@ -961,7 +1120,7 @@ mod tests {
             );
             let frames = frames_for(species, state);
             assert!(
-                (3..=6).contains(&frames.len()),
+                (3..=10).contains(&frames.len()),
                 "{species:?} {state:?} has {} frames",
                 frames.len()
             );
@@ -1036,7 +1195,7 @@ mod tests {
                 }
                 let count = frames_for(species, *state).len();
                 assert!(
-                    (3..=6).contains(&count),
+                    (3..=10).contains(&count),
                     "{species:?} {state:?} has {count}"
                 );
             }
@@ -1178,6 +1337,29 @@ mod tests {
     }
 
     #[test]
+    fn gomu_pistol_stretches_longer_with_a_hold_at_full_extension() {
+        let frames = frames_for(Species::Luffy, BehaviorState::GomuPistol);
+        assert!(
+            frames.len() >= 8,
+            "GomuPistol needs a longer sequence, got {} frames",
+            frames.len()
+        );
+        let max_width = frames.iter().map(|frame| frame.width()).max().unwrap();
+        assert!(
+            max_width >= 180,
+            "stretch must reach further, widest frame is {max_width}"
+        );
+        let hold_frames = frames
+            .iter()
+            .filter(|frame| frame.width() == max_width)
+            .count();
+        assert!(
+            hold_frames >= 2,
+            "there must be a visible hold at full extension, got {hold_frames} widest frames"
+        );
+    }
+
+    #[test]
     fn gomu_pistol_wide_frame_hit_tests_only_opaque_pixels() {
         let frames = frames_for(Species::Luffy, BehaviorState::GomuPistol);
         let widest = frames
@@ -1219,13 +1401,96 @@ mod tests {
         assert_eq!(alpha(image.width - 1, image.height - 1), 0);
     }
 
+    /// S13: Zoro's three katanas sit tight against his body. Every hilt and
+    /// scabbard pixel must be 4-connected to the torso silhouette without
+    /// relying on the shared outline pass, so there is no transparent gap
+    /// between the body and the swords in any state.
+    #[test]
+    fn zoro_katanas_touch_the_body_without_a_transparent_gap() {
+        let sword_colors = [
+            zoro::HILT_WHITE,
+            zoro::HILT_WHITE_SHADE,
+            zoro::HILT_BLACK,
+            zoro::HILT_BLACK_LIGHT,
+            zoro::HILT_RED,
+            zoro::HILT_RED_LIGHT,
+            zoro::SWORD_DARK,
+            zoro::SWORD_LIGHT,
+        ];
+        for state in Species::Zoro.states() {
+            for (index, frame) in frames_for(Species::Zoro, *state).iter().enumerate() {
+                let width = frame.width();
+                let height = frame.height();
+                let solid = |x: u32, y: u32| {
+                    let pixel = frame.pixel(x, y);
+                    pixel.a != 0 && pixel != OUTLINE
+                };
+                let mut component = vec![u32::MAX; (width * height) as usize];
+                let mut sizes: Vec<u32> = Vec::new();
+                for y in 0..height {
+                    for x in 0..width {
+                        let start = (y * width + x) as usize;
+                        if !solid(x, y) || component[start] != u32::MAX {
+                            continue;
+                        }
+                        let id = sizes.len() as u32;
+                        component[start] = id;
+                        let mut stack = vec![(x, y)];
+                        let mut size = 0u32;
+                        while let Some((cx, cy)) = stack.pop() {
+                            size += 1;
+                            for (dx, dy) in [(1i32, 0i32), (-1, 0), (0, 1), (0, -1)] {
+                                let nx = cx as i32 + dx;
+                                let ny = cy as i32 + dy;
+                                if nx < 0 || ny < 0 || nx >= width as i32 || ny >= height as i32 {
+                                    continue;
+                                }
+                                let (nx, ny) = (nx as u32, ny as u32);
+                                let idx = (ny * width + nx) as usize;
+                                if component[idx] == u32::MAX && solid(nx, ny) {
+                                    component[idx] = id;
+                                    stack.push((nx, ny));
+                                }
+                            }
+                        }
+                        sizes.push(size);
+                    }
+                }
+                let body = sizes
+                    .iter()
+                    .enumerate()
+                    .max_by_key(|(_, &size)| size)
+                    .map(|(id, _)| id as u32)
+                    .expect("body component");
+                let mut checked = 0;
+                for y in 0..height {
+                    for x in 0..width {
+                        let pixel = frame.pixel(x, y);
+                        if sword_colors.contains(&pixel) {
+                            assert_eq!(
+                                component[(y * width + x) as usize], body,
+                                "Zoro {state:?} frame {index}: sword pixel at ({x},{y}) is detached from the body"
+                            );
+                            checked += 1;
+                        }
+                    }
+                }
+                assert!(
+                    checked >= 20,
+                    "Zoro {state:?} frame {index} needs visible sword pixels, got {checked}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn pixel_font_covers_speech_bubble_text() {
-        for ch in "Shishishi?.".chars() {
+        for ch in "Shishishi?.¡Guau!".chars() {
             assert!(text::supports(ch), "missing glyph for {ch:?}");
         }
         assert_eq!(text::text_width("Shishishi"), 35);
         assert!(text::text_width("?") > 0);
+        assert_eq!(text::text_width("¡Guau!"), 23);
     }
 
     fn assert_bubble_not_mirrored(
@@ -1305,6 +1570,12 @@ mod tests {
             // The character art below the bubble is still mirrored normally.
             for y in bubble_rows.end..frame.height() {
                 for x in 0..width {
+                    if facing_left.detail_pixel(x, y).a != 0
+                        || frame.detail_pixel(width - 1 - x, y).a != 0
+                    {
+                        // Asymmetric face details keep their anatomical side.
+                        continue;
+                    }
                     assert_eq!(
                         facing_left.pixel(x, y),
                         frame.pixel(width - 1 - x, y),
@@ -1322,9 +1593,11 @@ mod tests {
         assert_bubble_not_mirrored(Species::Luffy, BehaviorState::Laugh, 0..16);
         assert_bubble_not_mirrored(Species::Zoro, BehaviorState::Lost, 0..24);
         assert_bubble_not_mirrored(Species::Zoro, BehaviorState::Meditate, 0..24);
+        assert_bubble_not_mirrored(Species::Dog, BehaviorState::Bark, 0..18);
         assert!(frames_for(Species::Luffy, BehaviorState::Laugh)[0].has_overlay());
         assert!(frames_for(Species::Zoro, BehaviorState::Lost)[0].has_overlay());
         assert!(frames_for(Species::Zoro, BehaviorState::Meditate)[0].has_overlay());
+        assert!(frames_for(Species::Dog, BehaviorState::Bark)[0].has_overlay());
     }
 
     #[test]
@@ -1436,9 +1709,110 @@ mod tests {
         assert_eq!(flipped.flip_horizontal(), cat);
     }
 
+    /// S12: asymmetric details (Zoro's closed scarred eye and left-ear
+    /// earrings, Luffy's under-eye scar) stay on the same anatomical side when
+    /// the character faces left. They live on a post-flip details layer
+    /// anchored to the face centre, so their offsets from the face centre are
+    /// identical in both facings.
+    #[test]
+    fn asymmetric_details_stay_on_the_same_anatomical_side_when_facing_left() {
+        for species in [Species::Luffy, Species::Zoro] {
+            for state in species.states() {
+                for (index, frame) in frames_for(species, *state).iter().enumerate() {
+                    let flipped = frame.flip_horizontal();
+                    let anchor = frame.detail_anchor().unwrap_or_else(|| {
+                        panic!("{species:?} {state:?} frame {index} needs a details layer")
+                    });
+                    let flipped_anchor = flipped.detail_anchor().expect("flipped details anchor");
+                    assert_eq!(
+                        flipped_anchor,
+                        frame.width() as i32 - 1 - anchor,
+                        "{species:?} {state:?} frame {index} details must follow the mirrored face"
+                    );
+                    let collect = |sprite: &Sprite, sprite_anchor: i32| {
+                        let mut pixels = Vec::new();
+                        for y in 0..sprite.height() {
+                            for x in 0..sprite.width() {
+                                let pixel = sprite.detail_pixel(x, y);
+                                if pixel.a != 0 {
+                                    pixels.push((x as i32 - sprite_anchor, y, pixel));
+                                }
+                            }
+                        }
+                        pixels.sort_by_key(|&(dx, y, p)| (dx, y, (p.r, p.g, p.b, p.a)));
+                        pixels
+                    };
+                    let base = collect(frame, anchor);
+                    let flipped_details = collect(&flipped, flipped_anchor);
+                    assert!(
+                        !base.is_empty(),
+                        "{species:?} {state:?} frame {index} needs details"
+                    );
+                    assert_eq!(
+                        flipped_details, base,
+                        "{species:?} {state:?} frame {index} must keep the details at the same offsets from the face centre"
+                    );
+                    let scar = if species == Species::Luffy {
+                        luffy::SCAR
+                    } else {
+                        zoro::SCAR
+                    };
+                    let scar_offsets: Vec<i32> = base
+                        .iter()
+                        .filter(|&&(_, _, p)| p == scar)
+                        .map(|&(dx, _, _)| dx)
+                        .collect();
+                    assert!(
+                        !scar_offsets.is_empty(),
+                        "{species:?} {state:?} frame {index} must draw the eye scar"
+                    );
+                    assert!(
+                        scar_offsets.iter().all(|&dx| dx > 0),
+                        "{species:?} {state:?} frame {index} scar must stay on the viewer-right (his left) side: {scar_offsets:?}"
+                    );
+                    if species == Species::Zoro {
+                        let earring_offsets: Vec<i32> = base
+                            .iter()
+                            .filter(|&&(_, _, p)| p == zoro::GOLD || p == zoro::GOLD_DARK)
+                            .map(|&(dx, _, _)| dx)
+                            .collect();
+                        assert!(
+                            !earring_offsets.is_empty(),
+                            "Zoro {state:?} frame {index} must draw the earrings"
+                        );
+                        assert!(
+                            earring_offsets.iter().all(|&dx| dx > 0),
+                            "Zoro {state:?} frame {index} earrings must stay on the viewer-right ear: {earring_offsets:?}"
+                        );
+                    }
+                    // Facing left still mirrors the character art underneath.
+                    for y in 0..frame.height() {
+                        for x in 0..frame.width() {
+                            assert_eq!(
+                                flipped.base_pixel(x, y),
+                                frame.base_pixel(frame.width() - 1 - x, y),
+                                "{species:?} {state:?} frame {index} base art at ({x},{y}) must mirror"
+                            );
+                        }
+                    }
+                    assert_eq!(
+                        flipped.flip_horizontal(),
+                        *frame,
+                        "{species:?} {state:?} frame {index} must flip back cleanly"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn flip_horizontal_mirrors_every_species() {
         for species in Species::ALL {
+            if matches!(species, Species::Luffy | Species::Zoro) {
+                // Characters carry a details layer that keeps its anatomical
+                // side; only the art underneath mirrors (see the S12 test).
+                continue;
+            }
             let frame = frames_for(species, BehaviorState::Idle).remove(0);
             let flipped = frame.flip_horizontal();
             assert_eq!(
