@@ -18,6 +18,7 @@ pub(super) fn frames(state: BehaviorState) -> Vec<Sprite> {
         BehaviorState::Sleep => vec![sleep(false), sleep(true)],
         BehaviorState::Dragged => vec![dragged(false), dragged(true)],
         BehaviorState::Falling => (0..2).map(falling).collect(),
+        _ => Vec::new(),
     }
 }
 

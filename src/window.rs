@@ -147,6 +147,31 @@ pub struct PetWindow {
     height: u32,
 }
 
+unsafe fn create_dib_bitmap(
+    screen_dc: HDC,
+    width: u32,
+    height: u32,
+) -> Result<(HBITMAP, *mut u8), String> {
+    let mut bmi = BITMAPINFO::default();
+    bmi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+    bmi.bmiHeader.biWidth = width as i32;
+    bmi.bmiHeader.biHeight = -(height as i32);
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB.0;
+    let mut bits: *mut c_void = std::ptr::null_mut();
+    let bitmap = CreateDIBSection(
+        screen_dc,
+        &bmi,
+        DIB_RGB_COLORS,
+        &mut bits,
+        None::<&windows::Win32::Foundation::HANDLE>,
+        0,
+    )
+    .map_err(|e| format!("CreateDIBSection failed: {e}"))?;
+    Ok((bitmap, bits as *mut u8))
+}
+
 impl PetWindow {
     pub fn new(x: i32, y: i32, width: u32, height: u32) -> Result<Self, String> {
         unsafe {
@@ -181,40 +206,24 @@ impl PetWindow {
                 let _ = DestroyWindow(hwnd);
                 return Err("CreateCompatibleDC failed".to_string());
             }
-
-            let mut bmi = BITMAPINFO::default();
-            bmi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
-            bmi.bmiHeader.biWidth = width as i32;
-            bmi.bmiHeader.biHeight = -(height as i32);
-            bmi.bmiHeader.biPlanes = 1;
-            bmi.bmiHeader.biBitCount = 32;
-            bmi.bmiHeader.biCompression = BI_RGB.0;
-            let mut bits: *mut c_void = std::ptr::null_mut();
-            let bitmap = match CreateDIBSection(
-                screen_dc,
-                &bmi,
-                DIB_RGB_COLORS,
-                &mut bits,
-                None::<&windows::Win32::Foundation::HANDLE>,
-                0,
-            ) {
-                Ok(bitmap) => bitmap,
-                Err(e) => {
+            let dib = create_dib_bitmap(screen_dc, width, height);
+            let _ = ReleaseDC(desktop_hwnd, screen_dc);
+            let (bitmap, bits) = match dib {
+                Ok(dib) => dib,
+                Err(error) => {
                     let _ = DeleteDC(mem_dc);
-                    let _ = ReleaseDC(desktop_hwnd, screen_dc);
                     let _ = DestroyWindow(hwnd);
-                    return Err(format!("CreateDIBSection failed: {e}"));
+                    return Err(error);
                 }
             };
             let old_bitmap = SelectObject(mem_dc, HGDIOBJ(bitmap.0));
-            let _ = ReleaseDC(desktop_hwnd, screen_dc);
 
             let window = Self {
                 hwnd,
                 mem_dc,
                 bitmap,
                 old_bitmap,
-                bits: bits as *mut u8,
+                bits,
                 width,
                 height,
             };
@@ -227,11 +236,35 @@ impl PetWindow {
         self.hwnd.0 as usize
     }
 
-    pub fn update(&self, x: i32, y: i32, image: &Image) -> Result<(), String> {
+    /// Replaces the backing DIB section when a frame needs a different size
+    /// (for example Luffy's stretched arm or a tall speech-bubble frame).
+    fn resize(&mut self, width: u32, height: u32) -> Result<(), String> {
+        unsafe {
+            let desktop_hwnd = HWND(std::ptr::null_mut());
+            let screen_dc = GetDC(desktop_hwnd);
+            if screen_dc.is_invalid() {
+                return Err("GetDC failed".to_string());
+            }
+            let created = create_dib_bitmap(screen_dc, width, height);
+            let _ = ReleaseDC(desktop_hwnd, screen_dc);
+            let (new_bitmap, new_bits) = created?;
+            let _ = SelectObject(self.mem_dc, HGDIOBJ(new_bitmap.0));
+            let _ = DeleteObject(HGDIOBJ(self.bitmap.0));
+            self.bitmap = new_bitmap;
+            self.bits = new_bits;
+            self.width = width;
+            self.height = height;
+            Ok(())
+        }
+    }
+
+    pub fn update(&mut self, x: i32, y: i32, image: &Image) -> Result<(), String> {
+        if image.width != self.width || image.height != self.height {
+            self.resize(image.width, image.height)?;
+        }
         let expected = (self.width * self.height * 4) as usize;
-        if image.width != self.width || image.height != self.height || image.bgra.len() != expected
-        {
-            return Err("image dimensions do not match layered window".to_string());
+        if image.bgra.len() != expected {
+            return Err("image buffer does not match its dimensions".to_string());
         }
         unsafe {
             std::ptr::copy_nonoverlapping(image.bgra.as_ptr(), self.bits, expected);

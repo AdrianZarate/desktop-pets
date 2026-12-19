@@ -18,14 +18,15 @@ const AUTOSTART_REFRESH_INTERVAL: f64 = 2.0;
 const HEADER_SUBTITLE: &str = "Elegí cuántas mascotas querés soltar en tu pantalla";
 const WINDOW_WIDTH: f32 = 720.0;
 const WINDOW_HEIGHT: f32 = 560.0;
-const PREVIEW_SCALE: u32 = 4;
 const PREVIEW_SIZE: f32 = 128.0;
 const CARD_WIDTH: f32 = 156.0;
 const CARD_HEIGHT: f32 = 194.0;
 const CARD_COLUMNS: usize = 4;
 const CARD_SPACING: f32 = 14.0;
 const ROW_GAP: f32 = 12.0;
-const ANIMATION_FPS: f64 = 8.0;
+/// Pet simulation runs at roughly 30 ticks per second; the selector preview
+/// advances a virtual clock at the same rate so blink/gesture timing matches.
+const PREVIEW_TICKS_PER_SECOND: f64 = 30.0;
 const REPAINT_INTERVAL_MS: u64 = 100;
 
 const BG: Color32 = Color32::from_rgb(250, 244, 236);
@@ -142,14 +143,15 @@ struct SelectorApp {
 impl SelectorApp {
     fn new(cc: &eframe::CreationContext<'_>, selection: Selection) -> Self {
         configure_style(&cc.egui_ctx);
-        let mut preview_frames = Vec::with_capacity(Species::ALL.len());
+        let mut preview_textures = Vec::with_capacity(Species::ALL.len());
         for species in Species::ALL {
-            let frames = sprite::frames_for(species, BehaviorState::Walk);
+            let frames = preview_frames(species);
+            let scale = preview_scale(species);
             let textures = frames
                 .iter()
                 .enumerate()
                 .map(|(index, frame)| {
-                    let rendered = frame.render_premultiplied_bgra(PREVIEW_SCALE);
+                    let rendered = frame.render_premultiplied_bgra(scale);
                     let color_image = bgra_premultiplied_to_color_image(&rendered);
                     cc.egui_ctx.load_texture(
                         format!("preview-{}-{index}", species.keyword()),
@@ -158,13 +160,13 @@ impl SelectorApp {
                     )
                 })
                 .collect();
-            preview_frames.push(textures);
+            preview_textures.push(textures);
         }
         let autostart_provider: Box<dyn AutostartProvider> = Box::new(SystemAutostart);
         let autostart = AutostartView::load(autostart_provider.as_ref());
         Self {
             selection,
-            preview_frames,
+            preview_frames: preview_textures,
             autostart_provider,
             autostart,
             autostart_last_refresh: 0.0,
@@ -490,6 +492,17 @@ fn autostart_checkbox(
     ui.painter().galley(text_pos, galley, TEXT_DARK);
 }
 
+/// Idle frames drive the selector preview; higher-resolution characters are
+/// scaled down so their preview fits the same card as the animals.
+fn preview_frames(species: Species) -> Vec<sprite::Sprite> {
+    sprite::frames_for(species, BehaviorState::Idle)
+}
+
+fn preview_scale(species: Species) -> u32 {
+    let (width, height) = species.canvas_size();
+    ((PREVIEW_SIZE as u32) / width.max(height)).max(1)
+}
+
 fn species_card(
     ui: &mut egui::Ui,
     species: Species,
@@ -529,7 +542,9 @@ fn species_card(
                     ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
                     ui.vertical_centered(|ui| {
                         ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-                        let frame_index = ((time * ANIMATION_FPS) as usize) % frames.len().max(1);
+                        let tick = (time.max(0.0) * PREVIEW_TICKS_PER_SECOND) as u32;
+                        let frame_index =
+                            crate::pet::animation_frame(BehaviorState::Idle, tick, frames.len());
                         let texture_id = frames[frame_index].id();
                         let (preview_response, painter) = ui.allocate_painter(
                             egui::vec2(PREVIEW_SIZE, PREVIEW_SIZE),
@@ -658,8 +673,37 @@ mod tests {
     fn window_is_fixed_and_compact() {
         assert_eq!((WINDOW_WIDTH, WINDOW_HEIGHT), (720.0, 560.0));
         assert_eq!(CARD_COLUMNS, 4);
-        assert_eq!(PREVIEW_SCALE, crate::sprite::SPRITE_SCALE + 1);
+        assert_eq!(preview_scale(Species::Cat), 4);
+        assert_eq!(preview_scale(Species::Luffy), 2);
+        assert_eq!(preview_scale(Species::Zoro), 2);
         assert_eq!(Species::ALL.len(), 7);
+    }
+
+    #[test]
+    fn previews_use_idle_frames_and_fit_the_card() {
+        for species in Species::ALL {
+            let frames = preview_frames(species);
+            assert!(frames.len() >= 2, "{species:?} preview frames");
+            let scale = preview_scale(species);
+            assert!(scale >= 1);
+            for frame in &frames {
+                assert!(
+                    frame.width() * scale <= PREVIEW_SIZE as u32,
+                    "{species:?} preview overflows the card"
+                );
+                assert!(frame.height() * scale <= PREVIEW_SIZE as u32);
+            }
+        }
+        assert_eq!(
+            preview_frames(Species::Cat),
+            sprite::frames_for(Species::Cat, BehaviorState::Idle)
+        );
+        assert_eq!(
+            preview_frames(Species::Luffy),
+            sprite::frames_for(Species::Luffy, BehaviorState::Idle)
+        );
+        assert!(preview_frames(Species::Luffy).len() >= 3);
+        assert!(preview_frames(Species::Zoro).len() >= 3);
     }
 
     #[test]

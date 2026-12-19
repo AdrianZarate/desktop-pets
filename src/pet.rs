@@ -132,7 +132,7 @@ impl Pet {
             facing_left,
             frame: 0,
             tick: 0,
-            behavior: Behavior::new(behavior_seed),
+            behavior: Behavior::new(species, behavior_seed),
             vy: 0,
             drag_offset: (0, 0),
         }
@@ -194,7 +194,13 @@ impl Pet {
             return;
         }
 
-        self.behavior.tick();
+        let previous_state = self.behavior.state();
+        if let Some(next_state) = self.behavior.tick() {
+            // After looking around, Zoro turns around and walks the other way.
+            if previous_state == BehaviorState::Lost && next_state == BehaviorState::Walk {
+                self.facing_left = !self.facing_left;
+            }
+        }
         if self.behavior.state() == BehaviorState::Walk {
             let step = step_walk(monitors, self.x, self.y, self.facing_left, pet_w, pet_h);
             self.x = step.x;
@@ -250,13 +256,23 @@ pub fn animation_frame(state: BehaviorState, tick: u32, frame_count: usize) -> u
                     0
                 }
             } else {
-                ((tick / ANIMATION_INTERVAL_TICKS) as usize) % frame_count
+                // Multi-frame idle loops (Luffy/Zoro) play slower so their
+                // characteristic gestures read clearly.
+                ((tick / (ANIMATION_INTERVAL_TICKS * 2)) as usize) % frame_count
             }
         }
         BehaviorState::Walk => ((tick / ANIMATION_INTERVAL_TICKS) as usize) % frame_count,
         BehaviorState::Sleep => ((tick / SLEEP_ANIMATION_INTERVAL_TICKS) as usize) % frame_count,
         BehaviorState::Dragged => ((tick / ANIMATION_INTERVAL_TICKS) as usize) % frame_count,
         BehaviorState::Falling => ((tick / 4) as usize) % frame_count,
+        BehaviorState::EatMeat
+        | BehaviorState::GomuPistol
+        | BehaviorState::Laugh
+        | BehaviorState::JumpForJoy
+        | BehaviorState::SwordTraining
+        | BehaviorState::Lost
+        | BehaviorState::Meditate
+        | BehaviorState::DrinkSake => ((tick / ANIMATION_INTERVAL_TICKS) as usize) % frame_count,
     }
 }
 
@@ -616,5 +632,141 @@ mod tests {
         }
         assert_eq!(pet.state(), BehaviorState::Idle);
         assert_eq!(pet.y + 48, 1080);
+    }
+
+    fn seed_reaching(species: Species, target: BehaviorState) -> u64 {
+        for seed in 1..=5000u64 {
+            let mut behavior = Behavior::new(species, seed);
+            for _ in 0..6000 {
+                if behavior.tick() == Some(target) {
+                    return seed;
+                }
+            }
+        }
+        panic!("no seed reached {target:?} for {species:?}");
+    }
+
+    #[test]
+    fn zoro_lost_stops_then_turns_around_and_walks_the_other_way() {
+        let monitors = [monitor(0, 1920, 1040)];
+        let pet_h = Species::Zoro.canvas_size().1 as i32 * Species::Zoro.scale() as i32;
+        let seed = seed_reaching(Species::Zoro, BehaviorState::Lost);
+        let mut pet = Pet::new(900, 1040 - pet_h, Species::Zoro, seed, false);
+        let mut entered_lost = false;
+        for _ in 0..6000 {
+            pet.advance(&monitors, 128, 128);
+            if pet.state() == BehaviorState::Lost {
+                entered_lost = true;
+                break;
+            }
+        }
+        assert!(entered_lost, "Zoro must enter Lost");
+        let lost_x = pet.x;
+        let before_facing = pet.facing_left;
+        let mut saw_walk = false;
+        for _ in 0..400 {
+            pet.advance(&monitors, 128, 128);
+            if pet.state() == BehaviorState::Lost {
+                assert_eq!(pet.x, lost_x, "Zoro stops while looking around");
+            }
+            if pet.state() == BehaviorState::Walk {
+                saw_walk = true;
+                break;
+            }
+        }
+        assert!(saw_walk, "Lost must lead back to Walk");
+        assert_eq!(pet.facing_left, !before_facing, "Zoro turns around");
+        let walk_x = pet.x;
+        let direction = if pet.facing_left { -1 } else { 1 };
+        for _ in 0..5 {
+            pet.advance(&monitors, 128, 128);
+        }
+        let moved = pet.x - walk_x;
+        assert!(
+            moved * direction > 0,
+            "Zoro must walk the other way after turning: moved {moved}, direction {direction}"
+        );
+    }
+
+    #[test]
+    fn luffy_jump_for_joy_keeps_feet_anchored_to_the_floor() {
+        let monitors = [monitor(0, 1920, 1040)];
+        let pet_h = Species::Luffy.canvas_size().1 as i32 * Species::Luffy.scale() as i32;
+        let seed = seed_reaching(Species::Luffy, BehaviorState::JumpForJoy);
+        let mut pet = Pet::new(500, 1040 - pet_h, Species::Luffy, seed, false);
+        let mut anchor_x = None;
+        let mut saw_jump = false;
+        for _ in 0..6000 {
+            pet.advance(&monitors, 128, 128);
+            let state = pet.state();
+            if state == BehaviorState::JumpForJoy {
+                saw_jump = true;
+                let x = *anchor_x.get_or_insert(pet.x);
+                assert_eq!(pet.x, x, "no horizontal drift while jumping");
+                assert_eq!(pet.y + pet_h, 1040, "hop stays anchored on the floor");
+            } else if saw_jump {
+                assert_eq!(pet.y + pet_h, 1040, "on the floor after landing");
+                if state != BehaviorState::Walk {
+                    assert_eq!(
+                        pet.x,
+                        anchor_x.expect("anchor"),
+                        "still in place after landing"
+                    );
+                }
+                break;
+            }
+        }
+        assert!(saw_jump, "Luffy must jump for joy");
+    }
+
+    #[test]
+    fn wide_frame_drag_keeps_the_body_under_the_cursor() {
+        let scale = Species::Luffy.scale();
+        let (base_w, base_h) = Species::Luffy.canvas_size();
+        let wide = crate::sprite::frames_for(Species::Luffy, BehaviorState::GomuPistol)
+            .into_iter()
+            .max_by_key(|frame| frame.width())
+            .expect("gomu pistol frame");
+        assert!(wide.width() > base_w);
+        // Only opaque pixels accept the drag: the punch row is opaque out to
+        // the fist, then transparent again for the click-through area.
+        let row = 38;
+        let rightmost = (0..wide.width())
+            .rev()
+            .find(|&x| wide.pixel(x, row).a == 255)
+            .expect("opaque arm pixel");
+        assert!(rightmost > base_w);
+        assert_eq!(wide.pixel(rightmost + 1, row).a, 0);
+        let torso = wide.pixel(32, 40);
+        assert_eq!(torso.a, 255, "torso must stay clickable");
+
+        let mut pet = Pet::new(100, 900, Species::Luffy, 42, false);
+        pet.begin_drag(110, 905);
+        pet.drag_to(300, 500);
+        assert_eq!((pet.x, pet.y), (290, 495));
+        for facing_left in [false, true] {
+            let (ox, oy) = crate::sprite::frame_origin(
+                Species::Luffy,
+                pet.x,
+                pet.y,
+                wide.width() * scale,
+                wide.height() * scale,
+                facing_left,
+            );
+            let anchor_x = if facing_left {
+                (wide.width() * scale) as i32 - (base_w * scale) as i32 / 2
+            } else {
+                (base_w * scale) as i32 / 2
+            };
+            let anchor = (ox + anchor_x, oy + (wide.height() * scale) as i32);
+            assert_eq!(
+                anchor,
+                (
+                    pet.x + (base_w * scale) as i32 / 2,
+                    pet.y + (base_h * scale) as i32
+                ),
+                "wide frame must keep the body anchored (facing_left={facing_left})"
+            );
+        }
     }
 }

@@ -19,7 +19,7 @@ use behavior::{BehaviorState, Xorshift64};
 use cli::CliAction;
 use monitors::{MonitorInfo, Rect};
 use pet::Pet;
-use sprite::{Image, Species, SPRITE_SCALE};
+use sprite::{Image, Species};
 use window::PetWindow;
 
 use windows::Win32::UI::HiDpi::{
@@ -34,42 +34,35 @@ const SELECTOR_LAUNCH_RETRY_DELAY_MS: u64 = 50;
 struct PetImages {
     right: Vec<Vec<Image>>,
     left: Vec<Vec<Image>>,
+    /// Size of the species' base canvas box in screen pixels (physics box).
     width: u32,
     height: u32,
+    species: Species,
 }
 
 impl PetImages {
     fn build(species: Species) -> Self {
-        let mut right = Vec::with_capacity(BehaviorState::ALL.len());
-        let mut left = Vec::with_capacity(BehaviorState::ALL.len());
-        let mut width = 0;
-        let mut height = 0;
-        for state in BehaviorState::ALL {
+        let scale = species.scale();
+        let mut right = vec![Vec::new(); BehaviorState::ALL.len()];
+        let mut left = vec![Vec::new(); BehaviorState::ALL.len()];
+        for &state in species.states() {
             let frames = sprite::frames_for(species, state);
-            if state == BehaviorState::Idle {
-                width = frames[0].width() * SPRITE_SCALE;
-                height = frames[0].height() * SPRITE_SCALE;
-            }
-            let right_frames = frames
+            right[state.index()] = frames
                 .iter()
-                .map(|frame| frame.render_premultiplied_bgra(SPRITE_SCALE))
+                .map(|frame| frame.render_premultiplied_bgra(scale))
                 .collect();
-            let left_frames = frames
+            left[state.index()] = frames
                 .iter()
-                .map(|frame| {
-                    frame
-                        .flip_horizontal()
-                        .render_premultiplied_bgra(SPRITE_SCALE)
-                })
+                .map(|frame| frame.flip_horizontal().render_premultiplied_bgra(scale))
                 .collect();
-            right.push(right_frames);
-            left.push(left_frames);
         }
+        let (base_width, base_height) = species.canvas_size();
         Self {
             right,
             left,
-            width,
-            height,
+            width: base_width * scale,
+            height: base_height * scale,
+            species,
         }
     }
 
@@ -80,6 +73,27 @@ impl PetImages {
     fn image(&self, state: BehaviorState, facing_left: bool, frame: usize) -> &Image {
         let direction = if facing_left { &self.left } else { &self.right };
         &direction[state.index()][frame]
+    }
+
+    /// Screen top-left for a frame so the character stays anchored on the
+    /// pet box floor even when the frame is wider or taller than the box.
+    fn origin(
+        &self,
+        pet_x: i32,
+        pet_y: i32,
+        state: BehaviorState,
+        facing_left: bool,
+        frame: usize,
+    ) -> (i32, i32) {
+        let image = self.image(state, facing_left, frame);
+        sprite::frame_origin(
+            self.species,
+            pet_x,
+            pet_y,
+            image.width,
+            image.height,
+            facing_left,
+        )
     }
 }
 
@@ -329,18 +343,21 @@ fn run(
             let state = instance.pet.state();
             let frame_count = instance.images.frame_count(state);
             instance.pet.update_frame(frame_count);
+            let facing_left = instance.pet.facing_left;
+            let frame = instance.pet.frame;
+            let (x, y) =
+                instance
+                    .images
+                    .origin(instance.pet.x, instance.pet.y, state, facing_left, frame);
             let key = RenderKey {
-                x: instance.pet.x,
-                y: instance.pet.y,
+                x,
+                y,
                 state,
-                facing_left: instance.pet.facing_left,
-                frame: instance.pet.frame,
+                facing_left,
+                frame,
             };
             if key != instance.rendered {
-                let image =
-                    instance
-                        .images
-                        .image(state, instance.pet.facing_left, instance.pet.frame);
+                let image = instance.images.image(state, facing_left, frame);
                 instance.window.update(key.x, key.y, image)?;
                 instance.rendered = key;
             }
@@ -377,11 +394,12 @@ fn spawn_pet(
     pet.update_frame(frame_count);
     let frame = pet.frame;
     let image = images.image(state, pet.facing_left, frame);
-    let pet_window = PetWindow::new(x, y, images.width, images.height)?;
-    pet_window.update(x, y, image)?;
+    let mut pet_window = PetWindow::new(x, y, images.width, images.height)?;
+    let (ox, oy) = images.origin(x, y, state, pet.facing_left, frame);
+    pet_window.update(ox, oy, image)?;
     let rendered = RenderKey {
-        x,
-        y,
+        x: ox,
+        y: oy,
         state,
         facing_left: pet.facing_left,
         frame,
@@ -539,5 +557,68 @@ mod tests {
             selector_request_action(true),
             SelectorRequestAction::FocusExisting
         );
+    }
+
+    #[test]
+    fn pet_images_use_per_species_scale_and_state_set() {
+        let cat = PetImages::build(Species::Cat);
+        assert_eq!((cat.width, cat.height), (96, 96));
+        assert_eq!(cat.frame_count(BehaviorState::Idle), 2);
+        assert_eq!(cat.frame_count(BehaviorState::Sleep), 2);
+
+        let luffy = PetImages::build(Species::Luffy);
+        assert_eq!((luffy.width, luffy.height), (128, 128), "64x64 at scale 2");
+        assert_eq!(luffy.frame_count(BehaviorState::Sit), 0);
+        assert_eq!(luffy.frame_count(BehaviorState::Sleep), 0);
+        for state in [
+            BehaviorState::EatMeat,
+            BehaviorState::GomuPistol,
+            BehaviorState::Laugh,
+            BehaviorState::JumpForJoy,
+        ] {
+            assert!((3..=6).contains(&luffy.frame_count(state)), "{state:?}");
+        }
+        let pistol_widths: Vec<u32> = (0..luffy.frame_count(BehaviorState::GomuPistol))
+            .map(|frame| luffy.image(BehaviorState::GomuPistol, false, frame).width)
+            .collect();
+        assert!(
+            pistol_widths.iter().any(|&width| width > 128),
+            "stretched arm frames must be wider than the base box: {pistol_widths:?}"
+        );
+        assert!(pistol_widths.iter().all(|&width| width % 2 == 0));
+
+        let zoro = PetImages::build(Species::Zoro);
+        assert_eq!((zoro.width, zoro.height), (128, 128));
+        assert_eq!(zoro.frame_count(BehaviorState::Sit), 0);
+        assert_eq!(zoro.frame_count(BehaviorState::Sleep), 0);
+        for state in [
+            BehaviorState::SwordTraining,
+            BehaviorState::Lost,
+            BehaviorState::Meditate,
+            BehaviorState::DrinkSake,
+        ] {
+            assert!((3..=6).contains(&zoro.frame_count(state)), "{state:?}");
+        }
+
+        for species in Species::ALL {
+            let images = PetImages::build(species);
+            let (width, height) = species.canvas_size();
+            let scale = species.scale();
+            assert_eq!(
+                (images.width, images.height),
+                (width * scale, height * scale)
+            );
+            assert_eq!(images.right.len(), BehaviorState::ALL.len());
+            for state in species.states() {
+                let count = images.frame_count(*state);
+                assert!(count >= 2, "{species:?} {state:?} needs frames");
+                for frame in 0..count {
+                    let image = images.image(*state, false, frame);
+                    assert!(image.width >= images.width);
+                    assert!(image.height >= images.height);
+                    assert_eq!(image.bgra.len(), (image.width * image.height * 4) as usize);
+                }
+            }
+        }
     }
 }

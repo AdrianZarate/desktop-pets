@@ -43,12 +43,17 @@ Opciones:
 
 Especies disponibles: **Gato**, **Perro**, **Vaca**, **Caballo**, **Pollo**,
 **Luffy** y **Zoro**. Todas tienen arte pixel art propio y animaciones para
-reposo (con parpadeo), caminata, sentarse, dormir (con la “z”), ser arrastradas
-y caer. Luffy y Zoro son fan art chibi de One Piece, también dibujado por código
-en el mismo estilo de 32×32 píxeles: Luffy con su sombrero de paja, banda roja,
-pelo negro despeinado, cicatriz bajo el ojo izquierdo, chaleco rojo abierto,
-short azul, sandalias y gran sonrisa; Zoro con pelo verde corto, tres katanas en
-la cadera, camisa blanca, haramaki verde, pantalón oscuro, botas y tres aros
+reposo, caminata, ser arrastradas y caer. Los animales (Gato, Perro, Vaca,
+Caballo y Pollo) se dibujan en 32×32 píxeles lógicos escalados ×3 y además se
+sientan y duermen (con la “z”).
+
+Luffy y Zoro son fan art chibi de One Piece, también dibujado por código pero
+con más resolución y proporciones más naturales: 64×64 píxeles lógicos
+escalados ×2 (algunas acciones usan fotogramas más anchos o más altos, siempre
+apoyados en el piso). Luffy tiene su sombrero de paja con banda roja, pelo negro
+despeinado, cicatriz bajo el ojo izquierdo, chaleco rojo abierto, short azul,
+sandalias y gran sonrisa; Zoro tiene el pelo verde corto, tres katanas en la
+cadera, camisa blanca, haramaki verde, pantalón oscuro, botas y tres aros
 dorados en la oreja izquierda.
 
 ## Ícono de la aplicación
@@ -105,9 +110,40 @@ reemplaza el directorio de configuración.
   clics a las ventanas de abajo.
 - Soltá el mouse y la mascota cae con gravedad hasta el borde inferior del área
   de trabajo del monitor que tenga debajo.
-- Por su cuenta, las mascotas alternan al azar entre reposo, caminata
+- Por su cuenta, los animales alternan al azar entre reposo, caminata
   (incluso entre monitores), sentarse y dormir.
 - Podés arrastrar a tus mascotas con el mouse en cualquier momento.
+
+## Comportamientos de Luffy y Zoro
+
+Luffy y Zoro nunca se sientan ni se duermen como los animales: cada uno tiene
+su propio conjunto de comportamientos característicos, también elegidos al azar.
+
+**Luffy**
+
+- Reposo: sonríe con su gran sonrisa y de vez en cuando se acomoda el sombrero.
+- Caminata saltarina.
+- Come carne: sostiene un gran hueso con carne, mastica y hincha los cachetes.
+- Gomu Gomu no Pistol: estira el brazo hacia el lado al que mira, con el puño
+al final, y lo encoge de vuelta.
+- Se ríe a carcajadas con el cuerpo temblando y un globo de diálogo que dice
+“Shishishi”.
+- Salta de alegría con los brazos arriba y vuelve a quedar apoyado en el piso.
+
+**Zoro**
+
+- Reposo con los brazos cruzados.
+- Caminata con una mano apoyada en las katanas.
+- Entrenamiento con espada: desenvaina una katana y da un tajo con su arco de
+filo.
+- Se pierde: se detiene, mira a un lado y al otro con un globo de “?”, da la
+vuelta y sigue caminando hacia el otro lado.
+- Medita sentado con las piernas cruzadas, los ojos cerrados y un globo con
+“…” (no se acuesta ni tiene “z”).
+- Toma sake de una calabaza.
+
+Ambos se pueden arrastrar y caer con gravedad como el resto: Luffy se ríe
+mientras cuelga y Zoro queda gruñón con los brazos cruzados.
 
 ## Menú de la bandeja
 

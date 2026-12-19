@@ -10,14 +10,22 @@ mod dog;
 mod horse;
 #[path = "sprite/luffy.rs"]
 mod luffy;
+#[path = "sprite/text.rs"]
+mod text;
 #[path = "sprite/zoro.rs"]
 mod zoro;
 
 use crate::behavior::BehaviorState;
 
+/// Base canvas of the animal sprites (kept as a public constant so animal
+/// code and tests stay explicit about the original resolution).
 pub const SPRITE_WIDTH: u32 = 32;
 pub const SPRITE_HEIGHT: u32 = 32;
 pub const SPRITE_SCALE: u32 = 3;
+
+/// Higher logical resolution used by the chibi characters (Luffy and Zoro).
+pub const CHARACTER_SPRITE_SIZE: u32 = 64;
+pub const CHARACTER_SPRITE_SCALE: u32 = 2;
 
 // Each species has its own procedural pixel-art module under src/sprite/.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -91,6 +99,33 @@ impl Species {
             Species::Zoro => 6,
         }
     }
+
+    /// Logical canvas size in sprite pixels. Characters are redrawn at 64x64;
+    /// some of their action frames are wider/taller but stay anchored on it.
+    pub fn canvas_size(self) -> (u32, u32) {
+        match self {
+            Species::Luffy | Species::Zoro => (CHARACTER_SPRITE_SIZE, CHARACTER_SPRITE_SIZE),
+            _ => (SPRITE_WIDTH, SPRITE_HEIGHT),
+        }
+    }
+
+    /// Integer upscale factor applied when rendering to screen pixels.
+    pub fn scale(self) -> u32 {
+        match self {
+            Species::Luffy | Species::Zoro => CHARACTER_SPRITE_SCALE,
+            _ => SPRITE_SCALE,
+        }
+    }
+
+    /// Behavior states this species can be in (including input-driven
+    /// Dragged/Falling). Luffy and Zoro never sit or sleep like the animals.
+    pub fn states(self) -> &'static [BehaviorState] {
+        match self {
+            Species::Luffy => &BehaviorState::LUFFY_STATES,
+            Species::Zoro => &BehaviorState::ZORO_STATES,
+            _ => &BehaviorState::ANIMAL_STATES,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -141,6 +176,10 @@ pub struct Sprite {
     width: u32,
     height: u32,
     pixels: Vec<Rgba>,
+    /// Extra layer for text overlays (speech bubbles and their glyphs) that
+    /// must never be mirrored: when the sprite is flipped only this layer's
+    /// position is mirrored, its pixel content keeps its left-to-right order.
+    overlay: Option<Vec<Rgba>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -163,7 +202,20 @@ impl Sprite {
         if x >= self.width || y >= self.height {
             return Rgba::transparent();
         }
-        self.pixels[(y * self.width + x) as usize]
+        let index = (y * self.width + x) as usize;
+        if let Some(overlay) = &self.overlay {
+            let pixel = overlay[index];
+            if pixel.a != 0 {
+                return pixel;
+            }
+        }
+        self.pixels[index]
+    }
+
+    /// True when the sprite carries a text overlay layer (speech bubble).
+    #[cfg(test)]
+    pub fn has_overlay(&self) -> bool {
+        self.overlay.is_some()
     }
 
     pub fn flip_horizontal(&self) -> Sprite {
@@ -175,10 +227,39 @@ impl Sprite {
                 pixels[dst] = self.pixels[src];
             }
         }
+        let overlay = self.overlay.as_ref().map(|source| {
+            let mut out = vec![Rgba::transparent(); source.len()];
+            let mut min_x = self.width;
+            let mut max_x = 0u32;
+            let mut has_pixels = false;
+            for y in 0..self.height {
+                for x in 0..self.width {
+                    if source[(y * self.width + x) as usize].a != 0 {
+                        has_pixels = true;
+                        min_x = min_x.min(x);
+                        max_x = max_x.max(x);
+                    }
+                }
+            }
+            if has_pixels {
+                // Mirror the overlay's bounding box horizontally, but copy its
+                // pixel content left-to-right so text is never reversed.
+                let target_min_x = self.width - 1 - max_x;
+                for y in 0..self.height {
+                    for x in min_x..=max_x {
+                        let pixel = source[(y * self.width + x) as usize];
+                        let target_x = target_min_x + (x - min_x);
+                        out[(y * self.width + target_x) as usize] = pixel;
+                    }
+                }
+            }
+            out
+        });
         Sprite {
             width: self.width,
             height: self.height,
             pixels,
+            overlay,
         }
     }
 
@@ -254,6 +335,70 @@ impl Canvas {
                 if dx * dx * ry2 + dy * dy * rx2 <= limit {
                     self.set(x, y, color);
                 }
+            }
+        }
+    }
+
+    pub(super) fn fill_circle(&mut self, cx: i32, cy: i32, r: i32, color: Rgba) {
+        if r <= 0 {
+            self.set(cx, cy, color);
+        } else {
+            self.fill_ellipse(cx, cy, r, r, color);
+        }
+    }
+
+    /// Thick line with round caps.
+    pub(super) fn capsule(&mut self, a: (i32, i32), b: (i32, i32), r: i32, color: Rgba) {
+        let dx = b.0 - a.0;
+        let dy = b.1 - a.1;
+        let steps = dx.abs().max(dy.abs()).max(1);
+        for i in 0..=steps {
+            let x = a.0 + dx * i / steps;
+            let y = a.1 + dy * i / steps;
+            self.fill_circle(x, y, r, color);
+        }
+    }
+
+    /// Capsule with a light edge and a shade edge along opposite sides so
+    /// limbs read as rounded volumes with three shade levels.
+    pub(super) fn capsule_shaded(
+        &mut self,
+        a: (i32, i32),
+        b: (i32, i32),
+        r: i32,
+        base: Rgba,
+        light: Rgba,
+        shade: Rgba,
+    ) {
+        let dx = (b.0 - a.0) as f64;
+        let dy = (b.1 - a.1) as f64;
+        let len = (dx * dx + dy * dy).sqrt().max(1.0);
+        let nx = -dy / len;
+        let ny = dx / len;
+        let sign = if nx + ny > 0.0 { -1.0 } else { 1.0 };
+        let steps = (dx.abs().max(dy.abs()) as i32).max(1) * 2;
+        for i in 0..=steps {
+            let t = i as f64 / steps as f64;
+            let x = (a.0 as f64 + dx * t).round() as i32;
+            let y = (a.1 as f64 + dy * t).round() as i32;
+            self.fill_circle(x, y, r, base);
+        }
+        if r >= 2 {
+            let offset = r as f64 - 0.4;
+            for i in 0..=steps {
+                let t = i as f64 / steps as f64;
+                let x = a.0 as f64 + dx * t;
+                let y = a.1 as f64 + dy * t;
+                self.set(
+                    (x + sign * nx * offset).round() as i32,
+                    (y + sign * ny * offset).round() as i32,
+                    light,
+                );
+                self.set(
+                    (x - sign * nx * offset).round() as i32,
+                    (y - sign * ny * offset).round() as i32,
+                    shade,
+                );
             }
         }
     }
@@ -350,6 +495,7 @@ impl Canvas {
             width: self.width,
             height: self.height,
             pixels: self.pixels,
+            overlay: None,
         }
     }
 }
@@ -357,6 +503,36 @@ impl Canvas {
 pub(super) fn finish(mut canvas: Canvas) -> Sprite {
     canvas.add_outline(OUTLINE);
     canvas.into_sprite()
+}
+
+/// Finishes the sprite and then paints extra effect pixels (slash arcs, speed
+/// lines) on top without outlining them.
+pub(super) fn finish_with(mut canvas: Canvas, effects: impl FnOnce(&mut Canvas)) -> Sprite {
+    canvas.add_outline(OUTLINE);
+    effects(&mut canvas);
+    canvas.into_sprite()
+}
+
+/// Finishes a sprite that carries an unmirrored text overlay layer (speech
+/// bubble with its glyphs). The layer is outlined on its own and kept separate
+/// so `Sprite::flip_horizontal` mirrors its position but never its content.
+pub(super) fn finish_layered(
+    mut canvas: Canvas,
+    overlay: Option<Canvas>,
+    effects: impl FnOnce(&mut Canvas),
+) -> Sprite {
+    canvas.add_outline(OUTLINE);
+    effects(&mut canvas);
+    let overlay_pixels = overlay.map(|mut layer| {
+        layer.add_outline(OUTLINE);
+        layer.pixels
+    });
+    Sprite {
+        width: canvas.width,
+        height: canvas.height,
+        pixels: canvas.pixels,
+        overlay: overlay_pixels,
+    }
 }
 
 pub(super) fn open_eye(canvas: &mut Canvas, x: i32, y: i32) {
@@ -383,6 +559,53 @@ pub(super) fn circle_canvas() -> Canvas {
     Canvas::new(SPRITE_WIDTH, SPRITE_HEIGHT)
 }
 
+pub(super) fn character_canvas() -> Canvas {
+    Canvas::new(CHARACTER_SPRITE_SIZE, CHARACTER_SPRITE_SIZE)
+}
+
+/// Half width of an axis-aligned ellipse at vertical offset `dy`, used for
+/// clipping bands (hat ribbon, shading stripes) to the ellipse silhouette.
+pub(super) fn ellipse_half_width(rx: i32, ry: i32, dy: i32) -> i32 {
+    if rx <= 0 || ry <= 0 || dy.abs() > ry {
+        return -1;
+    }
+    let rx2 = (rx * rx) as f64;
+    let ry2 = (ry * ry) as f64;
+    let value = rx2 * (1.0 - (dy * dy) as f64 / ry2);
+    if value < 0.0 {
+        -1
+    } else {
+        value.sqrt().floor() as i32
+    }
+}
+
+/// Returns the screen-space top-left of a rendered frame so the character's
+/// feet stay anchored on the pet box floor even when an action frame is wider
+/// (e.g. Luffy's stretched arm) or taller (speech bubbles). All dimensions are
+/// in already-scaled screen pixels; `pet_x`/`pet_y` address the species' base
+/// canvas box.
+pub fn frame_origin(
+    species: Species,
+    pet_x: i32,
+    pet_y: i32,
+    frame_width_px: u32,
+    frame_height_px: u32,
+    facing_left: bool,
+) -> (i32, i32) {
+    let scale = species.scale() as i32;
+    let (base_w, base_h) = species.canvas_size();
+    let base_w_px = base_w as i32 * scale;
+    let base_h_px = base_h as i32 * scale;
+    let anchor_x = if facing_left {
+        frame_width_px as i32 - base_w_px / 2
+    } else {
+        base_w_px / 2
+    };
+    let x = pet_x - (anchor_x - base_w_px / 2);
+    let y = pet_y - (frame_height_px as i32 - base_h_px);
+    (x, y)
+}
+
 pub fn frames_for(species: Species, state: BehaviorState) -> Vec<Sprite> {
     match species {
         Species::Cat => cat::frames(state),
@@ -398,6 +621,20 @@ pub fn frames_for(species: Species, state: BehaviorState) -> Vec<Sprite> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn fnv1a(sprite: &Sprite) -> u64 {
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for y in 0..sprite.height() {
+            for x in 0..sprite.width() {
+                let p = sprite.pixel(x, y);
+                for byte in [p.r, p.g, p.b, p.a] {
+                    hash ^= byte as u64;
+                    hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+                }
+            }
+        }
+        hash
+    }
 
     #[test]
     fn premultiply_math() {
@@ -436,7 +673,7 @@ mod tests {
     fn cat_idle_has_blink_animation_frame() {
         let frames = frames_for(Species::Cat, BehaviorState::Idle);
         assert_eq!(frames.len(), 2);
-        assert_ne!(frames[0].pixels, frames[1].pixels);
+        assert_ne!(frames[0], frames[1]);
         assert_eq!(frames[0].pixel(12, 10), EYE);
         assert_eq!(frames[1].pixel(12, 10), ORANGE, "eye closed in blink frame");
     }
@@ -465,81 +702,286 @@ mod tests {
         assert_eq!(zoro.index(), 6);
     }
 
+    /// Hashes were captured from the build before the per-species resolution
+    /// change; every animal frame must stay byte-for-byte identical.
     #[test]
-    fn new_species_have_full_frames_and_distinct_art() {
-        for keyword in ["luffy", "zoro"] {
-            let species = Species::from_keyword(keyword).expect("new species keyword");
-            assert_eq!(frames_for(species, BehaviorState::Idle).len(), 2);
-            assert_eq!(frames_for(species, BehaviorState::Walk).len(), 4);
-            assert_eq!(frames_for(species, BehaviorState::Sit).len(), 2);
-            assert_eq!(frames_for(species, BehaviorState::Sleep).len(), 2);
-            assert_eq!(frames_for(species, BehaviorState::Dragged).len(), 2);
-            assert_eq!(frames_for(species, BehaviorState::Falling).len(), 2);
-
-            for state in BehaviorState::ALL {
-                let frames = frames_for(species, state);
-                assert!(!frames.is_empty());
-                for frame in &frames {
-                    assert_eq!((frame.width(), frame.height()), (32, 32));
-                    let opaque = frame.pixels.iter().filter(|p| p.a == 255).count();
-                    assert!(
-                        opaque >= 100,
-                        "{species:?} {state:?} has only {opaque} opaque pixels"
-                    );
-                    for (x, y) in [(0, 0), (31, 0), (0, 31), (31, 31)] {
-                        assert_eq!(frame.pixel(x, y).a, 0, "{species:?} corner ({x},{y})");
-                    }
-                    for other in Species::ALL {
-                        if other == species {
-                            continue;
-                        }
-                        for other_frame in &frames_for(other, state) {
-                            assert_ne!(
-                                frame.pixels, other_frame.pixels,
-                                "{species:?} {state:?} must differ from {other:?}"
-                            );
-                        }
-                    }
-                }
+    fn animal_frames_match_pre_change_hashes() {
+        let expected: &[(Species, BehaviorState, &[u64])] = &[
+            (
+                Species::Cat,
+                BehaviorState::Idle,
+                &[0x261cfb6931f7a133, 0xd97788292464ad44],
+            ),
+            (
+                Species::Cat,
+                BehaviorState::Walk,
+                &[
+                    0xefd673ef69078b68,
+                    0x32bec36280bbcab2,
+                    0x6714c85c5d37bdee,
+                    0x67bf5ecc95b7c472,
+                ],
+            ),
+            (
+                Species::Cat,
+                BehaviorState::Sit,
+                &[0x6a67d6bc8c3aa4a6, 0xa3894a09d4e86959],
+            ),
+            (
+                Species::Cat,
+                BehaviorState::Sleep,
+                &[0x2a9df213210f9e45, 0xcf2da1e1ea254440],
+            ),
+            (
+                Species::Cat,
+                BehaviorState::Dragged,
+                &[0x9211245e56fe3914, 0x54967e5294b6c428],
+            ),
+            (
+                Species::Cat,
+                BehaviorState::Falling,
+                &[0xe78ab4ac5589c1df, 0xa03bdc58283752c2],
+            ),
+            (
+                Species::Dog,
+                BehaviorState::Idle,
+                &[0x584a692a8b63c51c, 0xe35dbdf6551678e7],
+            ),
+            (
+                Species::Dog,
+                BehaviorState::Walk,
+                &[
+                    0x6bcf56b9a37206dc,
+                    0x836fe8892c9f439b,
+                    0x54cbeef15b01d201,
+                    0x76387a65ab6fbe0f,
+                ],
+            ),
+            (
+                Species::Dog,
+                BehaviorState::Sit,
+                &[0xf6b0e8ea7dec634a, 0x2103ebd75c7655a1],
+            ),
+            (
+                Species::Dog,
+                BehaviorState::Sleep,
+                &[0xb0c7ba587d861824, 0x48fbe9d394186c59],
+            ),
+            (
+                Species::Dog,
+                BehaviorState::Dragged,
+                &[0xa625fa913beb3ace, 0xb4bb78455eaccbea],
+            ),
+            (
+                Species::Dog,
+                BehaviorState::Falling,
+                &[0x6a73d30f2325f60c, 0xd3b1ae8fd98e717e],
+            ),
+            (
+                Species::Cow,
+                BehaviorState::Idle,
+                &[0xeda658b61c55ab00, 0x6e427d10bd086770],
+            ),
+            (
+                Species::Cow,
+                BehaviorState::Walk,
+                &[
+                    0x6009596048f3fa38,
+                    0x8ae2f8dbf2d6b90d,
+                    0xf315c87a70a69cd4,
+                    0xefe4f56bad8231a5,
+                ],
+            ),
+            (
+                Species::Cow,
+                BehaviorState::Sit,
+                &[0x62769bb8dd758eb6, 0x7e2b4b2f36bcc0c6],
+            ),
+            (
+                Species::Cow,
+                BehaviorState::Sleep,
+                &[0x82c87fc4a8c1035c, 0xfbae6411af52d501],
+            ),
+            (
+                Species::Cow,
+                BehaviorState::Dragged,
+                &[0xd05592c59be0c7b9, 0x23dc0d01b1639cb9],
+            ),
+            (
+                Species::Cow,
+                BehaviorState::Falling,
+                &[0xe1b40fdfa304e713, 0x0d833bda0093ff3e],
+            ),
+            (
+                Species::Horse,
+                BehaviorState::Idle,
+                &[0xab21615f872e1ad9, 0x04520f3555521f90],
+            ),
+            (
+                Species::Horse,
+                BehaviorState::Walk,
+                &[
+                    0x6c0ea78f5f072fb7,
+                    0xbd25a65a1c5f1f61,
+                    0x5d95f28a3733340d,
+                    0x3982bc97dd23f527,
+                ],
+            ),
+            (
+                Species::Horse,
+                BehaviorState::Sit,
+                &[0x252774b29dddfea8, 0xdae5a29ade9bee89],
+            ),
+            (
+                Species::Horse,
+                BehaviorState::Sleep,
+                &[0xcdf46d1383c34121, 0xaff486d061edea74],
+            ),
+            (
+                Species::Horse,
+                BehaviorState::Dragged,
+                &[0x581853a9ec39a186, 0xf96783eab6c396e6],
+            ),
+            (
+                Species::Horse,
+                BehaviorState::Falling,
+                &[0xfaa71de595df95c7, 0x8dd565402f145ba1],
+            ),
+            (
+                Species::Chicken,
+                BehaviorState::Idle,
+                &[0xc94994ef05f9a12d, 0x14d62cfe7c3df0c6],
+            ),
+            (
+                Species::Chicken,
+                BehaviorState::Walk,
+                &[
+                    0xbe8f0d5c49aab040,
+                    0x2557fc3026dceb04,
+                    0x68cf4b602e799ab9,
+                    0xea1d3354251585d5,
+                ],
+            ),
+            (
+                Species::Chicken,
+                BehaviorState::Sit,
+                &[0xd0763070c125cf42, 0xcf79bd68a492ef1d],
+            ),
+            (
+                Species::Chicken,
+                BehaviorState::Sleep,
+                &[0x6f47bf8f5d6a18ad, 0x02addc97fcc6bd40],
+            ),
+            (
+                Species::Chicken,
+                BehaviorState::Dragged,
+                &[0xd84d1ce1e34dfbf3, 0x4cea3b31efd3bb66],
+            ),
+            (
+                Species::Chicken,
+                BehaviorState::Falling,
+                &[0x6441f0ab250ae5f6, 0x2d66680f02678917],
+            ),
+        ];
+        for (species, state, hashes) in expected {
+            let frames = frames_for(*species, *state);
+            assert_eq!(frames.len(), hashes.len(), "{species:?} {state:?} frames");
+            for (index, (frame, expected_hash)) in frames.iter().zip(hashes.iter()).enumerate() {
+                assert_eq!(
+                    fnv1a(frame),
+                    *expected_hash,
+                    "{species:?} {state:?} frame {index} changed"
+                );
             }
-
-            let idle = frames_for(species, BehaviorState::Idle);
-            assert_ne!(idle[0].pixels, idle[1].pixels);
-            let walk = frames_for(species, BehaviorState::Walk);
-            for pair in walk.windows(2) {
-                assert_ne!(pair[0].pixels, pair[1].pixels);
-            }
-            assert_ne!(walk[0].pixels, walk[2].pixels);
-            assert_ne!(
-                frames_for(species, BehaviorState::Sit)[0].pixels,
-                frames_for(species, BehaviorState::Sit)[1].pixels
-            );
-            assert_ne!(
-                frames_for(species, BehaviorState::Sleep)[0].pixels,
-                frames_for(species, BehaviorState::Sleep)[1].pixels
-            );
-            assert_ne!(
-                frames_for(species, BehaviorState::Dragged)[0].pixels,
-                frames_for(species, BehaviorState::Dragged)[1].pixels
-            );
-            assert_ne!(
-                frames_for(species, BehaviorState::Falling)[0].pixels,
-                frames_for(species, BehaviorState::Falling)[1].pixels
-            );
-            let idle_frame = idle[0].clone();
-            assert_ne!(idle_frame.flip_horizontal(), idle_frame);
         }
     }
 
     #[test]
-    fn every_species_and_state_has_drawable_frames() {
+    fn per_species_canvas_size_and_scale() {
         for species in Species::ALL {
-            for state in BehaviorState::ALL {
-                let frames = frames_for(species, state);
+            let (width, height) = species.canvas_size();
+            let scale = species.scale();
+            match species {
+                Species::Cat | Species::Dog | Species::Cow | Species::Horse | Species::Chicken => {
+                    assert_eq!((width, height, scale), (32, 32, 3), "{species:?}");
+                }
+                Species::Luffy | Species::Zoro => {
+                    assert_eq!((width, height, scale), (64, 64, 2), "{species:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn characters_never_sit_or_sleep() {
+        for species in [Species::Luffy, Species::Zoro] {
+            let states = species.states();
+            assert!(!states.contains(&BehaviorState::Sit));
+            assert!(!states.contains(&BehaviorState::Sleep));
+            assert!(frames_for(species, BehaviorState::Sit).is_empty());
+            assert!(frames_for(species, BehaviorState::Sleep).is_empty());
+        }
+        for species in [
+            Species::Cat,
+            Species::Dog,
+            Species::Cow,
+            Species::Horse,
+            Species::Chicken,
+        ] {
+            let states = species.states();
+            for state in [
+                BehaviorState::Idle,
+                BehaviorState::Walk,
+                BehaviorState::Sit,
+                BehaviorState::Sleep,
+                BehaviorState::Dragged,
+                BehaviorState::Falling,
+            ] {
+                assert!(states.contains(&state), "{species:?} keeps {state:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn character_action_states_have_characteristic_frames() {
+        let expected = [
+            (Species::Luffy, BehaviorState::EatMeat),
+            (Species::Luffy, BehaviorState::GomuPistol),
+            (Species::Luffy, BehaviorState::Laugh),
+            (Species::Luffy, BehaviorState::JumpForJoy),
+            (Species::Zoro, BehaviorState::SwordTraining),
+            (Species::Zoro, BehaviorState::Lost),
+            (Species::Zoro, BehaviorState::Meditate),
+            (Species::Zoro, BehaviorState::DrinkSake),
+        ];
+        for (species, state) in expected {
+            assert!(
+                species.states().contains(&state),
+                "{species:?} must declare {state:?}"
+            );
+            let frames = frames_for(species, state);
+            assert!(
+                (3..=6).contains(&frames.len()),
+                "{species:?} {state:?} has {} frames",
+                frames.len()
+            );
+        }
+        assert!(!Species::Luffy
+            .states()
+            .contains(&BehaviorState::SwordTraining));
+        assert!(!Species::Zoro.states().contains(&BehaviorState::GomuPistol));
+    }
+
+    #[test]
+    fn every_species_and_owned_state_has_drawable_frames() {
+        for species in Species::ALL {
+            let (base_w, base_h) = species.canvas_size();
+            for state in species.states() {
+                let frames = frames_for(species, *state);
                 assert!(!frames.is_empty(), "{species:?} needs frames for {state:?}");
                 for frame in &frames {
-                    assert_eq!(frame.width(), 32);
-                    assert_eq!(frame.height(), 32);
+                    assert!(frame.width() >= base_w, "{species:?} {state:?} width");
+                    assert!(frame.height() >= base_h, "{species:?} {state:?} height");
                     let opaque = frame.pixels.iter().filter(|p| p.a == 255).count();
                     assert!(
                         opaque >= 100,
@@ -549,7 +991,12 @@ mod tests {
                         frame.pixels.iter().any(|p| p.a == 0),
                         "{species:?} {state:?} must have a transparent background"
                     );
-                    for (x, y) in [(0, 0), (31, 0), (0, 31), (31, 31)] {
+                    for (x, y) in [
+                        (0, 0),
+                        (frame.width() - 1, 0),
+                        (0, frame.height() - 1),
+                        (frame.width() - 1, frame.height() - 1),
+                    ] {
                         assert_eq!(
                             frame.pixel(x, y).a,
                             0,
@@ -564,59 +1011,368 @@ mod tests {
     #[test]
     fn every_species_has_full_animation_frame_counts() {
         for species in Species::ALL {
-            assert_eq!(frames_for(species, BehaviorState::Idle).len(), 2);
+            assert!(frames_for(species, BehaviorState::Idle).len() >= 2);
             assert_eq!(frames_for(species, BehaviorState::Walk).len(), 4);
-            assert_eq!(frames_for(species, BehaviorState::Sit).len(), 2);
-            assert_eq!(frames_for(species, BehaviorState::Sleep).len(), 2);
-            assert_eq!(frames_for(species, BehaviorState::Dragged).len(), 2);
-            assert_eq!(frames_for(species, BehaviorState::Falling).len(), 2);
+            assert!(frames_for(species, BehaviorState::Dragged).len() >= 2);
+            assert!(frames_for(species, BehaviorState::Falling).len() >= 2);
+            let states = species.states();
+            if states.contains(&BehaviorState::Sit) {
+                assert_eq!(frames_for(species, BehaviorState::Sit).len(), 2);
+            }
+            if states.contains(&BehaviorState::Sleep) {
+                assert_eq!(frames_for(species, BehaviorState::Sleep).len(), 2);
+            }
+            for state in states {
+                if matches!(
+                    state,
+                    BehaviorState::Idle
+                        | BehaviorState::Walk
+                        | BehaviorState::Sit
+                        | BehaviorState::Sleep
+                        | BehaviorState::Dragged
+                        | BehaviorState::Falling
+                ) {
+                    continue;
+                }
+                let count = frames_for(species, *state).len();
+                assert!(
+                    (3..=6).contains(&count),
+                    "{species:?} {state:?} has {count}"
+                );
+            }
         }
     }
 
     #[test]
-    fn every_species_animates_in_every_state() {
+    fn every_species_animates_in_every_owned_state() {
         for species in Species::ALL {
-            let idle = frames_for(species, BehaviorState::Idle);
-            assert_ne!(idle[0].pixels, idle[1].pixels, "{species:?} idle blink");
-
-            let walk = frames_for(species, BehaviorState::Walk);
-            for pair in walk.windows(2) {
-                assert_ne!(pair[0].pixels, pair[1].pixels, "{species:?} walk cycle");
-            }
-            assert_ne!(walk[0].pixels, walk[2].pixels, "{species:?} opposite steps");
-
-            let sit = frames_for(species, BehaviorState::Sit);
-            assert_ne!(sit[0].pixels, sit[1].pixels, "{species:?} sit blink");
-
-            let sleep = frames_for(species, BehaviorState::Sleep);
-            assert_ne!(sleep[0].pixels, sleep[1].pixels, "{species:?} sleep z");
-
-            let dragged = frames_for(species, BehaviorState::Dragged);
-            assert_ne!(
-                dragged[0].pixels, dragged[1].pixels,
-                "{species:?} drag sway"
-            );
-
-            let falling = frames_for(species, BehaviorState::Falling);
-            assert_ne!(falling[0].pixels, falling[1].pixels, "{species:?} falling");
-        }
-    }
-
-    #[test]
-    fn species_art_differs_from_cat_in_every_state() {
-        for species in Species::ALL {
-            if species == Species::Cat {
-                continue;
-            }
-            for state in BehaviorState::ALL {
-                let frames = frames_for(species, state);
-                let cat_frames = frames_for(Species::Cat, state);
-                assert_eq!(frames.len(), cat_frames.len());
-                for (index, (frame, cat_frame)) in frames.iter().zip(&cat_frames).enumerate() {
+            for state in species.states() {
+                let frames = frames_for(species, *state);
+                assert!(frames.len() >= 2, "{species:?} {state:?}");
+                for (index, pair) in frames.windows(2).enumerate() {
                     assert_ne!(
-                        frame.pixels, cat_frame.pixels,
-                        "{species:?} {state:?} frame {index} must not reuse cat art"
+                        pair[0],
+                        pair[1],
+                        "{species:?} {state:?} frames {index} and {} identical",
+                        index + 1
                     );
+                }
+                for first in 0..frames.len() {
+                    for second in (first + 1)..frames.len() {
+                        assert_ne!(
+                            frames[first], frames[second],
+                            "{species:?} {state:?} frames {first} and {second} duplicate"
+                        );
+                    }
+                }
+                if *state == BehaviorState::Walk {
+                    assert_ne!(frames[0], frames[2], "opposite steps");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn grounded_character_frames_keep_feet_on_bottom_row() {
+        for species in [Species::Luffy, Species::Zoro] {
+            let grounded = [
+                BehaviorState::Idle,
+                BehaviorState::Walk,
+                BehaviorState::EatMeat,
+                BehaviorState::GomuPistol,
+                BehaviorState::Laugh,
+                BehaviorState::SwordTraining,
+                BehaviorState::Lost,
+                BehaviorState::Meditate,
+                BehaviorState::DrinkSake,
+            ];
+            for state in grounded {
+                if !species.states().contains(&state) {
+                    continue;
+                }
+                for (index, frame) in frames_for(species, state).iter().enumerate() {
+                    let row = frame.height() - 1;
+                    let opaque_on_floor = (0..frame.width()).any(|x| frame.pixel(x, row).a == 255);
+                    assert!(
+                        opaque_on_floor,
+                        "{species:?} {state:?} frame {index} floats above the floor"
+                    );
+                }
+            }
+            let jump = frames_for(species, BehaviorState::JumpForJoy);
+            if !jump.is_empty() {
+                for frame in [&jump[0], &jump[jump.len() - 1]] {
+                    let row = frame.height() - 1;
+                    assert!(
+                        (0..frame.width()).any(|x| frame.pixel(x, row).a == 255),
+                        "jump starts and ends anchored on the floor"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn frame_origin_keeps_feet_anchored_for_wide_and_tall_frames() {
+        for species in Species::ALL {
+            let scale = species.scale() as i32;
+            let (base_w, base_h) = species.canvas_size();
+            let base_w_px = base_w as i32 * scale;
+            let base_h_px = base_h as i32 * scale;
+            for facing_left in [false, true] {
+                let mut anchored: Option<(i32, i32)> = None;
+                for (frame_w, frame_h) in [
+                    (base_w, base_h),
+                    (base_w * 2, base_h),
+                    (base_w * 3, base_h),
+                    (base_w, base_h + 16),
+                    (base_w * 2, base_h + 16),
+                ] {
+                    let frame_w_px = frame_w as i32 * scale;
+                    let frame_h_px = frame_h as i32 * scale;
+                    let (ox, oy) = frame_origin(
+                        species,
+                        400,
+                        300,
+                        frame_w_px as u32,
+                        frame_h_px as u32,
+                        facing_left,
+                    );
+                    let anchor_x = if facing_left {
+                        frame_w_px - base_w_px / 2
+                    } else {
+                        base_w_px / 2
+                    };
+                    let feet = (ox + anchor_x, oy + frame_h_px);
+                    match anchored {
+                        None => anchored = Some(feet),
+                        Some(previous) => assert_eq!(
+                            feet, previous,
+                            "{species:?} facing_left={facing_left} frame {frame_w}x{frame_h} moved the feet"
+                        ),
+                    }
+                }
+                assert_eq!(
+                    anchored,
+                    Some((400 + base_w_px / 2, 300 + base_h_px)),
+                    "{species:?} facing_left={facing_left} feet must stay on the pet box floor"
+                );
+            }
+            // Base-canvas frames sit exactly on the pet box, so animals render
+            // at the same window position as before per-species resolutions.
+            for facing_left in [false, true] {
+                assert_eq!(
+                    frame_origin(
+                        species,
+                        400,
+                        300,
+                        base_w * species.scale(),
+                        base_h * species.scale(),
+                        facing_left
+                    ),
+                    (400, 300),
+                    "{species:?} base frame origin"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn gomu_pistol_wide_frame_hit_tests_only_opaque_pixels() {
+        let frames = frames_for(Species::Luffy, BehaviorState::GomuPistol);
+        let widest = frames
+            .iter()
+            .max_by_key(|frame| frame.width())
+            .expect("gomu pistol frames");
+        assert!(
+            widest.width() > 64 * 2,
+            "arm must stretch beyond the base canvas, got {}",
+            widest.width()
+        );
+        assert_eq!(widest.height(), 64, "arm stretches sideways, feet anchored");
+        let scale = Species::Luffy.scale();
+        let image = widest.render_premultiplied_bgra(scale);
+        let alpha = |x: u32, y: u32| image.bgra[((y * image.width + x) * 4 + 3) as usize];
+
+        // Torso center is opaque.
+        assert_eq!(alpha(32 * scale, 40 * scale), 255, "torso must be opaque");
+        // The arm reaches well beyond the base canvas along the punch row.
+        let row = 38 * scale;
+        let mut rightmost_opaque = 0;
+        for x in 0..image.width {
+            if alpha(x, row) == 255 {
+                rightmost_opaque = x;
+            }
+        }
+        assert!(
+            rightmost_opaque > 64 * scale,
+            "arm/fist must extend beyond the base canvas, rightmost opaque {rightmost_opaque}"
+        );
+        // Everything past the fist and above the arm stays fully transparent
+        // so clicks pass through to the windows below.
+        assert!(
+            rightmost_opaque + 1 >= image.width || alpha(rightmost_opaque + 1, row) == 0,
+            "pixels past the fist must be transparent"
+        );
+        assert_eq!(alpha(image.width - 1, 0), 0);
+        assert_eq!(alpha((64 + 4) * scale, 2 * scale), 0);
+        assert_eq!(alpha(image.width - 1, image.height - 1), 0);
+    }
+
+    #[test]
+    fn pixel_font_covers_speech_bubble_text() {
+        for ch in "Shishishi?.".chars() {
+            assert!(text::supports(ch), "missing glyph for {ch:?}");
+        }
+        assert_eq!(text::text_width("Shishishi"), 35);
+        assert!(text::text_width("?") > 0);
+    }
+
+    fn assert_bubble_not_mirrored(
+        species: Species,
+        state: BehaviorState,
+        bubble_rows: std::ops::Range<u32>,
+    ) {
+        let frames = frames_for(species, state);
+        assert!(!frames.is_empty(), "{species:?} {state:?} needs frames");
+        for (index, frame) in frames.iter().enumerate() {
+            let width = frame.width();
+            let facing_left = frame.flip_horizontal();
+            // Opaque bubble pixels live in the top rows, above the character.
+            let mut min_x = width;
+            let mut max_x = 0u32;
+            let mut has_bubble = false;
+            for y in bubble_rows.clone() {
+                for x in 0..width {
+                    if frame.pixel(x, y).a != 0 {
+                        has_bubble = true;
+                        min_x = min_x.min(x);
+                        max_x = max_x.max(x);
+                    }
+                }
+            }
+            assert!(
+                has_bubble,
+                "{species:?} {state:?} frame {index} has no bubble"
+            );
+            let flipped_min_x = (0..width)
+                .find(|&x| bubble_rows.clone().any(|y| facing_left.pixel(x, y).a != 0))
+                .expect("flipped bubble min x");
+            let flipped_max_x = (0..width)
+                .rev()
+                .find(|&x| bubble_rows.clone().any(|y| facing_left.pixel(x, y).a != 0))
+                .expect("flipped bubble max x");
+            assert_eq!(
+                flipped_min_x,
+                width - 1 - max_x,
+                "{species:?} {state:?} frame {index} bubble must move to the mirrored position"
+            );
+            assert_eq!(
+                flipped_max_x,
+                width - 1 - min_x,
+                "{species:?} {state:?} frame {index} bubble box must mirror"
+            );
+            // Unmirrored content: the bubble (shell, tail and glyphs) keeps its
+            // left-to-right pixels, only relocated inside the mirrored box.
+            for y in bubble_rows.clone() {
+                for x in min_x..=max_x {
+                    let expected = frame.pixel(x, y);
+                    let tx = flipped_min_x + (x - min_x);
+                    assert_eq!(
+                        facing_left.pixel(tx, y),
+                        expected,
+                        "{species:?} {state:?} frame {index} bubble pixel ({x},{y}) must not be mirrored"
+                    );
+                }
+            }
+            // Rendered facing-left image (what the pet window shows) must
+            // carry the same unmirrored bubble pixels at the mirrored box.
+            let scale = species.scale();
+            let right_image = frame.render_premultiplied_bgra(scale);
+            let left_image = facing_left.render_premultiplied_bgra(scale);
+            for y in bubble_rows.clone() {
+                for x in min_x..=max_x {
+                    let tx = flipped_min_x + (x - min_x);
+                    let right_offset = (((y * scale) * right_image.width + x * scale) * 4) as usize;
+                    let left_offset = (((y * scale) * left_image.width + tx * scale) * 4) as usize;
+                    assert_eq!(
+                        &left_image.bgra[left_offset..left_offset + 4],
+                        &right_image.bgra[right_offset..right_offset + 4],
+                        "{species:?} {state:?} frame {index} facing-left rendered bubble pixel ({x},{y})"
+                    );
+                }
+            }
+            // The character art below the bubble is still mirrored normally.
+            for y in bubble_rows.end..frame.height() {
+                for x in 0..width {
+                    assert_eq!(
+                        facing_left.pixel(x, y),
+                        frame.pixel(width - 1 - x, y),
+                        "{species:?} {state:?} frame {index} character art at ({x},{y}) must mirror"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn facing_left_keeps_speech_bubble_text_unmirrored() {
+        // Luffy's "Shishishi" bubble, Zoro's "?" and Zoro's "..." bubble must
+        // never read backwards when the character walks to the left.
+        assert_bubble_not_mirrored(Species::Luffy, BehaviorState::Laugh, 0..16);
+        assert_bubble_not_mirrored(Species::Zoro, BehaviorState::Lost, 0..24);
+        assert_bubble_not_mirrored(Species::Zoro, BehaviorState::Meditate, 0..24);
+        assert!(frames_for(Species::Luffy, BehaviorState::Laugh)[0].has_overlay());
+        assert!(frames_for(Species::Zoro, BehaviorState::Lost)[0].has_overlay());
+        assert!(frames_for(Species::Zoro, BehaviorState::Meditate)[0].has_overlay());
+    }
+
+    #[test]
+    fn laugh_frames_include_legible_shishishi_bubble() {
+        let frames = frames_for(Species::Luffy, BehaviorState::Laugh);
+        assert!(frames.len() >= 3);
+        for (index, frame) in frames.iter().enumerate() {
+            assert!(
+                frame.height() > 64,
+                "laugh frame {index} needs headroom for the bubble"
+            );
+            let mut white = 0;
+            let mut glyph = 0;
+            for y in 0..16 {
+                for x in 0..frame.width() {
+                    let pixel = frame.pixel(x, y);
+                    if pixel == HIGHLIGHT {
+                        white += 1;
+                    }
+                    if pixel == EYE {
+                        glyph += 1;
+                    }
+                }
+            }
+            assert!(white > 150, "frame {index} bubble white pixels: {white}");
+            assert!(glyph > 40, "frame {index} glyph pixels: {glyph}");
+        }
+    }
+
+    #[test]
+    fn species_art_differs_between_species_in_shared_states() {
+        for state in BehaviorState::ALL {
+            for species in Species::ALL {
+                if !species.states().contains(&state) {
+                    continue;
+                }
+                for frame in frames_for(species, state) {
+                    for other in Species::ALL {
+                        if other == species || !other.states().contains(&state) {
+                            continue;
+                        }
+                        for other_frame in frames_for(other, state) {
+                            assert_ne!(
+                                frame, other_frame,
+                                "{species:?} {state:?} must differ from {other:?}"
+                            );
+                        }
+                    }
                 }
             }
         }
@@ -627,9 +1383,9 @@ mod tests {
         let frames = frames_for(Species::Cat, BehaviorState::Walk);
         assert_eq!(frames.len(), 4);
         for pair in frames.windows(2) {
-            assert_ne!(pair[0].pixels, pair[1].pixels);
+            assert_ne!(pair[0], pair[1]);
         }
-        assert_ne!(frames[0].pixels, frames[2].pixels);
+        assert_ne!(frames[0], frames[2]);
     }
 
     #[test]
@@ -638,12 +1394,12 @@ mod tests {
         let sit = frames_for(Species::Cat, BehaviorState::Sit);
         let sleep = frames_for(Species::Cat, BehaviorState::Sleep);
         assert!(sit.len() >= 2);
-        assert_ne!(sit[0].pixels, sit[1].pixels);
+        assert_ne!(sit[0], sit[1]);
         assert!(sleep.len() >= 2);
-        assert_ne!(sleep[0].pixels, sleep[1].pixels);
-        assert_ne!(sit[0].pixels, idle[0].pixels);
-        assert_ne!(sleep[0].pixels, idle[0].pixels);
-        assert_ne!(sleep[0].pixels, sit[0].pixels);
+        assert_ne!(sleep[0], sleep[1]);
+        assert_ne!(sit[0], idle[0]);
+        assert_ne!(sleep[0], idle[0]);
+        assert_ne!(sleep[0], sit[0]);
     }
 
     #[test]
@@ -685,7 +1441,10 @@ mod tests {
         for species in Species::ALL {
             let frame = frames_for(species, BehaviorState::Idle).remove(0);
             let flipped = frame.flip_horizontal();
-            assert_eq!((flipped.width(), flipped.height()), (32, 32));
+            assert_eq!(
+                (flipped.width(), flipped.height()),
+                (frame.width(), frame.height())
+            );
             for y in 0..frame.height() {
                 for x in 0..frame.width() {
                     assert_eq!(
