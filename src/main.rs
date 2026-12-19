@@ -5,6 +5,7 @@ mod cli;
 mod monitors;
 mod pet;
 mod sprite;
+mod tray;
 mod window;
 
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -201,6 +202,9 @@ fn run(count: usize) -> Result<(), String> {
         });
     }
 
+    let tray_sprite = sprite::frames_for(Species::Cat, BehaviorState::Idle).remove(0);
+    let _tray = tray::TrayIcon::new(&tray_sprite)?;
+
     unsafe {
         let timer_id = SetTimer(
             None::<&windows::Win32::Foundation::HWND>,
@@ -214,6 +218,12 @@ fn run(count: usize) -> Result<(), String> {
     }
 
     window::run_message_loop(|| {
+        for command in tray::take_commands() {
+            match command {
+                tray::TrayCommand::ChoosePets => open_pet_selector(),
+                tray::TrayCommand::Exit => return Ok(false),
+            }
+        }
         for event in window::take_input_events() {
             match event {
                 window::PetInputEvent::Start {
@@ -276,6 +286,13 @@ fn run(count: usize) -> Result<(), String> {
                 instance.rendered = key;
             }
         }
-        Ok(())
+        Ok(true)
     })
+}
+
+/// Single hook for the tray's "Choose pets…" action. T7 opens the pet
+/// selector window here; until then it only logs in debug builds.
+fn open_pet_selector() {
+    #[cfg(debug_assertions)]
+    eprintln!("open_pet_selector: pet selector window is not implemented yet");
 }

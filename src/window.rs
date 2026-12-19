@@ -276,7 +276,7 @@ impl Drop for PetWindow {
 
 pub fn run_message_loop<F>(mut on_tick: F) -> Result<(), String>
 where
-    F: FnMut() -> Result<(), String>,
+    F: FnMut() -> Result<bool, String>,
 {
     unsafe {
         let mut msg = MSG::default();
@@ -285,8 +285,8 @@ where
             if ret.0 <= 0 {
                 break;
             }
-            if msg.message == WM_TIMER {
-                on_tick()?;
+            if msg.message == WM_TIMER && !on_tick()? {
+                break;
             }
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
