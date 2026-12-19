@@ -35,6 +35,9 @@ Opciones:
   `--count` ni con `--selector`.
 - `--selector` — abre solo la ventana del selector de mascotas (uso
   avanzado/interno; normalmente se abre al iniciar o desde la bandeja)
+- `--autostart` — (uso interno) lo usa "Iniciar con Windows": restaura tu
+  selección guardada sin abrir el selector. No se puede combinar con
+  `--selector`, `--count` ni `--pet`
 - `--help` — muestra la ayuda y sale
 
 Especies disponibles: **Gato**, **Perro**, **Vaca**, **Caballo** y **Pollo**.
@@ -81,14 +84,81 @@ Hacé clic en el ícono de la bandeja (con el botón derecho o izquierdo) para
 abrir su menú:
 
 - **Elegir mascotas…** — abre la ventana del selector de mascotas
+- **Iniciar con Windows** — activa o desactiva el inicio automático al
+  iniciar sesión; muestra un tilde cuando está activo
+- (separador)
 - **Salir** — quita el ícono de la bandeja, cierra todas las ventanas de
   mascotas y termina la app limpiamente
 
 El ícono de la bandeja se vuelve a agregar automáticamente si el Explorador de
 Windows se reinicia.
 
+## Iniciar con Windows
+
+Desde el menú de la bandeja, **Iniciar con Windows** activa o desactiva el
+inicio automático de la app al iniciar sesión en Windows (no requiere permisos
+de administrador). Al activarlo se crea el valor `MascotaVirtual` en
+`HKCU\Software\Microsoft\Windows\CurrentVersion\Run` con la ruta completa
+entre comillas del .exe actual más el argumento interno `--autostart`; al
+iniciar sesión, la app restaura tus mascotas guardadas sin abrir el selector.
+
+El estado se lee del registro cada vez que se abre el menú. Si la entrada
+guardada apunta a otra ruta (por ejemplo, porque moviste el .exe a otra
+carpeta), el ítem aparece desmarcado y al hacer clic se actualiza a la ruta
+actual. Para desactivarlo, hacé clic cuando aparece marcado: se borra el valor
+del registro.
+
+## Llevarla a otra computadora
+
+La compilación de release es un único `.exe` autocontenido: solo usa
+bibliotecas que ya vienen con Windows (como `kernel32.dll`, `user32.dll`,
+`gdi32.dll`, `msvcrt.dll` y `opengl32.dll`) y no necesita instalar nada extra.
+OpenGL es parte de Windows, así que el selector también funciona en un Windows
+limpio.
+
+Para armar el paquete portátil, con Rust instalado en la máquina de
+desarrollo:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/package.ps1
+```
+
+El script compila en modo release, crea `dist/mascota-virtual/` con
+`mascota-virtual.exe` y `LEEME.txt`, y lo comprime en
+`dist/mascota-virtual.zip` (imprime la ruta y el tamaño del zip). Es idempotente:
+en cada ejecución limpia la salida anterior de `dist/`.
+
+1. Copiá `dist/mascota-virtual.zip` a una memoria USB o a la otra PC.
+2. En la otra computadora descomprimí el zip en una carpeta fija (por ejemplo,
+   `C:\Users\<tu usuario>\MascotaVirtual`) y hacé doble clic en
+   `mascota-virtual.exe`. No hace falta instalador ni permisos de
+   administrador.
+3. Si Windows SmartScreen muestra un aviso porque el .exe no tiene firma
+   digital, elegí **Más información** → **Ejecutar de todas formas**.
+
+La configuración (tu selección de mascotas) se guarda por usuario en
+`%APPDATA%\mascota-virtual\config.json`; en una PC nueva se crea al aplicar
+una selección en el selector. Si activás **Iniciar con Windows** en la otra PC,
+se registra la ruta donde hayas copiado el .exe en esa computadora.
+
+## Actualizar
+
+1. En el menú de la bandeja elegí **Salir** para cerrar la app y todas las
+   mascotas.
+2. Reemplazá `mascota-virtual.exe` en la misma carpeta por la versión nueva.
+3. Volvé a abrirla. Tu selección guardada en
+   `%APPDATA%\mascota-virtual\config.json` se conserva y **Iniciar con
+   Windows** sigue funcionando sin cambios mientras el .exe quede en la misma
+   ruta. Si lo movés a otra carpeta, volvé a activar **Iniciar con Windows**
+   desde la bandeja para actualizar la ruta.
+
 ## Plataforma
 
-Solo Windows. Por ahora la compilación de release es un `cargo build --release`
-normal; el empaquetado portátil en un único .exe está planificado para un
-próximo hito.
+Solo Windows 10/11 x64. La compilación usa el toolchain
+`stable-x86_64-pc-windows-gnu`; no hace falta instalar las herramientas de
+compilación de MSVC ni redistribuibles de Visual C++. El `.exe` de release solo
+usa bibliotecas que ya vienen con Windows (como `msvcrt.dll`, `kernel32.dll`,
+`user32.dll`, `gdi32.dll` y `opengl32.dll`), así que se puede copiar y ejecutar
+sin instalar nada extra. La configuración de compilación (`.cargo/config.toml` y
+`[profile.release]` con LTO, un solo codegen unit, `strip` y optimización por
+tamaño) mantiene el `.exe` portátil chico y sin dependencias extra.

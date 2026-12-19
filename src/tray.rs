@@ -15,9 +15,9 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
     DestroyMenu, DestroyWindow, GetCursorPos, PostMessageW, RegisterClassExW,
-    RegisterWindowMessageW, SetForegroundWindow, TrackPopupMenu, HICON, HMENU, ICONINFO, MF_STRING,
-    TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_CONTEXTMENU, WM_COPYDATA, WM_LBUTTONUP, WM_NULL,
-    WM_RBUTTONUP, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
+    RegisterWindowMessageW, SetForegroundWindow, TrackPopupMenu, HICON, HMENU, ICONINFO,
+    MF_CHECKED, MF_SEPARATOR, MF_STRING, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_CONTEXTMENU,
+    WM_COPYDATA, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
 };
 
 use crate::ipc::{self, BridgeMessage};
@@ -25,9 +25,11 @@ use crate::sprite::Sprite;
 
 pub const TRAY_TOOLTIP: &str = "Mascota virtual";
 pub const MENU_LABEL_CHOOSE_PETS: &str = "Elegir mascotas…";
+pub const MENU_LABEL_AUTOSTART: &str = "Iniciar con Windows";
 pub const MENU_LABEL_EXIT: &str = "Salir";
 pub const MENU_ID_CHOOSE_PETS: u32 = 1;
 pub const MENU_ID_EXIT: u32 = 2;
+pub const MENU_ID_AUTOSTART: u32 = 3;
 pub const ICON_SIZE: u32 = 32;
 
 const TRAY_ICON_ID: u32 = 1;
@@ -36,6 +38,7 @@ const WM_TRAY_CALLBACK: u32 = WM_APP + 1;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrayCommand {
     ChoosePets,
+    ToggleAutostart,
     Exit,
 }
 
@@ -52,6 +55,7 @@ pub struct IconBitmap {
 pub fn command_for_menu_id(id: u32) -> Option<TrayCommand> {
     match id {
         MENU_ID_CHOOSE_PETS => Some(TrayCommand::ChoosePets),
+        MENU_ID_AUTOSTART => Some(TrayCommand::ToggleAutostart),
         MENU_ID_EXIT => Some(TrayCommand::Exit),
         _ => None,
     }
@@ -183,6 +187,7 @@ unsafe fn show_menu(hwnd: HWND) {
         return;
     };
     let choose_label = wide_null(MENU_LABEL_CHOOSE_PETS);
+    let autostart_label = wide_null(MENU_LABEL_AUTOSTART);
     let exit_label = wide_null(MENU_LABEL_EXIT);
     let _ = AppendMenuW(
         menu,
@@ -190,6 +195,19 @@ unsafe fn show_menu(hwnd: HWND) {
         MENU_ID_CHOOSE_PETS as usize,
         PCWSTR(choose_label.as_ptr()),
     );
+    let autostart_flags =
+        if crate::autostart::current_state() == crate::autostart::AutostartState::Enabled {
+            MF_STRING | MF_CHECKED
+        } else {
+            MF_STRING
+        };
+    let _ = AppendMenuW(
+        menu,
+        autostart_flags,
+        MENU_ID_AUTOSTART as usize,
+        PCWSTR(autostart_label.as_ptr()),
+    );
+    let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
     let _ = AppendMenuW(
         menu,
         MF_STRING,
@@ -391,9 +409,13 @@ mod tests {
             command_for_menu_id(MENU_ID_CHOOSE_PETS),
             Some(TrayCommand::ChoosePets)
         );
+        assert_eq!(
+            command_for_menu_id(MENU_ID_AUTOSTART),
+            Some(TrayCommand::ToggleAutostart)
+        );
         assert_eq!(command_for_menu_id(MENU_ID_EXIT), Some(TrayCommand::Exit));
         assert_eq!(command_for_menu_id(0), None);
-        assert_eq!(command_for_menu_id(3), None);
+        assert_eq!(command_for_menu_id(4), None);
         assert_eq!(command_for_menu_id(u32::MAX), None);
     }
 
@@ -401,6 +423,7 @@ mod tests {
     fn tray_texts_match_spec() {
         assert_eq!(TRAY_TOOLTIP, "Mascota virtual");
         assert_eq!(MENU_LABEL_CHOOSE_PETS, "Elegir mascotas…");
+        assert_eq!(MENU_LABEL_AUTOSTART, "Iniciar con Windows");
         assert_eq!(MENU_LABEL_EXIT, "Salir");
     }
 

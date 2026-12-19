@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod autostart;
 mod behavior;
 mod cli;
 mod config;
@@ -115,8 +116,14 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        CliAction::Autostart => {
+            if let Err(message) = run(None, None, false) {
+                write_output(&format!("error: {message}\n"), true);
+                std::process::exit(1);
+            }
+        }
         CliAction::Run { count, pets } => {
-            if let Err(message) = run(count, pets) {
+            if let Err(message) = run(count, pets, true) {
                 write_output(&format!("error: {message}\n"), true);
                 std::process::exit(1);
             }
@@ -128,15 +135,42 @@ fn write_output(text: &str, to_stderr: bool) {
     #[cfg(not(debug_assertions))]
     {
         use std::io::Write;
-        let attached = unsafe {
-            windows::Win32::System::Console::AttachConsole(
-                windows::Win32::System::Console::ATTACH_PARENT_PROCESS,
-            )
-            .is_ok()
+        use std::os::windows::io::FromRawHandle;
+        use std::sync::Once;
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::System::Console::{
+            AttachConsole, GetStdHandle, ATTACH_PARENT_PROCESS, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE,
         };
-        if attached {
-            if let Ok(mut console) = std::fs::OpenOptions::new().write(true).open("CONOUT$") {
-                let _ = console.write_all(text.as_bytes());
+
+        fn write_handle(handle: HANDLE, bytes: &[u8]) -> bool {
+            let mut file =
+                std::mem::ManuallyDrop::new(unsafe { std::fs::File::from_raw_handle(handle.0) });
+            file.write_all(bytes).is_ok()
+        }
+
+        static ATTACH_PARENT_CONSOLE: Once = Once::new();
+        let std_handle = if to_stderr {
+            STD_ERROR_HANDLE
+        } else {
+            STD_OUTPUT_HANDLE
+        };
+        if let Ok(handle) = unsafe { GetStdHandle(std_handle) } {
+            if write_handle(handle, text.as_bytes()) {
+                return;
+            }
+        }
+        unsafe {
+            ATTACH_PARENT_CONSOLE.call_once(|| {
+                let _ = AttachConsole(ATTACH_PARENT_PROCESS);
+            });
+        }
+        if let Ok(handle) = unsafe { GetStdHandle(std_handle) } {
+            if write_handle(handle, text.as_bytes()) {
+                return;
+            }
+        }
+        if let Ok(mut console) = std::fs::OpenOptions::new().write(true).open("CONOUT$") {
+            if console.write_all(text.as_bytes()).is_ok() {
                 let _ = console.flush();
                 return;
             }
@@ -157,12 +191,19 @@ fn enable_dpi_awareness() {
     }
 }
 
-fn run(count: Option<usize>, pets: Option<Vec<Species>>) -> Result<(), String> {
+fn run(
+    count: Option<usize>,
+    pets: Option<Vec<Species>>,
+    allow_selector: bool,
+) -> Result<(), String> {
     enable_dpi_awareness();
     let _main_instance = match ipc::acquire_instance_mutex(ipc::main_mutex_name())? {
         Some(guard) => guard,
         None => {
-            ask_running_instance_for_selector();
+            match existing_instance_action(allow_selector) {
+                ExistingInstanceAction::AskForSelector => ask_running_instance_for_selector(),
+                ExistingInstanceAction::ExitSilently => {}
+            }
             return Ok(());
         }
     };
@@ -183,7 +224,7 @@ fn run(count: Option<usize>, pets: Option<Vec<Species>>) -> Result<(), String> {
         .unwrap_or(0x1234_5678_9abc_def0);
     let mut rng = Xorshift64::new(now_seed);
 
-    let show_selector_on_start = count.is_none() && pets.is_none();
+    let show_selector_on_start = allow_selector && count.is_none() && pets.is_none();
     let initial_species = match (count, pets) {
         (_, Some(pets)) => pets,
         (Some(count), None) => (0..count).map(|_| random_species(&mut rng)).collect(),
@@ -221,7 +262,9 @@ fn run(count: Option<usize>, pets: Option<Vec<Species>>) -> Result<(), String> {
                 ipc::BridgeMessage::Apply { selection } => {
                     apply_selection(&mut pets, &available, &mut rng, &selection)?;
                     if let Err(error) = config::save_selection(&selection) {
-                        report_error(&format!("failed to save pet selection: {error}"));
+                        report_error(&format!(
+                            "No se pudo guardar la selección de mascotas: {error}"
+                        ));
                     }
                 }
             }
@@ -229,6 +272,13 @@ fn run(count: Option<usize>, pets: Option<Vec<Species>>) -> Result<(), String> {
         for command in tray::take_commands() {
             match command {
                 tray::TrayCommand::ChoosePets => open_pet_selector(),
+                tray::TrayCommand::ToggleAutostart => {
+                    if let Err(error) = autostart::toggle_current() {
+                        report_error(&format!(
+                            "No se pudo cambiar «Iniciar con Windows»: {error}"
+                        ));
+                    }
+                }
                 tray::TrayCommand::Exit => return Ok(false),
             }
         }
@@ -395,7 +445,9 @@ fn open_pet_selector() {
     }
     if let Ok(exe) = std::env::current_exe() {
         if let Err(error) = std::process::Command::new(exe).arg("--selector").spawn() {
-            report_error(&format!("failed to launch pet selector: {error}"));
+            report_error(&format!(
+                "No se pudo abrir el selector de mascotas: {error}"
+            ));
         }
     }
 }
@@ -404,5 +456,50 @@ fn report_error(message: &str) {
     #[cfg(debug_assertions)]
     eprintln!("{message}");
     #[cfg(not(debug_assertions))]
-    let _ = message;
+    unsafe {
+        use windows::core::PCWSTR;
+        use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+        let text: Vec<u16> = message.encode_utf16().chain(std::iter::once(0)).collect();
+        let caption: Vec<u16> = "Mascota virtual"
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let _ = MessageBoxW(
+            None::<&windows::Win32::Foundation::HWND>,
+            PCWSTR(text.as_ptr()),
+            PCWSTR(caption.as_ptr()),
+            MB_OK | MB_ICONERROR,
+        );
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExistingInstanceAction {
+    AskForSelector,
+    ExitSilently,
+}
+
+fn existing_instance_action(allow_selector: bool) -> ExistingInstanceAction {
+    if allow_selector {
+        ExistingInstanceAction::AskForSelector
+    } else {
+        ExistingInstanceAction::ExitSilently
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn autostart_second_instance_exits_without_asking_for_selector() {
+        assert_eq!(
+            existing_instance_action(false),
+            ExistingInstanceAction::ExitSilently
+        );
+        assert_eq!(
+            existing_instance_action(true),
+            ExistingInstanceAction::AskForSelector
+        );
+    }
 }

@@ -16,6 +16,8 @@ Opciones:
                sin distinguir mayúsculas; se permiten repetidas). No abre el
                selector ni modifica la selección guardada.
   --selector   Abre directamente la ventana para elegir mascotas
+  --autostart  (interno) Inicia con Windows: restaura tu selección guardada
+               sin abrir el selector
   --help       Muestra esta ayuda y sale
 ";
 
@@ -28,6 +30,7 @@ pub enum CliAction {
         pets: Option<Vec<Species>>,
     },
     Selector,
+    Autostart,
     Help,
 }
 
@@ -40,11 +43,13 @@ where
     let mut count = None;
     let mut pets: Option<Vec<Species>> = None;
     let mut selector = false;
+    let mut autostart = false;
 
     while let Some(arg) = iter.next() {
         match arg.as_str() {
             "--help" => return Ok(CliAction::Help),
             "--selector" => selector = true,
+            "--autostart" => autostart = true,
             "--count" => {
                 let Some(raw) = iter.next() else {
                     return Err("error: --count necesita un valor".to_string());
@@ -71,7 +76,18 @@ where
         ));
     }
 
-    if selector {
+    if autostart {
+        if selector {
+            return Err("error: --autostart no se puede combinar con --selector".to_string());
+        }
+        if count.is_some() {
+            return Err("error: --autostart no se puede combinar con --count".to_string());
+        }
+        if pets.is_some() {
+            return Err("error: --autostart no se puede combinar con --pet".to_string());
+        }
+        Ok(CliAction::Autostart)
+    } else if selector {
         if count.is_some() {
             return Err("error: --selector no se puede combinar con --count".to_string());
         }
@@ -261,6 +277,39 @@ mod tests {
     }
 
     #[test]
+    fn parses_autostart_flag() {
+        assert_eq!(parse(&["--autostart"]), Ok(CliAction::Autostart));
+    }
+
+    #[test]
+    fn rejects_autostart_combined_with_selector_count_or_pet() {
+        assert_eq!(
+            parse(&["--autostart", "--selector"]),
+            Err("error: --autostart no se puede combinar con --selector".to_string())
+        );
+        assert_eq!(
+            parse(&["--selector", "--autostart"]),
+            Err("error: --autostart no se puede combinar con --selector".to_string())
+        );
+        assert_eq!(
+            parse(&["--autostart", "--count", "2"]),
+            Err("error: --autostart no se puede combinar con --count".to_string())
+        );
+        assert_eq!(
+            parse(&["--count", "2", "--autostart"]),
+            Err("error: --autostart no se puede combinar con --count".to_string())
+        );
+        assert_eq!(
+            parse(&["--autostart", "--pet", "gato"]),
+            Err("error: --autostart no se puede combinar con --pet".to_string())
+        );
+        assert_eq!(
+            parse(&["--pet", "gato", "--autostart"]),
+            Err("error: --autostart no se puede combinar con --pet".to_string())
+        );
+    }
+
+    #[test]
     fn rejects_selector_combined_with_count() {
         assert_eq!(
             parse(&["--selector", "--count", "2"]),
@@ -274,6 +323,8 @@ mod tests {
         assert!(USAGE.contains("--count"));
         assert!(USAGE.contains("--pet"));
         assert!(USAGE.contains("--selector"));
+        assert!(USAGE.contains("--autostart"));
+        assert!(USAGE.contains("interno"));
         for name in ["gato", "perro", "vaca", "caballo", "pollo"] {
             assert!(USAGE.contains(name), "usage must list {name}");
         }
