@@ -73,10 +73,16 @@ total está limitado a 32.
 
 El botón **Soltar mascotas** aplica la selección: la app agrega o quita
 ventanas de mascotas para que las que están en pantalla coincidan exactamente
-con las cantidades elegidas. Cerrar el selector deja las mascotas corriendo; la
-app sigue viviendo en la bandeja. Solo hay una copia de la app activa a la vez;
-si la abrís de nuevo mientras ya está corriendo, le pide a esa copia que muestre
-el selector.
+con las cantidades elegidas. En el pie del selector también está la casilla
+**Iniciar con Windows**, que comparte el mismo estado y la misma lógica que la
+opción del menú de la bandeja: al marcarla o desmarcarla el cambio se aplica en
+el momento (sin necesidad de tocar **Soltar mascotas**), se lee al abrir el
+selector y se vuelve a consultar periódicamente y al recuperar el foco para
+reflejar cambios hechos desde la bandeja. Si falla, se muestra un mensaje en el
+pie y la casilla conserva el estado real del registro. Cerrar el selector deja
+las mascotas corriendo; la app sigue viviendo en la bandeja. Solo hay una copia
+de la app activa a la vez; si la abrís de nuevo mientras ya está corriendo, le
+pide a esa copia que muestre el selector.
 
 La selección se guarda en `%APPDATA%\mascota-virtual\config.json` cada vez que
 se aplica (se escribe de forma atómica con un archivo temporal). Si el archivo
@@ -102,7 +108,8 @@ abrir su menú:
 
 - **Elegir mascotas…** — abre la ventana del selector de mascotas
 - **Iniciar con Windows** — activa o desactiva el inicio automático al
-  iniciar sesión; muestra un tilde cuando está activo
+  iniciar sesión; muestra un tilde cuando está activo (también está disponible
+  como casilla en el pie del selector)
 - (separador)
 - **Salir** — quita el ícono de la bandeja, cierra todas las ventanas de
   mascotas y termina la app limpiamente
@@ -112,18 +119,22 @@ Windows se reinicia.
 
 ## Iniciar con Windows
 
-Desde el menú de la bandeja, **Iniciar con Windows** activa o desactiva el
-inicio automático de la app al iniciar sesión en Windows (no requiere permisos
-de administrador). Al activarlo se crea el valor `MascotaVirtual` en
+Podés activar o desactivar **Iniciar con Windows** desde el menú de la bandeja
+o desde la casilla del pie del selector; ambas opciones leen y modifican el
+mismo valor del registro. Al activarlo se crea el valor `MascotaVirtual` en
 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` con la ruta completa
 entre comillas del .exe actual más el argumento interno `--autostart`; al
-iniciar sesión, la app restaura tus mascotas guardadas sin abrir el selector.
+iniciar sesión, la app restaura tus mascotas guardadas sin abrir el selector
+(no requiere permisos de administrador).
 
-El estado se lee del registro cada vez que se abre el menú. Si la entrada
-guardada apunta a otra ruta (por ejemplo, porque moviste el .exe a otra
-carpeta), el ítem aparece desmarcado y al hacer clic se actualiza a la ruta
-actual. Para desactivarlo, hacé clic cuando aparece marcado: se borra el valor
-del registro.
+El estado se lee del registro cada vez que se abre el menú y al abrir el
+selector, y el selector lo vuelve a consultar cada pocos segundos y cuando la
+ventana recupera el foco. Si la entrada guardada apunta a otra ruta (por
+ejemplo, porque moviste el .exe a otra carpeta), la opción y la casilla
+aparecen desmarcadas y al hacer clic se actualiza a la ruta actual. Para
+desactivarlo, hacé clic cuando aparece marcado: se borra el valor del registro.
+Si falla el cambio, el selector muestra el detalle del error en el pie y la
+casilla refleja el estado real del registro.
 
 ## Llevarla a otra computadora
 

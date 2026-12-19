@@ -3,6 +3,7 @@ use std::time::Duration;
 use eframe::egui;
 use egui::{Color32, Margin, Rounding, Stroke};
 
+use crate::autostart::{self, AutostartState};
 use crate::behavior::BehaviorState;
 use crate::config::{self, Selection};
 use crate::ipc::{self, BridgeMessage};
@@ -12,6 +13,8 @@ pub const SELECTOR_TITLE: &str = "Mascota virtual — Elegí tus mascotas";
 pub const APPLY_LABEL: &str = "Soltar mascotas";
 pub const SELECTOR_HEADING: &str = "Elegí tus mascotas";
 pub const FOOTER_HINT: &str = "Podés arrastrar a tus mascotas con el mouse";
+pub const AUTOSTART_LABEL: &str = crate::tray::MENU_LABEL_AUTOSTART;
+const AUTOSTART_REFRESH_INTERVAL: f64 = 2.0;
 const HEADER_SUBTITLE: &str = "Elegí cuántas mascotas querés soltar en tu pantalla";
 const WINDOW_WIDTH: f32 = 640.0;
 const WINDOW_HEIGHT: f32 = 560.0;
@@ -41,6 +44,55 @@ const BUTTON_HOVER: Color32 = Color32::from_rgb(255, 214, 188);
 const BUTTON_ACTIVE: Color32 = Color32::from_rgb(246, 190, 158);
 const BUTTON_DISABLED: Color32 = Color32::from_rgb(244, 236, 228);
 const BORDER: Color32 = Color32::from_rgb(232, 214, 198);
+const ERROR_TEXT: Color32 = Color32::from_rgb(178, 74, 62);
+
+trait AutostartProvider {
+    fn state(&self) -> AutostartState;
+    fn toggle(&self) -> Result<(), String>;
+}
+
+struct SystemAutostart;
+
+impl AutostartProvider for SystemAutostart {
+    fn state(&self) -> AutostartState {
+        autostart::current_state()
+    }
+
+    fn toggle(&self) -> Result<(), String> {
+        autostart::toggle_current()
+    }
+}
+
+struct AutostartView {
+    state: AutostartState,
+    error: Option<String>,
+}
+
+impl AutostartView {
+    fn load(provider: &dyn AutostartProvider) -> Self {
+        Self {
+            state: provider.state(),
+            error: None,
+        }
+    }
+}
+
+pub fn autostart_error_message(detail: &str) -> String {
+    format!("No se pudo cambiar «Iniciar con Windows»: {detail}")
+}
+
+fn refresh_autostart_if_due(
+    provider: &dyn AutostartProvider,
+    view: &mut AutostartView,
+    last_refresh: &mut f64,
+    now: f64,
+    focus_gained: bool,
+) {
+    if focus_gained || now - *last_refresh >= AUTOSTART_REFRESH_INTERVAL {
+        view.state = provider.state();
+        *last_refresh = now;
+    }
+}
 
 pub fn run() -> Result<(), String> {
     let _selector_instance = match ipc::acquire_instance_mutex(ipc::selector_mutex_name())? {
@@ -82,6 +134,9 @@ pub fn run() -> Result<(), String> {
 struct SelectorApp {
     selection: Selection,
     preview_frames: Vec<Vec<egui::TextureHandle>>,
+    autostart_provider: Box<dyn AutostartProvider>,
+    autostart: AutostartView,
+    autostart_last_refresh: f64,
 }
 
 impl SelectorApp {
@@ -105,9 +160,14 @@ impl SelectorApp {
                 .collect();
             preview_frames.push(textures);
         }
+        let autostart_provider: Box<dyn AutostartProvider> = Box::new(SystemAutostart);
+        let autostart = AutostartView::load(autostart_provider.as_ref());
         Self {
             selection,
             preview_frames,
+            autostart_provider,
+            autostart,
+            autostart_last_refresh: 0.0,
         }
     }
 
@@ -198,6 +258,8 @@ fn render_selector(
     ctx: &egui::Context,
     selection: &mut Selection,
     preview_frames: &[Vec<egui::TextureHandle>],
+    autostart_provider: &dyn AutostartProvider,
+    autostart: &mut AutostartView,
 ) -> bool {
     let time = ctx.input(|input| input.time);
     let mut apply = false;
@@ -206,8 +268,8 @@ fn render_selector(
         .frame(egui::Frame::none().fill(BG).inner_margin(Margin {
             left: 24.0,
             right: 24.0,
-            top: 10.0,
-            bottom: 10.0,
+            top: 6.0,
+            bottom: 6.0,
         }))
         .show(ctx, |ui| {
             ui.vertical_centered(|ui| {
@@ -230,8 +292,8 @@ fn render_selector(
         .frame(egui::Frame::none().fill(FOOTER_BG).inner_margin(Margin {
             left: 24.0,
             right: 24.0,
-            top: 8.0,
-            bottom: 8.0,
+            top: 4.0,
+            bottom: 4.0,
         }))
         .show(ctx, |ui| {
             ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
@@ -265,15 +327,20 @@ fn render_selector(
                     if response.inner.clicked() {
                         apply = true;
                     }
+                    ui.add_space(12.0);
+                    autostart_checkbox(ui, autostart_provider, autostart);
                 });
             });
-            ui.add_space(3.0);
+            ui.add_space(1.0);
             ui.vertical_centered(|ui| {
                 ui.label(
                     egui::RichText::new(FOOTER_HINT)
                         .size(12.0)
                         .color(TEXT_MUTED),
                 );
+                if let Some(error) = &autostart.error {
+                    ui.label(egui::RichText::new(error).size(12.0).color(ERROR_TEXT));
+                }
             });
         });
 
@@ -281,8 +348,8 @@ fn render_selector(
         .frame(egui::Frame::none().fill(BG).inner_margin(Margin {
             left: 16.0,
             right: 16.0,
-            top: 10.0,
-            bottom: 8.0,
+            top: 8.0,
+            bottom: 4.0,
         }))
         .show(ctx, |ui| {
             let content_width = ui.available_width();
@@ -334,12 +401,109 @@ fn render_selector(
 
 impl eframe::App for SelectorApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        let apply = render_selector(ctx, &mut self.selection, &self.preview_frames);
+        let (now, focus_gained) = ctx.input(|input| {
+            (
+                input.time,
+                input
+                    .events
+                    .iter()
+                    .any(|event| matches!(event, egui::Event::WindowFocused(true))),
+            )
+        });
+        refresh_autostart_if_due(
+            self.autostart_provider.as_ref(),
+            &mut self.autostart,
+            &mut self.autostart_last_refresh,
+            now,
+            focus_gained,
+        );
+        let apply = render_selector(
+            ctx,
+            &mut self.selection,
+            &self.preview_frames,
+            self.autostart_provider.as_ref(),
+            &mut self.autostart,
+        );
         if apply {
             self.apply();
         }
         ctx.request_repaint_after(Duration::from_millis(REPAINT_INTERVAL_MS));
     }
+}
+
+fn autostart_checkbox(
+    ui: &mut egui::Ui,
+    provider: &dyn AutostartProvider,
+    view: &mut AutostartView,
+) {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let galley = ui
+        .painter()
+        .layout_no_wrap(AUTOSTART_LABEL.to_owned(), font, TEXT_DARK);
+    let icon_size = 18.0_f32;
+    let icon_gap = 8.0_f32;
+    let desired = egui::vec2(
+        icon_size + icon_gap + galley.size().x,
+        galley.size().y.max(icon_size).max(28.0),
+    );
+    let (rect, response) = ui.allocate_exact_size(desired, egui::Sense::click());
+    if response.clicked() {
+        match provider.toggle() {
+            Ok(()) => {
+                view.error = None;
+            }
+            Err(error) => {
+                view.error = Some(autostart_error_message(&error));
+            }
+        }
+        view.state = provider.state();
+    }
+
+    let checked = view.state == AutostartState::Enabled;
+    let hovered = response.hovered();
+    if hovered {
+        ui.painter().rect_filled(
+            rect.expand2(egui::vec2(6.0, 2.0)),
+            Rounding::same(12.0),
+            CARD_HOVER,
+        );
+    }
+    let icon_rect = egui::Rect::from_center_size(
+        egui::pos2(rect.left() + icon_size / 2.0, rect.center().y),
+        egui::vec2(icon_size, icon_size),
+    );
+    let fill = if checked { ACCENT } else { CARD_SURFACE };
+    let stroke = if hovered {
+        Stroke::new(1.8_f32, CARD_BORDER_HOVER)
+    } else if checked {
+        Stroke::new(1.5_f32, ACCENT_ACTIVE)
+    } else {
+        Stroke::new(1.4_f32, BORDER)
+    };
+    ui.painter()
+        .rect(icon_rect, Rounding::same(6.0), fill, stroke);
+    if checked {
+        let stroke = Stroke::new(2.2_f32, Color32::WHITE);
+        let p1 = egui::pos2(
+            icon_rect.left() + icon_size * 0.22,
+            icon_rect.center().y + 0.5,
+        );
+        let p2 = egui::pos2(
+            icon_rect.left() + icon_size * 0.42,
+            icon_rect.bottom() - icon_size * 0.26,
+        );
+        let p3 = egui::pos2(
+            icon_rect.right() - icon_size * 0.2,
+            icon_rect.top() + icon_size * 0.28,
+        );
+        ui.painter().line_segment([p1, p2], stroke);
+        ui.painter().line_segment([p2, p3], stroke);
+    }
+    let text_pos = egui::pos2(
+        icon_rect.right() + icon_gap,
+        rect.center().y - galley.size().y / 2.0,
+    );
+    ui.painter().galley(text_pos, galley, TEXT_DARK);
 }
 
 fn species_card(
@@ -496,6 +660,11 @@ mod tests {
         assert_eq!(APPLY_LABEL, "Soltar mascotas");
         assert_eq!(SELECTOR_HEADING, "Elegí tus mascotas");
         assert_eq!(FOOTER_HINT, "Podés arrastrar a tus mascotas con el mouse");
+        assert_eq!(AUTOSTART_LABEL, "Iniciar con Windows");
+        assert_eq!(
+            autostart_error_message("fallo"),
+            "No se pudo cambiar «Iniciar con Windows»: fallo"
+        );
         assert_eq!(total_label(3), "Total: 3 / 32");
     }
 
@@ -506,14 +675,67 @@ mod tests {
         assert_eq!(PREVIEW_SCALE, crate::sprite::SPRITE_SCALE + 1);
     }
 
+    struct FakeAutostart {
+        state: std::cell::Cell<AutostartState>,
+        failure: std::cell::RefCell<Option<String>>,
+        toggles: std::cell::Cell<usize>,
+    }
+
+    impl FakeAutostart {
+        fn new(state: AutostartState) -> Self {
+            Self {
+                state: std::cell::Cell::new(state),
+                failure: std::cell::RefCell::new(None),
+                toggles: std::cell::Cell::new(0),
+            }
+        }
+
+        fn set_state(&self, state: AutostartState) {
+            self.state.set(state);
+        }
+
+        fn fail_with(&self, message: &str) {
+            *self.failure.borrow_mut() = Some(message.to_owned());
+        }
+
+        fn toggle_count(&self) -> usize {
+            self.toggles.get()
+        }
+    }
+
+    impl AutostartProvider for FakeAutostart {
+        fn state(&self) -> AutostartState {
+            self.state.get()
+        }
+
+        fn toggle(&self) -> Result<(), String> {
+            self.toggles.set(self.toggles.get() + 1);
+            if let Some(error) = self.failure.borrow().clone() {
+                return Err(error);
+            }
+            let next = match autostart::toggle_action(self.state.get()) {
+                autostart::AutostartAction::Enable => AutostartState::Enabled,
+                autostart::AutostartAction::Disable => AutostartState::Disabled,
+            };
+            self.state.set(next);
+            Ok(())
+        }
+    }
+
     struct HeadlessSelector {
         ctx: egui::Context,
         frames: Vec<Vec<egui::TextureHandle>>,
         time: f64,
+        provider: FakeAutostart,
+        autostart: AutostartView,
     }
 
     impl HeadlessSelector {
         fn new() -> Self {
+            Self::with_provider(FakeAutostart::new(AutostartState::Disabled))
+        }
+
+        fn with_provider(provider: FakeAutostart) -> Self {
             let ctx = egui::Context::default();
             configure_style(&ctx);
             let texture = ctx.load_texture(
@@ -522,10 +744,13 @@ mod tests {
                 egui::TextureOptions::NEAREST,
             );
             let frames = Species::ALL.iter().map(|_| vec![texture.clone()]).collect();
+            let autostart = AutostartView::load(&provider);
             Self {
                 ctx,
                 frames,
                 time: 0.0,
+                provider,
+                autostart,
             }
         }
 
@@ -544,10 +769,13 @@ mod tests {
                 events,
                 ..Default::default()
             };
+            let ctx = self.ctx.clone();
             let frames = &self.frames;
+            let provider = &self.provider;
+            let autostart = &mut self.autostart;
             let mut apply = false;
-            let output = self.ctx.run(input, |ctx| {
-                apply = render_selector(ctx, selection, frames);
+            let output = ctx.run(input, |ctx| {
+                apply = render_selector(ctx, selection, frames, provider, autostart);
             });
             (apply, output)
         }
@@ -600,10 +828,7 @@ mod tests {
     fn collect_text_shapes(shape: &egui::epaint::Shape, out: &mut Vec<(String, egui::Rect)>) {
         match shape {
             egui::epaint::Shape::Text(text) => {
-                out.push((
-                    text.galley.text().to_owned(),
-                    egui::Rect::from_min_size(text.pos, text.galley.size()),
-                ));
+                out.push((text.galley.text().to_owned(), text.visual_bounding_rect()));
             }
             egui::epaint::Shape::Vec(shapes) => {
                 for shape in shapes {
@@ -620,6 +845,46 @@ mod tests {
             collect_text_shapes(&clipped.shape, &mut texts);
         }
         texts
+    }
+
+    fn collect_rect_fills(shape: &egui::epaint::Shape, out: &mut Vec<(egui::Rect, Color32)>) {
+        match shape {
+            egui::epaint::Shape::Rect(rect) => out.push((rect.rect, rect.fill)),
+            egui::epaint::Shape::Vec(shapes) => {
+                for shape in shapes {
+                    collect_rect_fills(shape, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn autostart_icon_fill(output: &egui::FullOutput, label: &str) -> Color32 {
+        let label_rect = text_rects(output)
+            .into_iter()
+            .find(|(text, _)| text == label)
+            .map(|(_, rect)| rect)
+            .unwrap_or_else(|| panic!("label {label} not rendered"));
+        let mut rects = Vec::new();
+        for clipped in &output.shapes {
+            collect_rect_fills(&clipped.shape, &mut rects);
+        }
+        rects
+            .into_iter()
+            .filter(|(rect, _)| {
+                (rect.center().y - label_rect.center().y).abs() < 4.0
+                    && rect.right() <= label_rect.left() + 1.0
+                    && label_rect.left() - rect.right() < 20.0
+                    && (12.0..=24.0).contains(&rect.width())
+                    && (12.0..=24.0).contains(&rect.height())
+            })
+            .min_by(|a, b| {
+                (a.0.right() - label_rect.left())
+                    .abs()
+                    .total_cmp(&(b.0.right() - label_rect.left()).abs())
+            })
+            .map(|(_, fill)| fill)
+            .unwrap_or_else(|| panic!("checkbox icon for {label} not rendered"))
     }
 
     fn text_center_in(output: &egui::FullOutput, label: &str) -> egui::Pos2 {
@@ -746,5 +1011,148 @@ mod tests {
                 chicken: 0,
             }
         );
+    }
+
+    #[test]
+    fn clicking_autostart_checkbox_toggles_via_provider_and_renders_state() {
+        let mut harness =
+            HeadlessSelector::with_provider(FakeAutostart::new(AutostartState::Disabled));
+        let mut selection = Selection::default();
+
+        let (_, output) = harness.frame(&mut selection, Vec::new());
+        assert_eq!(autostart_icon_fill(&output, AUTOSTART_LABEL), CARD_SURFACE);
+        let center = text_center_in(&output, AUTOSTART_LABEL);
+        assert!(!harness.click_at(&mut selection, center));
+        assert_eq!(harness.provider.state(), AutostartState::Enabled);
+        assert_eq!(harness.provider.toggle_count(), 1);
+        assert_eq!(harness.autostart.state, AutostartState::Enabled);
+
+        let (_, output) = harness.frame(&mut selection, Vec::new());
+        assert_eq!(autostart_icon_fill(&output, AUTOSTART_LABEL), ACCENT);
+        let center = text_center_in(&output, AUTOSTART_LABEL);
+        assert!(!harness.click_at(&mut selection, center));
+        assert_eq!(harness.provider.state(), AutostartState::Disabled);
+        assert_eq!(harness.provider.toggle_count(), 2);
+
+        let (_, output) = harness.frame(&mut selection, Vec::new());
+        assert_eq!(autostart_icon_fill(&output, AUTOSTART_LABEL), CARD_SURFACE);
+    }
+
+    #[test]
+    fn stale_autostart_renders_unchecked_and_click_enables_it() {
+        let mut harness =
+            HeadlessSelector::with_provider(FakeAutostart::new(AutostartState::StalePath));
+        let mut selection = Selection::default();
+
+        let (_, output) = harness.frame(&mut selection, Vec::new());
+        assert_eq!(autostart_icon_fill(&output, AUTOSTART_LABEL), CARD_SURFACE);
+        let center = text_center_in(&output, AUTOSTART_LABEL);
+        assert!(!harness.click_at(&mut selection, center));
+        assert_eq!(harness.provider.state(), AutostartState::Enabled);
+        assert_eq!(harness.provider.toggle_count(), 1);
+
+        let (_, output) = harness.frame(&mut selection, Vec::new());
+        assert_eq!(autostart_icon_fill(&output, AUTOSTART_LABEL), ACCENT);
+    }
+
+    #[test]
+    fn failed_autostart_toggle_shows_error_and_keeps_registry_state() {
+        let mut harness =
+            HeadlessSelector::with_provider(FakeAutostart::new(AutostartState::Enabled));
+        harness.provider.fail_with("permiso denegado");
+        let mut selection = Selection::default();
+
+        let (_, output) = harness.frame(&mut selection, Vec::new());
+        assert_eq!(autostart_icon_fill(&output, AUTOSTART_LABEL), ACCENT);
+        let center = text_center_in(&output, AUTOSTART_LABEL);
+        assert!(!harness.click_at(&mut selection, center));
+        assert_eq!(harness.provider.toggle_count(), 1);
+        assert_eq!(harness.provider.state(), AutostartState::Enabled);
+        assert_eq!(harness.autostart.state, AutostartState::Enabled);
+
+        let (_, output) = harness.frame(&mut selection, Vec::new());
+        let error = autostart_error_message("permiso denegado");
+        assert!(
+            text_rects(&output).iter().any(|(text, _)| text == &error),
+            "error message {error} not rendered"
+        );
+        assert_eq!(autostart_icon_fill(&output, AUTOSTART_LABEL), ACCENT);
+        assert_eq!(harness.provider.state(), AutostartState::Enabled);
+    }
+
+    #[test]
+    fn layout_fits_fixed_window_with_hint_checkbox_and_error_without_overlap() {
+        let mut harness =
+            HeadlessSelector::with_provider(FakeAutostart::new(AutostartState::Enabled));
+        harness.provider.fail_with("permiso denegado");
+        let mut selection = Selection::default();
+        let (_, output) = harness.frame(&mut selection, Vec::new());
+        let center = text_center_in(&output, AUTOSTART_LABEL);
+        harness.click_at(&mut selection, center);
+        let (_, output) = harness.frame(&mut selection, Vec::new());
+
+        let texts = text_rects(&output);
+        let error = autostart_error_message("permiso denegado");
+        assert!(texts.iter().any(|(text, _)| text == FOOTER_HINT));
+        assert!(texts.iter().any(|(text, _)| text == AUTOSTART_LABEL));
+        assert!(texts.iter().any(|(text, _)| text == &error));
+        let window = egui::Rect::from_min_size(
+            egui::pos2(0.0, 0.0),
+            egui::vec2(WINDOW_WIDTH, WINDOW_HEIGHT),
+        );
+        for (text, rect) in &texts {
+            assert!(
+                window.contains_rect(*rect),
+                "text {text} outside window: {rect:?}"
+            );
+        }
+        for i in 0..texts.len() {
+            for j in (i + 1)..texts.len() {
+                let (text_a, rect_a) = &texts[i];
+                let (text_b, rect_b) = &texts[j];
+                let overlap = rect_a.intersect(*rect_b);
+                assert!(
+                    overlap.width() <= 0.5 || overlap.height() <= 0.5,
+                    "text {text_a} {rect_a:?} overlaps {text_b} {rect_b:?}"
+                );
+            }
+        }
+
+        let mut rects = Vec::new();
+        for clipped in &output.shapes {
+            collect_rect_fills(&clipped.shape, &mut rects);
+        }
+        let footer = rects
+            .iter()
+            .find(|(rect, fill)| *fill == FOOTER_BG && rect.width() > WINDOW_WIDTH - 5.0)
+            .map(|(rect, _)| *rect)
+            .expect("footer background not found");
+        for (rect, fill) in &rects {
+            if *fill == CARD_SURFACE && rect.width() > 100.0 && rect.height() > 100.0 {
+                assert!(
+                    rect.intersect(footer).height() <= 0.5,
+                    "card {rect:?} overlaps footer {footer:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn selector_reads_autostart_on_open_and_refreshes_periodically_or_on_focus() {
+        let provider = FakeAutostart::new(AutostartState::Enabled);
+        let mut view = AutostartView::load(&provider);
+        assert_eq!(view.state, AutostartState::Enabled);
+
+        provider.set_state(AutostartState::Disabled);
+        let mut last_refresh = 0.0;
+        refresh_autostart_if_due(&provider, &mut view, &mut last_refresh, 1.0, false);
+        assert_eq!(view.state, AutostartState::Enabled);
+        refresh_autostart_if_due(&provider, &mut view, &mut last_refresh, 2.5, false);
+        assert_eq!(view.state, AutostartState::Disabled);
+        assert_eq!(last_refresh, 2.5);
+
+        provider.set_state(AutostartState::StalePath);
+        refresh_autostart_if_due(&provider, &mut view, &mut last_refresh, 2.6, true);
+        assert_eq!(view.state, AutostartState::StalePath);
     }
 }
