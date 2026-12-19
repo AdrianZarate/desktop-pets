@@ -427,6 +427,12 @@ fn apply_selection(
 }
 
 fn ask_running_instance_for_selector() {
+    if let Some(tray_hwnd) = ipc::find_tray_window() {
+        ipc::allow_foreground_to_window_owner(tray_hwnd);
+    }
+    if ipc::instance_mutex_exists(ipc::selector_mutex_name()) && ipc::focus_existing_selector() {
+        return;
+    }
     let message = ipc::BridgeMessage::OpenSelector;
     for attempt in 0..SELECTOR_LAUNCH_RETRIES {
         if ipc::send_to_tray(&message) {
@@ -438,17 +444,22 @@ fn ask_running_instance_for_selector() {
     }
 }
 
-/// Launches the selector as a separate process using the same executable.
-/// Skips spawning when a selector instance is already running.
+/// Launches the selector as a separate process using the same executable,
+/// or restores and focuses the already-open selector instead of spawning a
+/// second one.
 fn open_pet_selector() {
-    if ipc::instance_mutex_exists(ipc::selector_mutex_name()) {
-        return;
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Err(error) = std::process::Command::new(exe).arg("--selector").spawn() {
-            report_error(&format!(
-                "No se pudo abrir el selector de mascotas: {error}"
-            ));
+    match selector_request_action(ipc::instance_mutex_exists(ipc::selector_mutex_name())) {
+        SelectorRequestAction::FocusExisting => {
+            ipc::focus_existing_selector();
+        }
+        SelectorRequestAction::SpawnNew => {
+            if let Ok(exe) = std::env::current_exe() {
+                if let Err(error) = std::process::Command::new(exe).arg("--selector").spawn() {
+                    report_error(&format!(
+                        "No se pudo abrir el selector de mascotas: {error}"
+                    ));
+                }
+            }
         }
     }
 }
@@ -488,6 +499,20 @@ fn existing_instance_action(allow_selector: bool) -> ExistingInstanceAction {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SelectorRequestAction {
+    FocusExisting,
+    SpawnNew,
+}
+
+fn selector_request_action(selector_running: bool) -> SelectorRequestAction {
+    if selector_running {
+        SelectorRequestAction::FocusExisting
+    } else {
+        SelectorRequestAction::SpawnNew
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -501,6 +526,18 @@ mod tests {
         assert_eq!(
             existing_instance_action(true),
             ExistingInstanceAction::AskForSelector
+        );
+    }
+
+    #[test]
+    fn selector_request_focuses_existing_or_spawns_new() {
+        assert_eq!(
+            selector_request_action(false),
+            SelectorRequestAction::SpawnNew
+        );
+        assert_eq!(
+            selector_request_action(true),
+            SelectorRequestAction::FocusExisting
         );
     }
 }

@@ -1,4 +1,6 @@
 use std::ffi::c_void;
+use std::mem::size_of;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use windows::core::{w, PCWSTR};
@@ -6,12 +8,23 @@ use windows::Win32::Foundation::{
     CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, WPARAM,
 };
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
-use windows::Win32::System::Threading::{CreateMutexW, OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
-use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, SendMessageW, WM_COPYDATA};
+use windows::Win32::System::Threading::{
+    AttachThreadInput, CreateMutexW, GetCurrentThreadId, OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows::Win32::UI::WindowsAndMessaging::{
+    AllowSetForegroundWindow, BringWindowToTop, FindWindowW, FlashWindowEx, GetForegroundWindow,
+    GetWindowThreadProcessId, IsIconic, IsWindowVisible, SendMessageW, SetForegroundWindow,
+    ShowWindow, FLASHWINFO, FLASHW_ALL, FLASHW_TIMERNOFG, SHOW_WINDOW_CMD, SW_RESTORE, SW_SHOW,
+    WM_COPYDATA,
+};
 
 use crate::config::Selection;
+use crate::selector::SELECTOR_TITLE;
 
 pub const BRIDGE_COPYDATA_TAG: usize = 0x4D56_5345; // "MVSE"
+const SELECTOR_FOCUS_RETRIES: usize = 20;
+const SELECTOR_FOCUS_RETRY_DELAY_MS: u64 = 50;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -77,6 +90,114 @@ pub fn find_tray_window() -> Option<HWND> {
     unsafe { FindWindowW(w!("MascotaVirtualTray"), None::<&PCWSTR>).ok() }
 }
 
+/// Locates the selector's top-level window by its exact title.
+pub fn find_selector_window() -> Option<HWND> {
+    let title: Vec<u16> = SELECTOR_TITLE
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe { FindWindowW(None::<&PCWSTR>, PCWSTR(title.as_ptr())).ok() }
+}
+
+/// Which ShowWindow command makes an existing selector usable again.
+///
+/// A minimized window must be restored; a hidden one only needs to be shown.
+pub fn selector_show_mode(is_minimized: bool, is_visible: bool) -> Option<SHOW_WINDOW_CMD> {
+    if is_minimized {
+        Some(SW_RESTORE)
+    } else if !is_visible {
+        Some(SW_SHOW)
+    } else {
+        None
+    }
+}
+
+/// Grants the process that owns `hwnd` permission to call `SetForegroundWindow`.
+///
+/// A process holding the foreground (for example a freshly launched second
+/// instance) calls this before asking another process to focus a window, so
+/// the Windows foreground lock does not swallow the request.
+pub fn allow_foreground_to_window_owner(hwnd: HWND) {
+    unsafe {
+        let mut process_id = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut process_id as *mut u32));
+        if process_id != 0 {
+            let _ = AllowSetForegroundWindow(process_id);
+        }
+    }
+}
+
+/// Restores, shows and focuses an existing selector window.
+///
+/// Returns `true` when the selector ended up in the foreground. When the
+/// foreground lock still refuses the switch, the window is flashed in the
+/// taskbar as a documented fallback so the request stays visible to the user.
+pub fn focus_selector_window(hwnd: HWND) -> bool {
+    unsafe {
+        let minimized = IsIconic(hwnd).as_bool();
+        let visible = IsWindowVisible(hwnd).as_bool();
+        if let Some(mode) = selector_show_mode(minimized, visible) {
+            let _ = ShowWindow(hwnd, mode);
+        }
+        if bring_to_foreground(hwnd) {
+            return true;
+        }
+        // Lend our input state to the thread that owns the foreground window:
+        // Windows only honours SetForegroundWindow from the foreground thread
+        // or from a thread attached to it.
+        let current_thread = GetCurrentThreadId();
+        let foreground_window = GetForegroundWindow();
+        let foreground_thread = if foreground_window.0.is_null() {
+            0
+        } else {
+            GetWindowThreadProcessId(foreground_window, None)
+        };
+        let attached = foreground_thread != 0
+            && foreground_thread != current_thread
+            && AttachThreadInput(current_thread, foreground_thread, true).as_bool();
+        let focused = bring_to_foreground(hwnd);
+        if attached {
+            let _ = AttachThreadInput(current_thread, foreground_thread, false);
+        }
+        if focused {
+            return true;
+        }
+        let flash = FLASHWINFO {
+            cbSize: size_of::<FLASHWINFO>() as u32,
+            hwnd,
+            dwFlags: FLASHW_ALL | FLASHW_TIMERNOFG,
+            uCount: 3,
+            dwTimeout: 0,
+        };
+        let _ = FlashWindowEx(&flash);
+        false
+    }
+}
+
+unsafe fn bring_to_foreground(hwnd: HWND) -> bool {
+    unsafe {
+        let _ = BringWindowToTop(hwnd);
+        let _ = SetForegroundWindow(hwnd);
+        let _ = SetFocus(hwnd);
+        GetForegroundWindow() == hwnd
+    }
+}
+
+/// Focuses the running selector, waiting briefly for its window to appear.
+///
+/// Only call this when a selector process already exists: it never spawns one.
+pub fn focus_existing_selector() -> bool {
+    for attempt in 0..SELECTOR_FOCUS_RETRIES {
+        if let Some(hwnd) = find_selector_window() {
+            return focus_selector_window(hwnd);
+        }
+        if attempt + 1 < SELECTOR_FOCUS_RETRIES {
+            std::thread::sleep(Duration::from_millis(SELECTOR_FOCUS_RETRY_DELAY_MS));
+        }
+    }
+    false
+}
+
 pub fn send_to_tray(message: &BridgeMessage) -> bool {
     let Some(hwnd) = find_tray_window() else {
         return false;
@@ -123,6 +244,7 @@ pub unsafe fn decode_copy_data(_wparam: WPARAM, lparam: LPARAM) -> Option<Bridge
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::UI::WindowsAndMessaging::{SW_RESTORE, SW_SHOW};
 
     #[test]
     fn apply_message_encodes_and_decodes() {
@@ -153,5 +275,26 @@ mod tests {
         assert_eq!(decode_message(b"not json"), None);
         assert_eq!(decode_message(br#"{"type":"unknown"}"#), None);
         assert_eq!(decode_message(br#"{"type":"apply"}"#), None);
+    }
+
+    #[test]
+    fn minimized_selector_is_restored() {
+        assert_eq!(
+            selector_show_mode(true, true).map(|cmd| cmd.0),
+            Some(SW_RESTORE.0)
+        );
+        assert_eq!(
+            selector_show_mode(true, false).map(|cmd| cmd.0),
+            Some(SW_RESTORE.0)
+        );
+    }
+
+    #[test]
+    fn hidden_selector_is_shown_and_visible_one_needs_no_show() {
+        assert_eq!(
+            selector_show_mode(false, false).map(|cmd| cmd.0),
+            Some(SW_SHOW.0)
+        );
+        assert_eq!(selector_show_mode(false, true), None);
     }
 }

@@ -45,7 +45,12 @@ const BORDER: Color32 = Color32::from_rgb(232, 214, 198);
 pub fn run() -> Result<(), String> {
     let _selector_instance = match ipc::acquire_instance_mutex(ipc::selector_mutex_name())? {
         Some(guard) => guard,
-        None => return Ok(()),
+        None => {
+            // Only one selector process may exist: restore and focus the
+            // already-open one instead of silently exiting.
+            ipc::focus_existing_selector();
+            return Ok(());
+        }
     };
     let selection = config::load_selection();
     let options = eframe::NativeOptions {
