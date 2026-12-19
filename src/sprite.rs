@@ -4,14 +4,26 @@ mod cat;
 mod chicken;
 #[path = "sprite/cow.rs"]
 mod cow;
+#[path = "sprite/cristiano.rs"]
+mod cristiano;
 #[path = "sprite/dog.rs"]
 mod dog;
 #[path = "sprite/horse.rs"]
 mod horse;
+#[path = "sprite/law.rs"]
+mod law;
+#[path = "sprite/leclerc.rs"]
+mod leclerc;
 #[path = "sprite/luffy.rs"]
 mod luffy;
+#[path = "sprite/messi.rs"]
+mod messi;
+#[path = "sprite/sanji.rs"]
+mod sanji;
 #[path = "sprite/text.rs"]
 mod text;
+#[path = "sprite/tomoe.rs"]
+mod tomoe;
 #[path = "sprite/zoro.rs"]
 mod zoro;
 
@@ -38,10 +50,20 @@ pub enum Species {
     Chicken,
     Luffy,
     Zoro,
+    Sanji,
+    Tomoe,
+    Law,
+    Messi,
+    Cristiano,
+    Leclerc,
 }
 
 impl Species {
-    pub const ALL: [Species; 7] = [
+    /// Number of species, also the length of the per-species arrays in the
+    /// config selection diff.
+    pub const COUNT: usize = 13;
+
+    pub const ALL: [Species; Species::COUNT] = [
         Species::Cat,
         Species::Dog,
         Species::Cow,
@@ -49,6 +71,12 @@ impl Species {
         Species::Chicken,
         Species::Luffy,
         Species::Zoro,
+        Species::Sanji,
+        Species::Tomoe,
+        Species::Law,
+        Species::Messi,
+        Species::Cristiano,
+        Species::Leclerc,
     ];
 
     pub fn label(self) -> &'static str {
@@ -60,6 +88,12 @@ impl Species {
             Species::Chicken => "Pollo",
             Species::Luffy => "Luffy",
             Species::Zoro => "Zoro",
+            Species::Sanji => "Sanji",
+            Species::Tomoe => "Tomoe",
+            Species::Law => "Law",
+            Species::Messi => "Messi",
+            Species::Cristiano => "Cristiano",
+            Species::Leclerc => "Leclerc",
         }
     }
 
@@ -72,6 +106,12 @@ impl Species {
             Species::Chicken => "pollo",
             Species::Luffy => "luffy",
             Species::Zoro => "zoro",
+            Species::Sanji => "sanji",
+            Species::Tomoe => "tomoe",
+            Species::Law => "law",
+            Species::Messi => "messi",
+            Species::Cristiano => "cristiano",
+            Species::Leclerc => "leclerc",
         }
     }
 
@@ -84,6 +124,12 @@ impl Species {
             "pollo" | "chicken" => Some(Species::Chicken),
             "luffy" => Some(Species::Luffy),
             "zoro" => Some(Species::Zoro),
+            "sanji" => Some(Species::Sanji),
+            "tomoe" => Some(Species::Tomoe),
+            "law" => Some(Species::Law),
+            "messi" => Some(Species::Messi),
+            "cristiano" | "ronaldo" => Some(Species::Cristiano),
+            "leclerc" => Some(Species::Leclerc),
             _ => None,
         }
     }
@@ -97,14 +143,28 @@ impl Species {
             Species::Chicken => 4,
             Species::Luffy => 5,
             Species::Zoro => 6,
+            Species::Sanji => 7,
+            Species::Tomoe => 8,
+            Species::Law => 9,
+            Species::Messi => 10,
+            Species::Cristiano => 11,
+            Species::Leclerc => 12,
         }
     }
 
     /// Logical canvas size in sprite pixels. Characters are redrawn at 64x64;
-    /// some of their action frames are wider/taller but stay anchored on it.
+    /// some of their action frames are wider/taller (or, for Leclerc's F1 car,
+    /// shorter) but stay anchored at the feet on the base box.
     pub fn canvas_size(self) -> (u32, u32) {
         match self {
-            Species::Luffy | Species::Zoro => (CHARACTER_SPRITE_SIZE, CHARACTER_SPRITE_SIZE),
+            Species::Luffy
+            | Species::Zoro
+            | Species::Sanji
+            | Species::Tomoe
+            | Species::Law
+            | Species::Messi
+            | Species::Cristiano
+            | Species::Leclerc => (CHARACTER_SPRITE_SIZE, CHARACTER_SPRITE_SIZE),
             _ => (SPRITE_WIDTH, SPRITE_HEIGHT),
         }
     }
@@ -112,18 +172,31 @@ impl Species {
     /// Integer upscale factor applied when rendering to screen pixels.
     pub fn scale(self) -> u32 {
         match self {
-            Species::Luffy | Species::Zoro => CHARACTER_SPRITE_SCALE,
+            Species::Luffy
+            | Species::Zoro
+            | Species::Sanji
+            | Species::Tomoe
+            | Species::Law
+            | Species::Messi
+            | Species::Cristiano
+            | Species::Leclerc => CHARACTER_SPRITE_SCALE,
             _ => SPRITE_SCALE,
         }
     }
 
     /// Behavior states this species can be in (including input-driven
-    /// Dragged/Falling). Only the cat sleeps; Luffy and Zoro never sit or
+    /// Dragged/Falling). Only the cat sleeps; the characters never sit or
     /// sleep like the animals.
     pub fn states(self) -> &'static [BehaviorState] {
         match self {
             Species::Luffy => &BehaviorState::LUFFY_STATES,
             Species::Zoro => &BehaviorState::ZORO_STATES,
+            Species::Sanji => &BehaviorState::SANJI_STATES,
+            Species::Tomoe => &BehaviorState::TOMOE_STATES,
+            Species::Law => &BehaviorState::LAW_STATES,
+            Species::Messi => &BehaviorState::MESSI_STATES,
+            Species::Cristiano => &BehaviorState::CRISTIANO_STATES,
+            Species::Leclerc => &BehaviorState::LECLERC_STATES,
             Species::Cat => &BehaviorState::CAT_STATES,
             Species::Dog => &BehaviorState::DOG_STATES,
             Species::Cow => &BehaviorState::COW_STATES,
@@ -691,6 +764,12 @@ pub fn frames_for(species: Species, state: BehaviorState) -> Vec<Sprite> {
         Species::Chicken => chicken::frames(state),
         Species::Luffy => luffy::frames(state),
         Species::Zoro => zoro::frames(state),
+        Species::Sanji => sanji::frames(state),
+        Species::Tomoe => tomoe::frames(state),
+        Species::Law => law::frames(state),
+        Species::Messi => messi::frames(state),
+        Species::Cristiano => cristiano::frames(state),
+        Species::Leclerc => leclerc::frames(state),
     }
 }
 
@@ -759,7 +838,21 @@ mod tests {
         let labels: Vec<&str> = Species::ALL.iter().map(|species| species.label()).collect();
         assert_eq!(
             labels,
-            vec!["Gato", "Perro", "Vaca", "Caballo", "Pollo", "Luffy", "Zoro"]
+            vec![
+                "Gato",
+                "Perro",
+                "Vaca",
+                "Caballo",
+                "Pollo",
+                "Luffy",
+                "Zoro",
+                "Sanji",
+                "Tomoe",
+                "Law",
+                "Messi",
+                "Cristiano",
+                "Leclerc"
+            ]
         );
     }
 
@@ -771,11 +864,78 @@ mod tests {
         assert_eq!(zoro.keyword(), "zoro");
         assert_eq!(luffy.label(), "Luffy");
         assert_eq!(zoro.label(), "Zoro");
-        assert_eq!(Species::ALL.len(), 7);
+        assert_eq!(Species::ALL.len(), 13);
         assert_eq!(Species::ALL.get(5), Some(&luffy));
         assert_eq!(Species::ALL.get(6), Some(&zoro));
         assert_eq!(luffy.index(), 5);
         assert_eq!(zoro.index(), 6);
+    }
+
+    #[test]
+    fn six_new_characters_are_registered_with_labels_keywords_and_canvas() {
+        let expected = [
+            (Species::Sanji, "Sanji", "sanji", 7),
+            (Species::Tomoe, "Tomoe", "tomoe", 8),
+            (Species::Law, "Law", "law", 9),
+            (Species::Messi, "Messi", "messi", 10),
+            (Species::Cristiano, "Cristiano", "cristiano", 11),
+            (Species::Leclerc, "Leclerc", "leclerc", 12),
+        ];
+        for (species, label, keyword, index) in expected {
+            assert_eq!(species.label(), label);
+            assert_eq!(species.keyword(), keyword);
+            assert_eq!(species.index(), index);
+            assert_eq!(Species::ALL[index], species);
+            assert_eq!(
+                Species::from_keyword(&keyword.to_ascii_uppercase()),
+                Some(species),
+                "{keyword} keyword must parse case-insensitively"
+            );
+            assert_eq!(
+                Species::from_keyword(&format!(" {keyword} ")),
+                Some(species)
+            );
+            assert_eq!(species.canvas_size(), (64, 64));
+            assert_eq!(species.scale(), 2);
+        }
+        assert_eq!(
+            Species::from_keyword("ronaldo"),
+            Some(Species::Cristiano),
+            "Cristiano accepts the ronaldo alias"
+        );
+        assert_eq!(Species::from_keyword("RONALDO"), Some(Species::Cristiano));
+
+        let sanji = Species::Sanji.states();
+        for state in [
+            BehaviorState::Idle,
+            BehaviorState::Walk,
+            BehaviorState::DiableJambe,
+            BehaviorState::Cooking,
+            BehaviorState::LoveStruck,
+            BehaviorState::Dragged,
+            BehaviorState::Falling,
+        ] {
+            assert!(sanji.contains(&state), "Sanji needs {state:?}");
+        }
+        assert!(Species::Tomoe.states().contains(&BehaviorState::FoxFire));
+        assert!(Species::Tomoe
+            .states()
+            .contains(&BehaviorState::SweepShrine));
+        assert!(Species::Tomoe.states().contains(&BehaviorState::Pout));
+        assert!(Species::Law.states().contains(&BehaviorState::Room));
+        assert!(Species::Law.states().contains(&BehaviorState::Shambles));
+        assert!(Species::Law.states().contains(&BehaviorState::LeanOnSword));
+        assert!(Species::Messi.states().contains(&BehaviorState::Shot));
+        assert!(Species::Messi.states().contains(&BehaviorState::Celebrate));
+        assert!(Species::Cristiano
+            .states()
+            .contains(&BehaviorState::FreeKickStance));
+        assert!(Species::Cristiano.states().contains(&BehaviorState::Shot));
+        assert!(Species::Cristiano.states().contains(&BehaviorState::Siuuu));
+        assert!(Species::Leclerc.states().contains(&BehaviorState::Drive));
+        assert!(Species::Leclerc
+            .states()
+            .contains(&BehaviorState::Celebrate));
     }
 
     /// Hashes were captured from the build before the per-species resolution
@@ -1031,16 +1191,36 @@ mod tests {
                 Species::Cat | Species::Dog | Species::Cow | Species::Horse | Species::Chicken => {
                     assert_eq!((width, height, scale), (32, 32, 3), "{species:?}");
                 }
-                Species::Luffy | Species::Zoro => {
+                Species::Luffy
+                | Species::Zoro
+                | Species::Sanji
+                | Species::Tomoe
+                | Species::Law
+                | Species::Messi
+                | Species::Cristiano
+                | Species::Leclerc => {
                     assert_eq!((width, height, scale), (64, 64, 2), "{species:?}");
                 }
             }
         }
     }
 
+    fn character_species() -> [Species; 8] {
+        [
+            Species::Luffy,
+            Species::Zoro,
+            Species::Sanji,
+            Species::Tomoe,
+            Species::Law,
+            Species::Messi,
+            Species::Cristiano,
+            Species::Leclerc,
+        ]
+    }
+
     #[test]
     fn characters_never_sit_or_sleep() {
-        for species in [Species::Luffy, Species::Zoro] {
+        for species in character_species() {
             let states = species.states();
             assert!(!states.contains(&BehaviorState::Sit));
             assert!(!states.contains(&BehaviorState::Sleep));
@@ -1112,6 +1292,22 @@ mod tests {
             (Species::Zoro, BehaviorState::Lost),
             (Species::Zoro, BehaviorState::Meditate),
             (Species::Zoro, BehaviorState::DrinkSake),
+            (Species::Sanji, BehaviorState::DiableJambe),
+            (Species::Sanji, BehaviorState::Cooking),
+            (Species::Sanji, BehaviorState::LoveStruck),
+            (Species::Tomoe, BehaviorState::FoxFire),
+            (Species::Tomoe, BehaviorState::SweepShrine),
+            (Species::Tomoe, BehaviorState::Pout),
+            (Species::Law, BehaviorState::Room),
+            (Species::Law, BehaviorState::Shambles),
+            (Species::Law, BehaviorState::LeanOnSword),
+            (Species::Messi, BehaviorState::Shot),
+            (Species::Messi, BehaviorState::Celebrate),
+            (Species::Cristiano, BehaviorState::FreeKickStance),
+            (Species::Cristiano, BehaviorState::Shot),
+            (Species::Cristiano, BehaviorState::Siuuu),
+            (Species::Leclerc, BehaviorState::Drive),
+            (Species::Leclerc, BehaviorState::Celebrate),
         ];
         for (species, state) in expected {
             assert!(
@@ -1140,7 +1336,10 @@ mod tests {
                 assert!(!frames.is_empty(), "{species:?} needs frames for {state:?}");
                 for frame in &frames {
                     assert!(frame.width() >= base_w, "{species:?} {state:?} width");
-                    assert!(frame.height() >= base_h, "{species:?} {state:?} height");
+                    let short_vehicle =
+                        species == Species::Leclerc && *state == BehaviorState::Drive;
+                    let min_height = if short_vehicle { 48 } else { base_h };
+                    assert!(frame.height() >= min_height, "{species:?} {state:?} height");
                     let opaque = frame.pixels.iter().filter(|p| p.a == 255).count();
                     assert!(
                         opaque >= 100,
@@ -1233,23 +1432,19 @@ mod tests {
 
     #[test]
     fn grounded_character_frames_keep_feet_on_bottom_row() {
-        for species in [Species::Luffy, Species::Zoro] {
-            let grounded = [
-                BehaviorState::Idle,
-                BehaviorState::Walk,
-                BehaviorState::EatMeat,
-                BehaviorState::GomuPistol,
-                BehaviorState::Laugh,
-                BehaviorState::SwordTraining,
-                BehaviorState::Lost,
-                BehaviorState::Meditate,
-                BehaviorState::DrinkSake,
-            ];
-            for state in grounded {
-                if !species.states().contains(&state) {
+        for species in character_species() {
+            for state in species.states() {
+                if matches!(
+                    state,
+                    BehaviorState::JumpForJoy
+                        | BehaviorState::Siuuu
+                        | BehaviorState::Shambles
+                        | BehaviorState::Dragged
+                        | BehaviorState::Falling
+                ) {
                     continue;
                 }
-                for (index, frame) in frames_for(species, state).iter().enumerate() {
+                for (index, frame) in frames_for(species, *state).iter().enumerate() {
                     let row = frame.height() - 1;
                     let opaque_on_floor = (0..frame.width()).any(|x| frame.pixel(x, row).a == 255);
                     assert!(
@@ -1258,15 +1453,79 @@ mod tests {
                     );
                 }
             }
-            let jump = frames_for(species, BehaviorState::JumpForJoy);
-            if !jump.is_empty() {
+            for airborne in [BehaviorState::JumpForJoy, BehaviorState::Siuuu] {
+                let jump = frames_for(species, airborne);
+                if jump.is_empty() {
+                    continue;
+                }
                 for frame in [&jump[0], &jump[jump.len() - 1]] {
                     let row = frame.height() - 1;
                     assert!(
                         (0..frame.width()).any(|x| frame.pixel(x, row).a == 255),
-                        "jump starts and ends anchored on the floor"
+                        "{species:?} {airborne:?} starts and ends anchored on the floor"
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn leclerc_drive_frames_are_wide_with_wheels_on_the_bottom_row() {
+        let frames = frames_for(Species::Leclerc, BehaviorState::Drive);
+        assert!(
+            (3..=10).contains(&frames.len()),
+            "Drive frames: {}",
+            frames.len()
+        );
+        assert_eq!(Species::Leclerc.canvas_size(), (64, 64));
+        let scale = Species::Leclerc.scale() as i32;
+        for (index, frame) in frames.iter().enumerate() {
+            assert!(
+                frame.width() >= 112,
+                "Leclerc Drive frame {index} must be wide, got {}",
+                frame.width()
+            );
+            assert!(
+                frame.height() >= 48,
+                "Leclerc Drive frame {index} must be at least 48 tall, got {}",
+                frame.height()
+            );
+            let row = frame.height() - 1;
+            assert!(
+                (0..frame.width()).any(|x| frame.pixel(x, row).a == 255),
+                "Leclerc Drive frame {index} wheels must touch the bottom row"
+            );
+            for facing_left in [false, true] {
+                let (ox, oy) = frame_origin(
+                    Species::Leclerc,
+                    500,
+                    300,
+                    frame.width() * scale as u32,
+                    frame.height() * scale as u32,
+                    facing_left,
+                );
+                let feet_row = oy + (frame.height() * scale as u32) as i32;
+                assert_eq!(
+                    feet_row,
+                    300 + 64 * scale,
+                    "Drive frame {index} wheels must sit on the pet box floor"
+                );
+                assert!(
+                    ox <= 500 && ox + (frame.width() * scale as u32) as i32 >= 500,
+                    "wide Drive frame covers the pet box"
+                );
+            }
+            for (x, y) in [
+                (0, 0),
+                (frame.width() - 1, 0),
+                (0, frame.height() - 1),
+                (frame.width() - 1, frame.height() - 1),
+            ] {
+                assert_eq!(
+                    frame.pixel(x, y).a,
+                    0,
+                    "Leclerc Drive frame {index} corner ({x},{y}) must be transparent"
+                );
             }
         }
     }
@@ -1537,12 +1796,113 @@ mod tests {
 
     #[test]
     fn pixel_font_covers_speech_bubble_text() {
-        for ch in "Shishishi?.¡Guau!".chars() {
+        for ch in "Shishishi?.¡Guau!ROOMHmpIU".chars() {
             assert!(text::supports(ch), "missing glyph for {ch:?}");
         }
         assert_eq!(text::text_width("Shishishi"), 35);
         assert!(text::text_width("?") > 0);
         assert_eq!(text::text_width("¡Guau!"), 23);
+        for text in ["ROOM", "¡Hmph!", "¡SIUUU!"] {
+            assert!(text.chars().all(text::supports), "missing glyph in {text}");
+            assert!(text::text_width(text) > 0);
+        }
+    }
+
+    /// Generic layer check for every species and state: any speech bubble
+    /// that a sprite carries must relocate to the mirrored box but keep its
+    /// pixels left-to-right, and any details layer must keep its offsets from
+    /// the face anchor.
+    #[test]
+    fn overlays_and_details_survive_flip_for_every_species() {
+        for species in Species::ALL {
+            for state in species.states() {
+                for (index, frame) in frames_for(species, *state).iter().enumerate() {
+                    let width = frame.width();
+                    let height = frame.height();
+                    let flipped = frame.flip_horizontal();
+                    if let Some(overlay) = &frame.overlay {
+                        let mut min_x = width;
+                        let mut max_x = 0u32;
+                        for y in 0..height {
+                            for x in 0..width {
+                                if overlay[(y * width + x) as usize].a != 0 {
+                                    min_x = min_x.min(x);
+                                    max_x = max_x.max(x);
+                                }
+                            }
+                        }
+                        assert!(
+                            min_x <= max_x,
+                            "{species:?} {state:?} frame {index} has an empty overlay"
+                        );
+                        let flipped_overlay = flipped
+                            .overlay
+                            .as_ref()
+                            .expect("flipped frame keeps the overlay");
+                        for y in 0..height {
+                            for x in 0..width {
+                                let source = overlay[(y * width + x) as usize];
+                                let target_x = width - 1 - max_x + (x.saturating_sub(min_x));
+                                let expected = if x >= min_x && x <= max_x {
+                                    source
+                                } else {
+                                    Rgba::transparent()
+                                };
+                                if x >= min_x && x <= max_x {
+                                    assert_eq!(
+                                        flipped_overlay[(y * width + target_x) as usize],
+                                        expected,
+                                        "{species:?} {state:?} frame {index} overlay pixel ({x},{y}) must not mirror"
+                                    );
+                                } else {
+                                    assert_eq!(source, Rgba::transparent());
+                                }
+                            }
+                        }
+                    }
+                    if let Some(details) = &frame.details {
+                        let anchor = details.anchor_x;
+                        let flipped_details = flipped.details.as_ref().expect("details kept");
+                        let flipped_anchor = flipped_details.anchor_x;
+                        assert_eq!(flipped_anchor, width as i32 - 1 - anchor);
+                        let collect = |layer: &DetailLayer, layer_anchor: i32| {
+                            let mut pixels = Vec::new();
+                            for y in 0..height {
+                                for x in 0..width {
+                                    let pixel = layer.pixels[(y * width + x) as usize];
+                                    if pixel.a != 0 {
+                                        pixels.push((x as i32 - layer_anchor, y, pixel));
+                                    }
+                                }
+                            }
+                            pixels.sort_by_key(|&(dx, y, p)| (dx, y, (p.r, p.g, p.b, p.a)));
+                            pixels
+                        };
+                        assert_eq!(
+                            collect(flipped_details, flipped_anchor),
+                            collect(details, anchor),
+                            "{species:?} {state:?} frame {index} details must keep their offsets from the face centre"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn new_character_bubble_states_carry_an_unmirrored_overlay() {
+        for (species, state) in [
+            (Species::Tomoe, BehaviorState::Pout),
+            (Species::Law, BehaviorState::Room),
+            (Species::Cristiano, BehaviorState::Siuuu),
+        ] {
+            let frames = frames_for(species, state);
+            assert!(!frames.is_empty(), "{species:?} {state:?} needs frames");
+            assert!(
+                frames.iter().all(Sprite::has_overlay),
+                "{species:?} {state:?} draws its speech bubble on the overlay layer"
+            );
+        }
     }
 
     fn assert_bubble_not_mirrored(
@@ -1860,9 +2220,10 @@ mod tests {
     #[test]
     fn flip_horizontal_mirrors_every_species() {
         for species in Species::ALL {
-            if matches!(species, Species::Luffy | Species::Zoro) {
-                // Characters carry a details layer that keeps its anatomical
-                // side; only the art underneath mirrors (see the S12 test).
+            if character_species().contains(&species) {
+                // Characters may carry a details layer that keeps its
+                // anatomical side; the generic layer test below verifies that
+                // whatever layers a character draws survive the flip.
                 continue;
             }
             let frame = frames_for(species, BehaviorState::Idle).remove(0);

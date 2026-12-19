@@ -16,14 +16,14 @@ pub const FOOTER_HINT: &str = "Podés arrastrar a tus mascotas con el mouse";
 pub const AUTOSTART_LABEL: &str = crate::tray::MENU_LABEL_AUTOSTART;
 const AUTOSTART_REFRESH_INTERVAL: f64 = 2.0;
 const HEADER_SUBTITLE: &str = "Elegí cuántas mascotas querés soltar en tu pantalla";
-const WINDOW_WIDTH: f32 = 720.0;
-const WINDOW_HEIGHT: f32 = 560.0;
+const WINDOW_WIDTH: f32 = 880.0;
+const WINDOW_HEIGHT: f32 = 770.0;
 const PREVIEW_SIZE: f32 = 128.0;
-const CARD_WIDTH: f32 = 156.0;
-const CARD_HEIGHT: f32 = 194.0;
-const CARD_COLUMNS: usize = 4;
-const CARD_SPACING: f32 = 14.0;
-const ROW_GAP: f32 = 12.0;
+const CARD_WIDTH: f32 = 160.0;
+const CARD_HEIGHT: f32 = 192.0;
+const CARD_COLUMNS: usize = 5;
+const CARD_SPACING: f32 = 10.0;
+const ROW_GAP: f32 = 10.0;
 /// Pet simulation runs at roughly 30 ticks per second; the selector preview
 /// advances a virtual clock at the same rate so blink/gesture timing matches.
 const PREVIEW_TICKS_PER_SECOND: f64 = 30.0;
@@ -356,7 +356,15 @@ fn render_selector(
         .show(ctx, |ui| {
             let content_width = ui.available_width();
             ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-            for (row_index, row) in Species::ALL.chunks(CARD_COLUMNS).enumerate() {
+            // 13 cards in 3 rows: the five animals, then the eight characters
+            // in two rows of four (5 + 4 + 4), all visible without a scrollbar.
+            let (animals, characters) = Species::ALL.split_at(CARD_COLUMNS);
+            let rows: [&[Species]; 3] = [
+                animals,
+                &characters[..characters.len() / 2],
+                &characters[characters.len() / 2..],
+            ];
+            for (row_index, row) in rows.iter().enumerate() {
                 if row_index > 0 {
                     ui.add_space(ROW_GAP);
                 }
@@ -366,13 +374,13 @@ fn render_selector(
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
                     ui.add_space(row_pad);
-                    for (index, species) in row.iter().enumerate() {
+                    for (index, &species) in row.iter().enumerate() {
                         if index > 0 {
                             ui.add_space(CARD_SPACING);
                         }
                         species_card(
                             ui,
-                            *species,
+                            species,
                             &preview_frames[species.index()],
                             time,
                             selection,
@@ -629,6 +637,12 @@ fn species_backdrop(species: Species) -> Color32 {
         Species::Chicken => Color32::from_rgb(255, 243, 198),
         Species::Luffy => Color32::from_rgb(255, 222, 210),
         Species::Zoro => Color32::from_rgb(216, 240, 220),
+        Species::Sanji => Color32::from_rgb(232, 238, 248),
+        Species::Tomoe => Color32::from_rgb(236, 228, 250),
+        Species::Law => Color32::from_rgb(248, 246, 212),
+        Species::Messi => Color32::from_rgb(208, 232, 252),
+        Species::Cristiano => Color32::from_rgb(232, 246, 228),
+        Species::Leclerc => Color32::from_rgb(255, 220, 208),
     }
 }
 
@@ -671,12 +685,22 @@ mod tests {
 
     #[test]
     fn window_is_fixed_and_compact() {
-        assert_eq!((WINDOW_WIDTH, WINDOW_HEIGHT), (720.0, 560.0));
-        assert_eq!(CARD_COLUMNS, 4);
+        assert_eq!((WINDOW_WIDTH, WINDOW_HEIGHT), (880.0, 770.0));
+        assert_eq!(CARD_COLUMNS, 5);
         assert_eq!(preview_scale(Species::Cat), 4);
         assert_eq!(preview_scale(Species::Luffy), 2);
         assert_eq!(preview_scale(Species::Zoro), 2);
-        assert_eq!(Species::ALL.len(), 7);
+        for species in [
+            Species::Sanji,
+            Species::Tomoe,
+            Species::Law,
+            Species::Messi,
+            Species::Cristiano,
+            Species::Leclerc,
+        ] {
+            assert_eq!(preview_scale(species), 2, "{species:?}");
+        }
+        assert_eq!(Species::ALL.len(), 13);
     }
 
     #[test]
@@ -707,12 +731,26 @@ mod tests {
     }
 
     #[test]
-    fn selector_renders_seven_cards_and_new_backdrops() {
+    fn selector_renders_thirteen_cards_without_overlap_in_rows_5_4_4() {
         let mut harness = HeadlessSelector::new();
         let mut selection = Selection::default();
         let (_, output) = harness.frame(&mut selection, Vec::new());
         let texts = text_rects(&output);
-        for label in ["Gato", "Perro", "Vaca", "Caballo", "Pollo", "Luffy", "Zoro"] {
+        for label in [
+            "Gato",
+            "Perro",
+            "Vaca",
+            "Caballo",
+            "Pollo",
+            "Luffy",
+            "Zoro",
+            "Sanji",
+            "Tomoe",
+            "Law",
+            "Messi",
+            "Cristiano",
+            "Leclerc",
+        ] {
             assert!(
                 texts.iter().any(|(text, _)| text == label),
                 "label {label} not rendered"
@@ -733,7 +771,7 @@ mod tests {
             })
             .map(|(rect, _)| rect)
             .collect();
-        assert_eq!(cards.len(), 7, "expected 7 species cards, got {cards:?}");
+        assert_eq!(cards.len(), 13, "expected 13 species cards, got {cards:?}");
         for (index, card) in cards.iter().enumerate() {
             assert!(
                 window.contains_rect(*card),
@@ -747,6 +785,50 @@ mod tests {
                 );
             }
         }
+        let mut rows: Vec<i64> = cards.iter().map(|r| r.center().y.round() as i64).collect();
+        rows.sort_unstable();
+        rows.dedup();
+        assert_eq!(rows.len(), 3, "cards must be laid out in 3 rows: {rows:?}");
+        let mut per_row = vec![0usize; rows.len()];
+        for card in &cards {
+            let row = rows
+                .iter()
+                .position(|&y| (card.center().y.round() as i64 - y).abs() <= 1)
+                .expect("card row");
+            per_row[row] += 1;
+        }
+        assert_eq!(per_row, vec![5, 4, 4], "rows must be 5+4+4");
+    }
+
+    #[test]
+    fn clicking_new_character_counters_updates_selection_and_backdrops_differ() {
+        let mut harness = HeadlessSelector::new();
+        let mut selection = Selection::default();
+        for species in [
+            Species::Sanji,
+            Species::Tomoe,
+            Species::Law,
+            Species::Messi,
+            Species::Cristiano,
+            Species::Leclerc,
+        ] {
+            let before = selection.count(species);
+            assert!(!harness.click(&mut selection, species, "+"));
+            assert_eq!(selection.count(species), before + 1, "{species:?}");
+            assert!(!harness.click(&mut selection, species, "−"));
+            assert_eq!(selection.count(species), before, "{species:?}");
+        }
+        let mut backdrops: Vec<Color32> = Species::ALL
+            .iter()
+            .map(|species| species_backdrop(*species))
+            .collect();
+        backdrops.sort_by_key(|color| (color.r(), color.g(), color.b()));
+        backdrops.dedup();
+        assert_eq!(
+            backdrops.len(),
+            Species::ALL.len(),
+            "every species needs its own card backdrop"
+        );
     }
 
     #[test]
@@ -1055,6 +1137,12 @@ mod tests {
             chicken: 0,
             luffy: 0,
             zoro: 0,
+            sanji: 0,
+            tomoe: 0,
+            law: 0,
+            messi: 0,
+            cristiano: 0,
+            leclerc: 0,
         };
 
         for expected in 1..=config::MAX_PER_SPECIES {
@@ -1074,6 +1162,12 @@ mod tests {
             chicken: 0,
             luffy: 0,
             zoro: 0,
+            sanji: 0,
+            tomoe: 0,
+            law: 0,
+            messi: 0,
+            cristiano: 0,
+            leclerc: 0,
         };
         assert_eq!(selection.total(), config::MAX_TOTAL);
         assert!(!harness.click(&mut selection, Species::Chicken, "+"));
@@ -1100,6 +1194,12 @@ mod tests {
             chicken: 0,
             luffy: 0,
             zoro: 0,
+            sanji: 0,
+            tomoe: 0,
+            law: 0,
+            messi: 0,
+            cristiano: 0,
+            leclerc: 0,
         };
         let (_, output) = harness.frame(&mut selection, Vec::new());
         let center = text_center_in(&output, APPLY_LABEL);
@@ -1114,6 +1214,12 @@ mod tests {
                 chicken: 0,
                 luffy: 0,
                 zoro: 0,
+                sanji: 0,
+                tomoe: 0,
+                law: 0,
+                messi: 0,
+                cristiano: 0,
+                leclerc: 0,
             }
         );
     }

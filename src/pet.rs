@@ -7,6 +7,11 @@ pub const BLINK_INTERVAL_TICKS: u32 = 90;
 pub const BLINK_DURATION_TICKS: u32 = 8;
 pub const SLEEP_ANIMATION_INTERVAL_TICKS: u32 = 24;
 pub const WALK_SPEED_PX_PER_TICK: i32 = 2;
+/// Leclerc's F1 car is 2.5x faster than walking while driving rightwards.
+pub const DRIVE_SPEED_PX_PER_TICK: i32 = 5;
+/// Ticks after entering Shambles at which Law reappears at the new spot
+/// (two 8-tick animation frames: vanish, then reappear).
+pub const SHAMBLES_REAPPEAR_TICK: u32 = 16;
 pub const GRAVITY_ACCEL: i32 = 2;
 pub const TERMINAL_VELOCITY: i32 = 30;
 
@@ -149,8 +154,31 @@ pub fn step_walk(
     pet_w: i32,
     pet_h: i32,
 ) -> WalkStep {
+    step_move(
+        monitors,
+        x,
+        y,
+        facing_left,
+        pet_w,
+        pet_h,
+        WALK_SPEED_PX_PER_TICK,
+    )
+}
+
+/// Advances one horizontal movement tick at `speed` pixels. Keeps the walk
+/// contract (turn at gaps/desktop edges, snap up onto higher floors).
+pub fn step_move(
+    monitors: &[MonitorInfo],
+    x: i32,
+    y: i32,
+    facing_left: bool,
+    pet_w: i32,
+    pet_h: i32,
+    speed: i32,
+) -> WalkStep {
     let direction = if facing_left { -1 } else { 1 };
-    let proposed_x = x + direction * WALK_SPEED_PX_PER_TICK;
+    let speed = speed.max(1);
+    let proposed_x = x + direction * speed;
     let center_x = proposed_x + pet_w / 2;
     match monitors::floor_at_x(monitors, center_x) {
         Some(floor) => {
@@ -171,6 +199,19 @@ pub fn step_walk(
     }
 }
 
+/// Target position of Law's Shambles relocation: `delta` pixels sideways from
+/// `x`, clamped to the nearest monitor and snapped onto its floor.
+pub fn shambles_target(
+    monitors: &[MonitorInfo],
+    x: i32,
+    pet_w: i32,
+    pet_h: i32,
+    delta: i32,
+) -> Option<(i32, i32)> {
+    let (clamped_x, floor) = resolve_floor(monitors, x + delta, pet_w)?;
+    Some((clamped_x, floor - pet_h))
+}
+
 #[derive(Clone, Debug)]
 pub struct Pet {
     pub x: i32,
@@ -182,6 +223,9 @@ pub struct Pet {
     pub behavior: Behavior,
     vy: i32,
     drag_offset: (i32, i32),
+    /// Ticks spent in the current behavior state (0 on the tick it was
+    /// entered), used as the relative clock for state-internal events.
+    state_ticks: u32,
 }
 
 impl Pet {
@@ -196,6 +240,7 @@ impl Pet {
             behavior: Behavior::new(species, behavior_seed),
             vy: 0,
             drag_offset: (0, 0),
+            state_ticks: 0,
         }
     }
 
@@ -296,15 +341,87 @@ impl Pet {
                 self.facing_left = !self.facing_left;
             }
         }
-        if self.behavior.state() == BehaviorState::Walk {
-            let step = step_walk(monitors, self.x, self.y, self.facing_left, pet_w, pet_h);
+        if self.species == Species::Leclerc {
+            // Moving rightwards is always Drive, moving leftwards is always
+            // Walk, no matter which of the two the behavior table picked.
+            self.sync_leclerc_direction();
+        }
+        if self.behavior.state() == previous_state {
+            self.state_ticks = self.state_ticks.wrapping_add(1);
+        } else {
+            self.state_ticks = 0;
+        }
+        if self.behavior.state() == BehaviorState::Shambles
+            && self.state_ticks == SHAMBLES_REAPPEAR_TICK
+        {
+            self.relocate_from_shambles(monitors, pet_w, pet_h);
+        }
+        if matches!(
+            self.behavior.state(),
+            BehaviorState::Walk | BehaviorState::Drive
+        ) {
+            let step = if self.behavior.state() == BehaviorState::Drive {
+                step_move(
+                    monitors,
+                    self.x,
+                    self.y,
+                    self.facing_left,
+                    pet_w,
+                    pet_h,
+                    DRIVE_SPEED_PX_PER_TICK,
+                )
+            } else {
+                step_walk(monitors, self.x, self.y, self.facing_left, pet_w, pet_h)
+            };
             self.x = step.x;
             self.y = step.y;
             self.facing_left = step.facing_left;
+            if self.species == Species::Leclerc {
+                // Turning at an edge switches Drive into Walk and vice versa on
+                // the very same tick.
+                self.sync_leclerc_direction();
+                self.state_ticks = 0;
+            }
             if self.is_above_floor(monitors, pet_w, pet_h) {
                 self.vy = 0;
                 self.behavior.enter_falling();
             }
+        }
+    }
+
+    /// Keeps Leclerc's state coherent with his movement direction: Drive only
+    /// rightwards (`facing_left == false`), Walk only leftwards.
+    fn sync_leclerc_direction(&mut self) {
+        match self.behavior.state() {
+            BehaviorState::Walk if !self.facing_left => {
+                self.behavior.force_state(BehaviorState::Drive)
+            }
+            BehaviorState::Drive if self.facing_left => {
+                self.behavior.force_state(BehaviorState::Walk)
+            }
+            _ => {}
+        }
+    }
+
+    /// Law's Shambles: on the reappear tick the pet teleports a short random
+    /// distance along the floor, always landing on a valid monitor floor.
+    fn relocate_from_shambles(&mut self, monitors: &[MonitorInfo], pet_w: i32, pet_h: i32) {
+        let magnitude = 48 + (self.behavior.random_u64() % 113) as i32;
+        let sign = if self.behavior.random_u64() & 1 == 0 {
+            1
+        } else {
+            -1
+        };
+        let mut delta = magnitude * sign;
+        let mut target = shambles_target(monitors, self.x, pet_w, pet_h, delta);
+        if target.is_some_and(|(new_x, _)| new_x == self.x) {
+            // Blocked by a desktop edge in that direction: try the other way.
+            delta = -delta;
+            target = shambles_target(monitors, self.x, pet_w, pet_h, delta);
+        }
+        if let Some((new_x, new_y)) = target {
+            self.x = new_x;
+            self.y = new_y;
         }
     }
 
@@ -370,7 +487,21 @@ pub fn animation_frame(state: BehaviorState, tick: u32, frame_count: usize) -> u
         | BehaviorState::DrinkSake
         | BehaviorState::Bark
         | BehaviorState::Graze
-        | BehaviorState::PeckCorn => ((tick / ANIMATION_INTERVAL_TICKS) as usize) % frame_count,
+        | BehaviorState::PeckCorn
+        | BehaviorState::DiableJambe
+        | BehaviorState::Cooking
+        | BehaviorState::LoveStruck
+        | BehaviorState::FoxFire
+        | BehaviorState::SweepShrine
+        | BehaviorState::Pout
+        | BehaviorState::Room
+        | BehaviorState::Shambles
+        | BehaviorState::LeanOnSword
+        | BehaviorState::Shot
+        | BehaviorState::Celebrate
+        | BehaviorState::FreeKickStance
+        | BehaviorState::Siuuu
+        | BehaviorState::Drive => ((tick / ANIMATION_INTERVAL_TICKS) as usize) % frame_count,
     }
 }
 
@@ -987,6 +1118,199 @@ mod tests {
                 ),
                 "wide frame must keep the body anchored (facing_left={facing_left})"
             );
+        }
+    }
+
+    #[test]
+    fn leclerc_drives_rightwards_and_walks_leftwards() {
+        assert_eq!(DRIVE_SPEED_PX_PER_TICK, 5);
+        assert_eq!(DRIVE_SPEED_PX_PER_TICK * 2, WALK_SPEED_PX_PER_TICK * 5);
+        let monitors = [monitor(0, 6000, 1040)];
+        let (base_w, base_h) = Species::Leclerc.canvas_size();
+        let scale = Species::Leclerc.scale();
+        let pet_w = (base_w * scale) as i32;
+        let pet_h = (base_h * scale) as i32;
+        let mut saw_drive = false;
+        let mut saw_walk = false;
+        let mut saw_celebrate = false;
+        for seed in 1..=8u64 {
+            let mut pet = Pet::new(
+                2000,
+                1040 - pet_h,
+                Species::Leclerc,
+                seed * 7919,
+                seed % 2 == 0,
+            );
+            for _ in 0..6000 {
+                let before_x = pet.x;
+                let before_state = pet.state();
+                pet.advance(&monitors, pet_w, pet_h);
+                let dx = pet.x - before_x;
+                let state = pet.state();
+                if state == BehaviorState::Drive {
+                    assert!(!pet.facing_left, "Drive only moves rightwards");
+                    saw_drive = true;
+                }
+                if state == BehaviorState::Walk {
+                    assert!(pet.facing_left, "Walk only moves leftwards");
+                    saw_walk = true;
+                }
+                if dx > 0 {
+                    assert_eq!(state, BehaviorState::Drive, "rightward movement is Drive");
+                    assert_eq!(dx, DRIVE_SPEED_PX_PER_TICK, "Drive moves faster");
+                }
+                if dx < 0 {
+                    assert_eq!(state, BehaviorState::Walk, "leftward movement is Walk");
+                    assert_eq!(dx, -WALK_SPEED_PX_PER_TICK);
+                    assert!(!pet.facing_left || dx < 0);
+                }
+                if state == BehaviorState::Celebrate && before_state != BehaviorState::Celebrate {
+                    assert!(
+                        matches!(before_state, BehaviorState::Idle | BehaviorState::Walk),
+                        "Celebrate must follow idle or a leftward walk, came from {before_state:?}"
+                    );
+                    if before_state == BehaviorState::Walk {
+                        assert!(pet.facing_left);
+                    }
+                    saw_celebrate = true;
+                }
+            }
+        }
+        assert!(saw_drive, "Leclerc must drive rightwards");
+        assert!(saw_walk, "Leclerc must walk leftwards");
+        assert!(saw_celebrate, "Leclerc must celebrate");
+    }
+
+    #[test]
+    fn leclerc_switches_between_drive_and_walk_when_turning_at_edges() {
+        let monitors = [monitor(0, 400, 1040)];
+        let (base_w, base_h) = Species::Leclerc.canvas_size();
+        let scale = Species::Leclerc.scale();
+        let pet_w = (base_w * scale) as i32;
+        let pet_h = (base_h * scale) as i32;
+        let seed = seed_reaching(Species::Leclerc, BehaviorState::Drive);
+        let mut pet = Pet::new(240, 1040 - pet_h, Species::Leclerc, seed, false);
+        let mut turned_right = None;
+        let mut entered_drive = false;
+        for _ in 0..10_000 {
+            let before_facing = pet.facing_left;
+            pet.advance(&monitors, pet_w, pet_h);
+            if pet.state() == BehaviorState::Drive {
+                entered_drive = true;
+            }
+            if entered_drive && !before_facing && pet.facing_left {
+                turned_right = Some(pet.state());
+                break;
+            }
+        }
+        assert!(entered_drive, "Leclerc must drive rightwards first");
+        assert_eq!(
+            turned_right,
+            Some(BehaviorState::Walk),
+            "turning at the right edge switches Drive into Walk"
+        );
+        let mut turned_left = None;
+        for _ in 0..10_000 {
+            let before_facing = pet.facing_left;
+            pet.advance(&monitors, pet_w, pet_h);
+            if pet.state() == BehaviorState::Walk {
+                assert!(pet.facing_left);
+            }
+            if before_facing && !pet.facing_left {
+                turned_left = Some(pet.state());
+                break;
+            }
+        }
+        assert_eq!(
+            turned_left,
+            Some(BehaviorState::Drive),
+            "turning at the left edge switches Walk into Drive"
+        );
+    }
+
+    #[test]
+    fn shambles_target_stays_within_a_monitor_span_and_its_floor() {
+        let monitors = [monitor(0, 1000, 1000), monitor(1100, 2000, 1080)];
+        let pet_w = 128;
+        let pet_h = 128;
+        for x in [100, 400, 850, 1100, 1500, 1850, 3000, -500] {
+            for delta in [-160, -64, 48, 96, 160] {
+                let (new_x, new_y) =
+                    shambles_target(&monitors, x, pet_w, pet_h, delta).expect("shambles target");
+                let (clamped_x, floor) = resolve_floor(&monitors, new_x, pet_w).unwrap();
+                assert_eq!(clamped_x, new_x, "relocated pet off the desktop span");
+                assert_eq!(new_y + pet_h, floor, "relocated pet must rest on the floor");
+                let center = new_x + pet_w / 2;
+                assert!(
+                    monitors
+                        .iter()
+                        .any(|m| center >= m.work.left && center < m.work.right),
+                    "center {center} outside every monitor"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn law_shambles_relocates_along_the_floor_once_per_state() {
+        let monitors = [monitor(0, 1600, 1040), monitor(1600, 2600, 1000)];
+        let (base_w, base_h) = Species::Law.canvas_size();
+        let scale = Species::Law.scale();
+        let pet_w = (base_w * scale) as i32;
+        let pet_h = (base_h * scale) as i32;
+        let seed = seed_reaching(Species::Law, BehaviorState::Shambles);
+        let mut pet = Pet::new(600, 1040 - pet_h, Species::Law, seed, false);
+        let mut shambles_entries = 0u32;
+        let mut relocations = 0u32;
+        let mut in_shambles = false;
+        let mut shambles_x = 0i32;
+        for _ in 0..20_000 {
+            let before_state = pet.state();
+            let before_x = pet.x;
+            pet.advance(&monitors, pet_w, pet_h);
+            let state = pet.state();
+            if state == BehaviorState::Shambles {
+                if before_state != BehaviorState::Shambles {
+                    shambles_entries += 1;
+                    in_shambles = false;
+                    shambles_x = pet.x;
+                }
+                let (clamped_x, floor) = resolve_floor(&monitors, pet.x, pet_w).unwrap();
+                assert_eq!(clamped_x, pet.x, "Shambles teleported off the desktop");
+                assert_eq!(
+                    pet.y + pet_h,
+                    floor,
+                    "Shambles must keep the pet on a valid floor"
+                );
+                if pet.x != before_x {
+                    assert!(!in_shambles, "Shambles must relocate only once per state");
+                    let moved = (pet.x - before_x).abs();
+                    assert!(
+                        moved > 0 && moved <= 160,
+                        "relocation must be a short distance, moved {moved}"
+                    );
+                    assert_ne!(pet.x, shambles_x);
+                    in_shambles = true;
+                    relocations += 1;
+                }
+            } else {
+                assert!(
+                    !matches!(state, BehaviorState::Room | BehaviorState::LeanOnSword)
+                        || pet.x == before_x
+                );
+            }
+        }
+        assert!(shambles_entries > 0, "Law must use Shambles");
+        assert!(relocations > 0, "Shambles must relocate the pet");
+    }
+
+    #[test]
+    fn animation_frame_covers_every_state() {
+        for state in BehaviorState::ALL {
+            for tick in 0..200 {
+                assert!(animation_frame(state, tick, 3) < 3, "{state:?} tick {tick}");
+                assert_eq!(animation_frame(state, tick, 0), 0);
+            }
         }
     }
 }

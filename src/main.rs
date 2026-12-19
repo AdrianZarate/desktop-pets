@@ -677,13 +677,69 @@ mod tests {
             for state in species.states() {
                 let count = images.frame_count(*state);
                 assert!(count >= 2, "{species:?} {state:?} needs frames");
+                let min_height = if species == Species::Leclerc && *state == BehaviorState::Drive {
+                    48 * scale
+                } else {
+                    images.height
+                };
                 for frame in 0..count {
                     let image = images.image(*state, false, frame);
                     assert!(image.width >= images.width);
-                    assert!(image.height >= images.height);
+                    assert!(image.height >= min_height);
                     assert_eq!(image.bgra.len(), (image.width * image.height * 4) as usize);
                 }
             }
         }
+    }
+
+    #[test]
+    fn six_new_characters_have_images_and_no_sit_or_sleep_frames() {
+        for species in [
+            Species::Sanji,
+            Species::Tomoe,
+            Species::Law,
+            Species::Messi,
+            Species::Cristiano,
+            Species::Leclerc,
+        ] {
+            let images = PetImages::build(species);
+            assert_eq!((images.width, images.height), (128, 128), "{species:?}");
+            assert_eq!(images.frame_count(BehaviorState::Sit), 0, "{species:?}");
+            assert_eq!(images.frame_count(BehaviorState::Sleep), 0, "{species:?}");
+            assert!(images.frame_count(BehaviorState::Idle) >= 2);
+            assert_eq!(images.frame_count(BehaviorState::Walk), 4);
+        }
+        let leclerc = PetImages::build(Species::Leclerc);
+        let drive_widths: Vec<u32> = (0..leclerc.frame_count(BehaviorState::Drive))
+            .map(|frame| leclerc.image(BehaviorState::Drive, false, frame).width)
+            .collect();
+        assert!(
+            drive_widths.iter().any(|&width| width > 128),
+            "Leclerc Drive frames must be wider than the base box: {drive_widths:?}"
+        );
+    }
+
+    #[test]
+    fn random_species_covers_all_thirteen_including_the_new_characters() {
+        let mut rng = Xorshift64::new(0x5EED_1234_5678_9ABC);
+        let mut seen = vec![0usize; Species::ALL.len()];
+        for _ in 0..2000 {
+            let species = random_species(&mut rng);
+            seen[species.index()] += 1;
+        }
+        for species in [
+            Species::Sanji,
+            Species::Tomoe,
+            Species::Law,
+            Species::Messi,
+            Species::Cristiano,
+            Species::Leclerc,
+        ] {
+            assert!(
+                seen[species.index()] > 0,
+                "{species:?} must be reachable with --count: {seen:?}"
+            );
+        }
+        assert!(seen.iter().all(|&count| count > 0), "{seen:?}");
     }
 }

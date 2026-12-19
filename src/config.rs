@@ -29,12 +29,24 @@ pub struct Selection {
     pub luffy: usize,
     #[serde(default)]
     pub zoro: usize,
+    #[serde(default)]
+    pub sanji: usize,
+    #[serde(default)]
+    pub tomoe: usize,
+    #[serde(default)]
+    pub law: usize,
+    #[serde(default)]
+    pub messi: usize,
+    #[serde(default)]
+    pub cristiano: usize,
+    #[serde(default)]
+    pub leclerc: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct SelectionDiff {
-    pub remove: [usize; 7],
-    pub spawn: [usize; 7],
+    pub remove: [usize; Species::COUNT],
+    pub spawn: [usize; Species::COUNT],
 }
 
 impl Default for Selection {
@@ -47,6 +59,12 @@ impl Default for Selection {
             chicken: 0,
             luffy: 0,
             zoro: 0,
+            sanji: 0,
+            tomoe: 0,
+            law: 0,
+            messi: 0,
+            cristiano: 0,
+            leclerc: 0,
         }
     }
 }
@@ -61,6 +79,12 @@ impl Selection {
             Species::Chicken => self.chicken,
             Species::Luffy => self.luffy,
             Species::Zoro => self.zoro,
+            Species::Sanji => self.sanji,
+            Species::Tomoe => self.tomoe,
+            Species::Law => self.law,
+            Species::Messi => self.messi,
+            Species::Cristiano => self.cristiano,
+            Species::Leclerc => self.leclerc,
         }
     }
 
@@ -73,11 +97,20 @@ impl Selection {
             Species::Chicken => self.chicken = value,
             Species::Luffy => self.luffy = value,
             Species::Zoro => self.zoro = value,
+            Species::Sanji => self.sanji = value,
+            Species::Tomoe => self.tomoe = value,
+            Species::Law => self.law = value,
+            Species::Messi => self.messi = value,
+            Species::Cristiano => self.cristiano = value,
+            Species::Leclerc => self.leclerc = value,
         }
     }
 
     pub fn total(&self) -> usize {
-        self.cat + self.dog + self.cow + self.horse + self.chicken + self.luffy + self.zoro
+        Species::ALL
+            .iter()
+            .map(|species| self.count(*species))
+            .sum()
     }
 
     pub fn can_add(&self, species: Species) -> bool {
@@ -186,7 +219,7 @@ pub fn save_selection(selection: &Selection) -> Result<(), String> {
 }
 
 pub fn diff_selection(current: &[Species], desired: &Selection) -> SelectionDiff {
-    let mut current_counts = [0usize; 7];
+    let mut current_counts = [0usize; Species::COUNT];
     for species in current {
         current_counts[species.index()] += 1;
     }
@@ -202,7 +235,7 @@ pub fn diff_selection(current: &[Species], desired: &Selection) -> SelectionDiff
 }
 
 pub fn removal_indices(current: &[Species], desired: &Selection) -> Vec<usize> {
-    let mut kept = [0usize; 7];
+    let mut kept = [0usize; Species::COUNT];
     let mut indices = Vec::new();
     for (index, species) in current.iter().enumerate() {
         let slot = species.index();
@@ -337,6 +370,12 @@ mod tests {
             chicken: 4,
             luffy: 2,
             zoro: 1,
+            sanji: 0,
+            tomoe: 0,
+            law: 0,
+            messi: 0,
+            cristiano: 0,
+            leclerc: 0,
         };
         let json = serde_json::to_string(&selection).unwrap();
         let decoded: Selection = serde_json::from_str(&json).unwrap();
@@ -381,6 +420,12 @@ mod tests {
                 chicken: 0,
                 luffy: 0,
                 zoro: 0,
+                sanji: 0,
+                tomoe: 0,
+                law: 0,
+                messi: 0,
+                cristiano: 0,
+                leclerc: 0,
             }
         );
     }
@@ -397,6 +442,12 @@ mod tests {
             chicken: 0,
             luffy: 0,
             zoro: 0,
+            sanji: 0,
+            tomoe: 0,
+            law: 0,
+            messi: 0,
+            cristiano: 0,
+            leclerc: 0,
         };
         save_to_dir(&dir, &first).unwrap();
         assert_eq!(load_from_dir(&dir), first);
@@ -411,6 +462,12 @@ mod tests {
             chicken: 1,
             luffy: 0,
             zoro: 0,
+            sanji: 0,
+            tomoe: 0,
+            law: 0,
+            messi: 0,
+            cristiano: 0,
+            leclerc: 0,
         };
         save_to_dir(&dir, &second).unwrap();
         assert_eq!(load_from_dir(&dir), second);
@@ -435,6 +492,12 @@ mod tests {
             chicken: 0,
             luffy: 0,
             zoro: 0,
+            sanji: 0,
+            tomoe: 0,
+            law: 0,
+            messi: 0,
+            cristiano: 0,
+            leclerc: 0,
         };
         for _ in 0..10 {
             assert!(selection.add(Species::Cat));
@@ -473,6 +536,12 @@ mod tests {
             chicken: 0,
             luffy: 0,
             zoro: 0,
+            sanji: 0,
+            tomoe: 0,
+            law: 0,
+            messi: 0,
+            cristiano: 0,
+            leclerc: 0,
         };
         assert!(!empty.remove(Species::Cat));
         assert_eq!(empty.count(Species::Cat), 0);
@@ -488,6 +557,12 @@ mod tests {
             chicken: 3,
             luffy: 0,
             zoro: 0,
+            sanji: 0,
+            tomoe: 0,
+            law: 0,
+            messi: 0,
+            cristiano: 0,
+            leclerc: 0,
         };
         assert_eq!(
             selection.species_list(),
@@ -536,12 +611,18 @@ mod tests {
             chicken: 0,
             luffy: 0,
             zoro: 0,
+            sanji: 0,
+            tomoe: 0,
+            law: 0,
+            messi: 0,
+            cristiano: 0,
+            leclerc: 0,
         };
         assert_eq!(
             diff_selection(&current, &desired),
             SelectionDiff {
-                remove: [1, 2, 0, 0, 0, 0, 0],
-                spawn: [0, 0, 2, 0, 0, 0, 0],
+                remove: [1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                spawn: [0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
             }
         );
         let same = diff_selection(
@@ -554,6 +635,12 @@ mod tests {
                 chicken: 0,
                 luffy: 0,
                 zoro: 0,
+                sanji: 0,
+                tomoe: 0,
+                law: 0,
+                messi: 0,
+                cristiano: 0,
+                leclerc: 0,
             },
         );
         assert_eq!(same, SelectionDiff::default());
@@ -567,10 +654,16 @@ mod tests {
                 chicken: 0,
                 luffy: 0,
                 zoro: 0,
+                sanji: 0,
+                tomoe: 0,
+                law: 0,
+                messi: 0,
+                cristiano: 0,
+                leclerc: 0,
             },
         );
-        assert_eq!(all_gone.remove, [2, 3, 0, 0, 0, 0, 0]);
-        assert_eq!(all_gone.spawn, [0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(all_gone.remove, [2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(all_gone.spawn, [0; 13]);
     }
 
     #[test]
@@ -590,7 +683,91 @@ mod tests {
             chicken: 0,
             luffy: 0,
             zoro: 0,
+            sanji: 0,
+            tomoe: 0,
+            law: 0,
+            messi: 0,
+            cristiano: 0,
+            leclerc: 0,
         };
         assert_eq!(removal_indices(&current, &desired), vec![2, 3, 4]);
+    }
+
+    #[test]
+    fn old_config_with_seven_keys_keeps_loading_and_new_characters_default_to_zero() {
+        let temp = TempDir::new("old7keys");
+        fs::write(
+            temp.path().join(CONFIG_FILE_NAME),
+            r#"{"cat":2,"dog":1,"cow":0,"horse":0,"chicken":0,"luffy":1,"zoro":0}"#,
+        )
+        .unwrap();
+        let loaded = load_from_dir(temp.path());
+        assert_eq!(loaded.count(Species::Cat), 2);
+        assert_eq!(loaded.count(Species::Dog), 1);
+        assert_eq!(loaded.count(Species::Luffy), 1);
+        for species in [
+            Species::Sanji,
+            Species::Tomoe,
+            Species::Law,
+            Species::Messi,
+            Species::Cristiano,
+            Species::Leclerc,
+        ] {
+            assert_eq!(loaded.count(species), 0, "{species:?} defaults to zero");
+        }
+        assert_eq!(loaded.total(), 4);
+    }
+
+    #[test]
+    fn six_new_character_keys_round_trip_through_json() {
+        let temp = TempDir::new("new6keys");
+        let mut selection = Selection::default();
+        assert!(selection.remove(Species::Cat));
+        for (species, count) in [
+            (Species::Sanji, 1),
+            (Species::Tomoe, 2),
+            (Species::Law, 1),
+            (Species::Messi, 1),
+            (Species::Cristiano, 2),
+            (Species::Leclerc, 3),
+        ] {
+            for _ in 0..count {
+                assert!(selection.add(species));
+            }
+        }
+        assert_eq!(selection.total(), 10);
+        save_to_dir(temp.path(), &selection).unwrap();
+        let text = fs::read_to_string(temp.path().join(CONFIG_FILE_NAME)).unwrap();
+        for key in ["sanji", "tomoe", "law", "messi", "cristiano", "leclerc"] {
+            assert!(
+                text.contains(&format!("\"{key}\":")),
+                "json missing {key}: {text}"
+            );
+        }
+        let loaded = load_from_dir(temp.path());
+        assert_eq!(loaded, selection);
+        assert_eq!(loaded.count(Species::Leclerc), 3);
+        assert_eq!(loaded.count(Species::Cristiano), 2);
+    }
+
+    #[test]
+    fn diff_and_removal_indices_cover_new_characters() {
+        let current = vec![
+            Species::Cat,
+            Species::Leclerc,
+            Species::Leclerc,
+            Species::Sanji,
+        ];
+        let mut desired = Selection::default();
+        assert!(desired.remove(Species::Cat));
+        assert!(desired.add(Species::Sanji));
+        assert!(desired.add(Species::Cristiano));
+        assert!(desired.add(Species::Cristiano));
+        let diff = diff_selection(&current, &desired);
+        assert_eq!(diff.remove[Species::Leclerc.index()], 2);
+        assert_eq!(diff.remove[Species::Cat.index()], 1);
+        assert_eq!(diff.spawn[Species::Cristiano.index()], 2);
+        assert_eq!(diff.spawn[Species::Sanji.index()], 0);
+        assert_eq!(removal_indices(&current, &desired), vec![0, 1, 2]);
     }
 }

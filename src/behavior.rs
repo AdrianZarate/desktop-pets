@@ -22,11 +22,39 @@ pub enum BehaviorState {
     Graze,
     /// Chicken replacement for Sleep: pecking corn kernels off the ground.
     PeckCorn,
+    /// Sanji: flaming spinning kick.
+    DiableJambe,
+    /// Sanji: frying pan with flames and a food flip.
+    Cooking,
+    /// Sanji: heart eyes, noodle dance and floating hearts.
+    LoveStruck,
+    /// Tomoe: blue-violet kitsunebi orbiting his hand.
+    FoxFire,
+    /// Tomoe: sweeping the shrine with a broom and leaves.
+    SweepShrine,
+    /// Tomoe: turns his head away with a "¡Hmph!" bubble.
+    Pout,
+    /// Law: translucent blue dome expanding around him with a "ROOM" bubble.
+    Room,
+    /// Law: blue flash, vanishes and reappears a short distance along the floor.
+    Shambles,
+    /// Law: leaning on his nodachi Kikoku.
+    LeanOnSword,
+    /// Messi and Cristiano: kicks the ball (Messi's ball flies off and returns).
+    Shot,
+    /// Messi, Cristiano and Leclerc: arms up celebration.
+    Celebrate,
+    /// Cristiano: legs apart, deep breath before the free kick.
+    FreeKickStance,
+    /// Cristiano: jump with spin, lands arms out with a "¡SIUUU!" bubble.
+    Siuuu,
+    /// Leclerc: driving the red F1 car rightwards, faster than walking.
+    Drive,
 }
 
 impl BehaviorState {
     /// Every state defined by the app (superset of any single species set).
-    pub const ALL: [BehaviorState; 17] = [
+    pub const ALL: [BehaviorState; 31] = [
         BehaviorState::Idle,
         BehaviorState::Walk,
         BehaviorState::Sit,
@@ -44,6 +72,20 @@ impl BehaviorState {
         BehaviorState::Bark,
         BehaviorState::Graze,
         BehaviorState::PeckCorn,
+        BehaviorState::DiableJambe,
+        BehaviorState::Cooking,
+        BehaviorState::LoveStruck,
+        BehaviorState::FoxFire,
+        BehaviorState::SweepShrine,
+        BehaviorState::Pout,
+        BehaviorState::Room,
+        BehaviorState::Shambles,
+        BehaviorState::LeanOnSword,
+        BehaviorState::Shot,
+        BehaviorState::Celebrate,
+        BehaviorState::FreeKickStance,
+        BehaviorState::Siuuu,
+        BehaviorState::Drive,
     ];
 
     /// The cat is the only animal that still sleeps.
@@ -114,6 +156,64 @@ impl BehaviorState {
         BehaviorState::Falling,
     ];
 
+    pub const SANJI_STATES: [BehaviorState; 7] = [
+        BehaviorState::Idle,
+        BehaviorState::Walk,
+        BehaviorState::DiableJambe,
+        BehaviorState::Cooking,
+        BehaviorState::LoveStruck,
+        BehaviorState::Dragged,
+        BehaviorState::Falling,
+    ];
+
+    pub const TOMOE_STATES: [BehaviorState; 7] = [
+        BehaviorState::Idle,
+        BehaviorState::Walk,
+        BehaviorState::FoxFire,
+        BehaviorState::SweepShrine,
+        BehaviorState::Pout,
+        BehaviorState::Dragged,
+        BehaviorState::Falling,
+    ];
+
+    pub const LAW_STATES: [BehaviorState; 7] = [
+        BehaviorState::Idle,
+        BehaviorState::Walk,
+        BehaviorState::Room,
+        BehaviorState::Shambles,
+        BehaviorState::LeanOnSword,
+        BehaviorState::Dragged,
+        BehaviorState::Falling,
+    ];
+
+    pub const MESSI_STATES: [BehaviorState; 6] = [
+        BehaviorState::Idle,
+        BehaviorState::Walk,
+        BehaviorState::Shot,
+        BehaviorState::Celebrate,
+        BehaviorState::Dragged,
+        BehaviorState::Falling,
+    ];
+
+    pub const CRISTIANO_STATES: [BehaviorState; 7] = [
+        BehaviorState::Idle,
+        BehaviorState::Walk,
+        BehaviorState::FreeKickStance,
+        BehaviorState::Shot,
+        BehaviorState::Siuuu,
+        BehaviorState::Dragged,
+        BehaviorState::Falling,
+    ];
+
+    pub const LECLERC_STATES: [BehaviorState; 6] = [
+        BehaviorState::Idle,
+        BehaviorState::Walk,
+        BehaviorState::Drive,
+        BehaviorState::Celebrate,
+        BehaviorState::Dragged,
+        BehaviorState::Falling,
+    ];
+
     pub fn index(self) -> usize {
         match self {
             BehaviorState::Idle => 0,
@@ -133,6 +233,20 @@ impl BehaviorState {
             BehaviorState::Bark => 14,
             BehaviorState::Graze => 15,
             BehaviorState::PeckCorn => 16,
+            BehaviorState::DiableJambe => 17,
+            BehaviorState::Cooking => 18,
+            BehaviorState::LoveStruck => 19,
+            BehaviorState::FoxFire => 20,
+            BehaviorState::SweepShrine => 21,
+            BehaviorState::Pout => 22,
+            BehaviorState::Room => 23,
+            BehaviorState::Shambles => 24,
+            BehaviorState::LeanOnSword => 25,
+            BehaviorState::Shot => 26,
+            BehaviorState::Celebrate => 27,
+            BehaviorState::FreeKickStance => 28,
+            BehaviorState::Siuuu => 29,
+            BehaviorState::Drive => 30,
         }
     }
 
@@ -157,6 +271,22 @@ impl BehaviorState {
             // duration range: the transition table stays identical to the
             // cat's with Sleep swapped for the species action.
             BehaviorState::Bark | BehaviorState::Graze | BehaviorState::PeckCorn => (120, 300),
+            BehaviorState::DiableJambe => (56, 72),
+            BehaviorState::Cooking => (70, 110),
+            BehaviorState::LoveStruck => (56, 72),
+            BehaviorState::FoxFire => (56, 72),
+            BehaviorState::SweepShrine => (70, 110),
+            BehaviorState::Pout => (48, 64),
+            BehaviorState::Room => (56, 72),
+            // Long enough for the vanish frames and the reappear relocation.
+            BehaviorState::Shambles => (40, 56),
+            BehaviorState::LeanOnSword => (70, 110),
+            BehaviorState::Shot => (56, 72),
+            BehaviorState::Celebrate => (56, 72),
+            // Short wind-up: FreeKickStance always leads into Shot.
+            BehaviorState::FreeKickStance => (32, 40),
+            BehaviorState::Siuuu => (56, 72),
+            BehaviorState::Drive => (60, 150),
         }
     }
 }
@@ -167,6 +297,16 @@ pub fn duration_range_for(species: Species, state: BehaviorState) -> (u32, u32) 
     match (species, state) {
         (Species::Luffy | Species::Zoro, BehaviorState::Idle) => (70, 120),
         (Species::Luffy | Species::Zoro, BehaviorState::Walk) => (60, 150),
+        (
+            Species::Sanji | Species::Tomoe | Species::Law | Species::Messi | Species::Cristiano,
+            BehaviorState::Idle,
+        ) => (50, 90),
+        (
+            Species::Sanji | Species::Tomoe | Species::Law | Species::Messi | Species::Cristiano,
+            BehaviorState::Walk,
+        ) => (60, 140),
+        (Species::Leclerc, BehaviorState::Idle) => (50, 90),
+        (Species::Leclerc, BehaviorState::Walk) => (60, 140),
         _ => state.duration_range(),
     }
 }
@@ -251,6 +391,19 @@ impl Behavior {
         self.ticks_left = pick_duration(self.species, BehaviorState::Idle, &mut self.rng);
     }
 
+    /// Forces a state change with a fresh duration, used by direction-driven
+    /// rules (Leclerc switches between Walk and Drive).
+    pub fn force_state(&mut self, next: BehaviorState) {
+        self.state = next;
+        self.ticks_left = pick_duration(self.species, next, &mut self.rng);
+    }
+
+    /// Draws a deterministic random number from the behavior's own generator,
+    /// used by pet-level rules (Law's Shambles relocation).
+    pub fn random_u64(&mut self) -> u64 {
+        self.rng.next_u64()
+    }
+
     pub fn tick(&mut self) -> Option<BehaviorState> {
         // Dragged and Falling are driven by mouse/gravity input, not by time.
         if matches!(self.state, BehaviorState::Dragged | BehaviorState::Falling) {
@@ -332,6 +485,70 @@ fn transition_table(species: Species, from: BehaviorState) -> &'static [(Behavio
             Lost => &[(Walk, 100)],
             Meditate => &[(Idle, 70), (DrinkSake, 30)],
             DrinkSake => &[(Idle, 60), (Walk, 40)],
+            Dragged | Falling => &[(Idle, 100)],
+            _ => &[(Idle, 100)],
+        },
+        Species::Sanji => match from {
+            Idle => &[
+                (Walk, 38),
+                (DiableJambe, 22),
+                (Cooking, 20),
+                (LoveStruck, 20),
+            ],
+            Walk => &[
+                (Idle, 50),
+                (DiableJambe, 22),
+                (Cooking, 16),
+                (LoveStruck, 12),
+            ],
+            DiableJambe => &[(Idle, 55), (Walk, 45)],
+            Cooking => &[(Idle, 55), (LoveStruck, 45)],
+            LoveStruck => &[(Idle, 60), (Cooking, 40)],
+            Dragged | Falling => &[(Idle, 100)],
+            _ => &[(Idle, 100)],
+        },
+        Species::Tomoe => match from {
+            Idle => &[(Walk, 40), (FoxFire, 22), (SweepShrine, 20), (Pout, 18)],
+            Walk => &[(Idle, 52), (FoxFire, 22), (SweepShrine, 14), (Pout, 12)],
+            FoxFire => &[(Idle, 58), (Pout, 42)],
+            SweepShrine => &[(Idle, 60), (Walk, 40)],
+            Pout => &[(Idle, 50), (Walk, 50)],
+            Dragged | Falling => &[(Idle, 100)],
+            _ => &[(Idle, 100)],
+        },
+        Species::Law => match from {
+            Idle => &[(Walk, 38), (Room, 22), (Shambles, 22), (LeanOnSword, 18)],
+            Walk => &[(Idle, 45), (Room, 18), (Shambles, 37)],
+            Room => &[(Idle, 45), (Shambles, 40), (LeanOnSword, 15)],
+            Shambles => &[(Idle, 55), (Room, 45)],
+            LeanOnSword => &[(Idle, 60), (Walk, 40)],
+            Dragged | Falling => &[(Idle, 100)],
+            _ => &[(Idle, 100)],
+        },
+        Species::Messi => match from {
+            Idle => &[(Walk, 40), (Shot, 40), (Celebrate, 20)],
+            Walk => &[(Idle, 45), (Shot, 40), (Celebrate, 15)],
+            Shot => &[(Idle, 30), (Celebrate, 45), (Walk, 25)],
+            Celebrate => &[(Idle, 60), (Walk, 40)],
+            Dragged | Falling => &[(Idle, 100)],
+            _ => &[(Idle, 100)],
+        },
+        Species::Cristiano => match from {
+            Idle => &[(Walk, 30), (FreeKickStance, 40), (Siuuu, 30)],
+            Walk => &[(Idle, 45), (FreeKickStance, 35), (Siuuu, 20)],
+            // The stance always leads into the shot.
+            FreeKickStance => &[(Shot, 100)],
+            Shot => &[(Idle, 40), (Siuuu, 40), (FreeKickStance, 20)],
+            Siuuu => &[(Idle, 60), (Walk, 40)],
+            Dragged | Falling => &[(Idle, 100)],
+            _ => &[(Idle, 100)],
+        },
+        Species::Leclerc => match from {
+            Idle => &[(Walk, 35), (Drive, 35), (Celebrate, 30)],
+            Walk => &[(Idle, 45), (Celebrate, 55)],
+            Drive => &[(Idle, 100)],
+            // Celebrate only follows walking left or idling.
+            Celebrate => &[(Idle, 70), (Walk, 30)],
             Dragged | Falling => &[(Idle, 100)],
             _ => &[(Idle, 100)],
         },
@@ -734,6 +951,149 @@ mod tests {
             .states()
             .contains(&BehaviorState::SwordTraining));
         assert!(!Species::Zoro.states().contains(&BehaviorState::EatMeat));
+    }
+
+    fn new_character_species() -> [Species; 6] {
+        [
+            Species::Sanji,
+            Species::Tomoe,
+            Species::Law,
+            Species::Messi,
+            Species::Cristiano,
+            Species::Leclerc,
+        ]
+    }
+
+    #[test]
+    fn new_characters_never_sit_or_sleep_and_respect_durations() {
+        for species in new_character_species() {
+            let allowed = species.states();
+            for seed in 1..=40u64 {
+                let mut behavior = Behavior::new(species, seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+                let mut previous = behavior.state();
+                let mut elapsed = 0u32;
+                for step in 0..20_000 {
+                    elapsed += 1;
+                    if let Some(next) = behavior.tick() {
+                        assert!(allowed.contains(&next), "{species:?} -> {next:?}");
+                        assert!(
+                            !matches!(next, BehaviorState::Sit | BehaviorState::Sleep),
+                            "{species:?} seed {seed} step {step} entered {next:?}"
+                        );
+                        let (min, max) = duration_range_for(species, previous);
+                        assert!(
+                            (min..=max).contains(&elapsed),
+                            "{species:?} {previous:?} lasted {elapsed}, expected {min}..={max}"
+                        );
+                        let (next_min, next_max) = duration_range_for(species, next);
+                        assert!(
+                            (next_min..=next_max).contains(&behavior.ticks_remaining()),
+                            "{species:?} {next:?} duration {} not in {next_min}..={next_max}",
+                            behavior.ticks_remaining()
+                        );
+                        previous = next;
+                        elapsed = 0;
+                    }
+                    let state = behavior.state();
+                    assert!(allowed.contains(&state), "{species:?} in {state:?}");
+                    assert!(!matches!(state, BehaviorState::Sit | BehaviorState::Sleep));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn new_characters_reach_every_state_frequently() {
+        for species in new_character_species() {
+            let mut counts = vec![0u64; BehaviorState::ALL.len()];
+            let mut total = 0u64;
+            for seed in 1..=40u64 {
+                let mut behavior = Behavior::new(species, seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+                for _ in 0..20_000 {
+                    behavior.tick();
+                    counts[behavior.state().index()] += 1;
+                    total += 1;
+                }
+            }
+            for state in species.states() {
+                if matches!(state, BehaviorState::Dragged | BehaviorState::Falling) {
+                    assert_eq!(counts[state.index()], 0, "{species:?} {state:?}");
+                    continue;
+                }
+                let share = counts[state.index()] as f64 / total as f64;
+                assert!(
+                    share >= 0.05,
+                    "{species:?} {state:?} is too rare to be noticed: share {share:.3} ({counts:?})"
+                );
+            }
+            let action_share: f64 = species
+                .states()
+                .iter()
+                .filter(|state| {
+                    !matches!(
+                        state,
+                        BehaviorState::Idle
+                            | BehaviorState::Walk
+                            | BehaviorState::Dragged
+                            | BehaviorState::Falling
+                    )
+                })
+                .map(|state| counts[state.index()] as f64)
+                .sum::<f64>()
+                / total as f64;
+            assert!(
+                action_share >= 0.25,
+                "{species:?} characteristic actions must be frequent: share {action_share:.3}"
+            );
+        }
+    }
+
+    #[test]
+    fn cristiano_free_kick_stance_is_always_followed_by_shot() {
+        let mut saw_stance = false;
+        for seed in 1..=20u64 {
+            let mut behavior = Behavior::new(Species::Cristiano, seed * 104_729);
+            let mut previous = behavior.state();
+            for _ in 0..30_000 {
+                if let Some(next) = behavior.tick() {
+                    if previous == BehaviorState::FreeKickStance {
+                        assert_eq!(next, BehaviorState::Shot, "stance must lead to Shot");
+                        saw_stance = true;
+                    }
+                    previous = next;
+                }
+            }
+        }
+        assert!(saw_stance, "Cristiano must take free-kick stances");
+    }
+
+    #[test]
+    fn leclerc_celebrates_only_after_idle_or_walk() {
+        let mut saw_celebrate = false;
+        for seed in 1..=20u64 {
+            let mut behavior = Behavior::new(Species::Leclerc, seed * 104_729);
+            let mut previous = behavior.state();
+            for _ in 0..30_000 {
+                if let Some(next) = behavior.tick() {
+                    if next == BehaviorState::Celebrate {
+                        assert!(
+                            matches!(previous, BehaviorState::Idle | BehaviorState::Walk),
+                            "Celebrate came from {previous:?}"
+                        );
+                        saw_celebrate = true;
+                    }
+                    previous = next;
+                }
+            }
+        }
+        assert!(saw_celebrate, "Leclerc must celebrate");
+    }
+
+    #[test]
+    fn law_shambles_lasts_long_enough_for_the_reappear_frame() {
+        let (min, max) = duration_range_for(Species::Law, BehaviorState::Shambles);
+        assert!(min >= 40, "Shambles must allow vanish and reappear: {min}");
+        assert!(max >= min);
     }
 
     #[test]

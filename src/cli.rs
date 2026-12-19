@@ -12,17 +12,19 @@ Opciones:
                Sin --count ni --pet, restaura tu selección guardada y abre el
                selector de mascotas.
   --pet LISTA  Especies a mostrar separadas por coma: gato, perro, vaca,
-               caballo, pollo, luffy, zoro (también se aceptan cat, dog, cow,
-               horse, chicken; sin distinguir mayúsculas; se permiten
-               repetidas). No abre el selector ni modifica la selección
-               guardada.
+               caballo, pollo, luffy, zoro, sanji, tomoe, law, messi,
+               cristiano (alias ronaldo), leclerc (también se aceptan cat,
+               dog, cow, horse, chicken; sin distinguir mayúsculas; se
+               permiten repetidas). No abre el selector ni modifica la
+               selección guardada.
   --selector   Abre directamente la ventana para elegir mascotas
   --autostart  (interno) Inicia con Windows: restaura tu selección guardada
                sin abrir el selector
   --help       Muestra esta ayuda y sale
 ";
 
-const SPECIES_HELP: &str = "gato, perro, vaca, caballo, pollo, luffy, zoro";
+const SPECIES_HELP: &str =
+    "gato, perro, vaca, caballo, pollo, luffy, zoro, sanji, tomoe, law, messi, cristiano, leclerc";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum CliAction {
@@ -226,38 +228,66 @@ mod tests {
     }
 
     #[test]
+    fn parses_six_new_characters_and_the_ronaldo_alias() {
+        let action = parse(&[
+            "--pet",
+            "Sanji,TOMOE,law,Messi,CRISTIANO,ronaldo,Leclerc,Ronaldo",
+        ])
+        .expect("new characters must parse");
+        let CliAction::Run {
+            pets: Some(pets), ..
+        } = action
+        else {
+            panic!("expected --pet run action");
+        };
+        let keywords: Vec<&str> = pets.iter().map(|species| species.keyword()).collect();
+        assert_eq!(
+            keywords,
+            vec![
+                "sanji",
+                "tomoe",
+                "law",
+                "messi",
+                "cristiano",
+                "cristiano",
+                "leclerc",
+                "cristiano"
+            ]
+        );
+        assert_eq!(pets[4], Species::Cristiano);
+    }
+
+    #[test]
     fn rejects_unknown_species_with_exact_message() {
+        let valid = "gato, perro, vaca, caballo, pollo, luffy, zoro, sanji, tomoe, law, messi, cristiano, leclerc";
         assert_eq!(
             parse(&["--pet", "unicorn"]),
-            Err(
-                "error: especie desconocida 'unicorn': las especies válidas son gato, perro, vaca, caballo, pollo, luffy, zoro"
-                    .to_string()
-            )
+            Err(format!(
+                "error: especie desconocida 'unicorn': las especies válidas son {valid}"
+            ))
         );
         assert_eq!(
             parse(&["--pet", "gato,dragon"]),
-            Err(
-                "error: especie desconocida 'dragon': las especies válidas son gato, perro, vaca, caballo, pollo, luffy, zoro"
-                    .to_string()
-            )
+            Err(format!(
+                "error: especie desconocida 'dragon': las especies válidas son {valid}"
+            ))
         );
     }
 
     #[test]
     fn rejects_empty_or_malformed_pet_list() {
+        let valid = "gato, perro, vaca, caballo, pollo, luffy, zoro, sanji, tomoe, law, messi, cristiano, leclerc";
         assert_eq!(
             parse(&["--pet", ""]),
-            Err(
-                "error: valor inválido para --pet '': se esperaba una lista de especies separadas por coma (gato, perro, vaca, caballo, pollo, luffy, zoro)"
-                    .to_string()
-            )
+            Err(format!(
+                "error: valor inválido para --pet '': se esperaba una lista de especies separadas por coma ({valid})"
+            ))
         );
         assert_eq!(
             parse(&["--pet", "gato,"]),
-            Err(
-                "error: valor inválido para --pet 'gato,': se esperaba una lista de especies separadas por coma (gato, perro, vaca, caballo, pollo, luffy, zoro)"
-                    .to_string()
-            )
+            Err(format!(
+                "error: valor inválido para --pet 'gato,': se esperaba una lista de especies separadas por coma ({valid})"
+            ))
         );
     }
 
@@ -339,9 +369,27 @@ mod tests {
         assert!(USAGE.contains("--selector"));
         assert!(USAGE.contains("--autostart"));
         assert!(USAGE.contains("interno"));
-        for name in ["gato", "perro", "vaca", "caballo", "pollo", "luffy", "zoro"] {
+        for name in [
+            "gato",
+            "perro",
+            "vaca",
+            "caballo",
+            "pollo",
+            "luffy",
+            "zoro",
+            "sanji",
+            "tomoe",
+            "law",
+            "messi",
+            "cristiano",
+            "leclerc",
+        ] {
             assert!(USAGE.contains(name), "usage must list {name}");
         }
+        assert!(
+            USAGE.contains("ronaldo"),
+            "usage must document the ronaldo alias"
+        );
     }
 
     #[test]

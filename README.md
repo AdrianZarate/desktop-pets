@@ -18,6 +18,7 @@ la bandeja del sistema para controlar la app.
 cargo run --release
 cargo run --release -- --count 3
 cargo run --release -- --pet gato,perro,vaca,caballo,pollo,luffy,zoro
+cargo run --release -- --pet sanji,tomoe,law,messi,cristiano,leclerc
 cargo run --release -- --help
 ```
 
@@ -28,7 +29,8 @@ Opciones:
 - `--count N` — muestra N mascotas (1–32) con especies elegidas al azar; usa
   una cantidad fija, no abre el selector y no pisa la selección guardada
 - `--pet LISTA` — muestra exactamente las especies indicadas, separadas por
-  coma: `gato`, `perro`, `vaca`, `caballo`, `pollo`, `luffy`, `zoro` (también
+  coma: `gato`, `perro`, `vaca`, `caballo`, `pollo`, `luffy`, `zoro`, `sanji`,
+  `tomoe`, `law`, `messi`, `cristiano` (alias `ronaldo`) y `leclerc` (también
   se aceptan los alias en inglés `cat`, `dog`, `cow`, `horse`, `chicken`). No
   distingue mayúsculas y permite repetidas, por ejemplo
   `--pet gato,gato,pollo` o `--pet luffy,zoro`. No abre el selector ni modifica
@@ -42,11 +44,12 @@ Opciones:
 - `--help` — muestra la ayuda y sale
 
 Especies disponibles: **Gato**, **Perro**, **Vaca**, **Caballo**, **Pollo**,
-**Luffy** y **Zoro**. Todas tienen arte pixel art propio y animaciones para
-reposo, caminata, ser arrastradas y caer. Los animales (Gato, Perro, Vaca,
-Caballo y Pollo) se dibujan en 32×32 píxeles lógicos escalados ×3 y además se
-sientan; solo el gato duerme (con la “z”), mientras que el perro ladra, la vaca
-y el caballo comen pasto y el pollo picotea maíz.
+**Luffy**, **Zoro**, **Sanji**, **Tomoe**, **Law**, **Messi**, **Cristiano** y
+**Leclerc**. Todas tienen arte pixel art propio y animaciones para reposo,
+caminata, ser arrastradas y caer. Los animales (Gato, Perro, Vaca, Caballo y
+Pollo) se dibujan en 32×32 píxeles lógicos escalados ×3 y además se sientan;
+solo el gato duerme (con la “z”), mientras que el perro ladra, la vaca y el
+caballo comen pasto y el pollo picotea maíz.
 
 Luffy y Zoro son fan art chibi de One Piece, también dibujado por código pero
 con más resolución y proporciones más naturales: 64×64 píxeles lógicos
@@ -60,6 +63,62 @@ cerrado de Zoro, sus aros en la oreja izquierda y la cicatriz de Luffy) quedan
 siempre del mismo lado del cuerpo: no se intercambian cuando el personaje mira
 hacia la izquierda, y las katanas de Zoro van bien pegadas a la cadera y al
 haramaki con las vainas junto a la pierna en todos sus estados.
+
+Los otros seis personajes (Sanji, Tomoe, Law, Messi, Cristiano y Leclerc)
+comparten ese mismo estilo chibi de 64×64 píxeles lógicos escalados ×2 y tampoco
+se sientan ni se duermen: cada uno tiene sus propios comportamientos
+característicos, se puede arrastrar y cae con gravedad como el resto.
+
+**Sanji** (`--pet sanji`)
+
+- Reposo fumando con volutas de humo.
+- Caminata con las manos en los bolsillos.
+- Diable Jambe: patada giratoria en llamas.
+- Cocina: sartén con llamas y la comida saltando.
+- Enamorado: ojos de corazón, baile y corazones flotando.
+
+**Tomoe** (`--pet tomoe`)
+
+- Reposo con los brazos en las mangas y la cola de zorro moviéndose.
+- Caminata.
+- Fox Fire: fuegos fatuos azul-violeta orbitando su mano.
+- Barre el santuario con una escoba y hojas en el piso.
+- Pout: gira la cabeza hacia otro lado con un globo de “¡Hmph!”.
+
+**Law** (`--pet law`)
+
+- Reposo con la espada Kikoku apoyada en el hombro.
+- Caminata con la espada al hombro.
+- Room: cúpula azul translúcida que se expande a su alrededor con un globo de “ROOM”.
+- Shambles: destello azul, desaparece y reaparece un trecho más allá sobre el
+  mismo piso, siempre en un lugar válido del escritorio.
+- Se apoya en la espada.
+
+**Messi** (`--pet messi`)
+
+- Reposo haciendo jueguito con la pelota.
+- Caminata gambeteando.
+- Tiro: patea la pelota, que sale volando y vuelve.
+- Festejo con los dos índices apuntando al cielo.
+
+**Cristiano** (`--pet cristiano`, alias `ronaldo`)
+
+- Reposo picando la pelota.
+- Caminata con amagues.
+- Postura de tiro libre (piernas separadas, respiro profundo) seguida siempre
+  del tiro.
+- “¡SIUUU!”: salto con giro y caída con los brazos abiertos y el globo de
+  “¡SIUUU!”.
+
+**Leclerc** (`--pet leclerc`)
+
+- Reposo con el casco bajo el brazo saludando.
+- Cuando avanza hacia la derecha conduce su auto de Fórmula 1 rojo, con
+  fotogramas más anchos y el doble y medio de velocidad que caminando; cuando
+  avanza hacia la izquierda camina (y celebra con puño, trofeo y champán).
+- Celebra solamente después de haber caminado hacia la izquierda o de estar en
+  reposo; al cambiar de dirección en el borde de la pantalla, el auto se
+  convierte en caminata y viceversa.
 
 ## Ícono de la aplicación
 
@@ -82,9 +141,10 @@ extra de compilación.
 
 El selector se abre al iniciar cuando la app no recibe argumentos de línea de
 comandos, y desde **Elegir mascotas…** en el menú de la bandeja. Es una ventana
-fija y compacta titulada "Mascota virtual — Elegí tus mascotas" con una grilla
-de tarjetas (4 arriba y 3 abajo) para Gato, Perro, Vaca, Caballo, Pollo, Luffy
-y Zoro. Cada
+fija titulada "Mascota virtual — Elegí tus mascotas" con una grilla de 13
+tarjetas sin barra de desplazamiento, en tres filas (5 arriba con los animales
+y 4 + 4 abajo con los personajes) para Gato, Perro, Vaca, Caballo, Pollo,
+Luffy, Zoro, Sanji, Tomoe, Law, Messi, Cristiano y Leclerc. Cada
 tarjeta muestra una vista previa animada grande, el nombre de la especie y un
 control `−` / cantidad / `+`. Cada especie admite entre 0 y 10 mascotas y el
 total está limitado a 32.
@@ -130,8 +190,9 @@ reemplaza el directorio de configuración.
 
 ## Comportamientos de Luffy y Zoro
 
-Luffy y Zoro nunca se sientan ni se duermen como los animales: cada uno tiene
-su propio conjunto de comportamientos característicos, también elegidos al azar.
+Luffy y Zoro nunca se sientan ni se duermen como los animales (igual que Sanji,
+Tomoe, Law, Messi, Cristiano y Leclerc): cada uno tiene su propio conjunto de
+comportamientos característicos, también elegidos al azar.
 
 **Luffy**
 

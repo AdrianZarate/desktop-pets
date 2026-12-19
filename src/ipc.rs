@@ -258,6 +258,12 @@ mod tests {
                 chicken: 1,
                 luffy: 0,
                 zoro: 0,
+                sanji: 0,
+                tomoe: 0,
+                law: 0,
+                messi: 0,
+                cristiano: 0,
+                leclerc: 0,
             },
         };
         let bytes = encode_message(&message);
@@ -279,6 +285,34 @@ mod tests {
         let json = std::str::from_utf8(&bytes).unwrap();
         assert!(json.contains("\"luffy\":2"), "json: {json}");
         assert!(json.contains("\"zoro\":1"), "json: {json}");
+        assert_eq!(decode_message(&bytes), Some(message));
+    }
+
+    #[test]
+    fn apply_message_round_trips_six_new_character_counts() {
+        let mut selection = Selection::default();
+        assert!(selection.remove(Species::Cat));
+        for (species, count) in [
+            (Species::Sanji, 1),
+            (Species::Tomoe, 2),
+            (Species::Law, 1),
+            (Species::Messi, 1),
+            (Species::Cristiano, 2),
+            (Species::Leclerc, 3),
+        ] {
+            for _ in 0..count {
+                assert!(selection.add(species));
+            }
+        }
+        let message = BridgeMessage::Apply { selection };
+        let bytes = encode_message(&message);
+        let json = std::str::from_utf8(&bytes).unwrap();
+        for key in ["sanji", "tomoe", "law", "messi", "cristiano", "leclerc"] {
+            assert!(
+                json.contains(&format!("\"{key}\":")),
+                "json missing {key}: {json}"
+            );
+        }
         assert_eq!(decode_message(&bytes), Some(message));
     }
 
