@@ -123,6 +123,10 @@ fn sit(blink: bool) -> Sprite {
     canvas.set(19, 27, LEG_DARK);
     canvas.fill_rect(12, 27, 15, 27, LEG);
     canvas.set(13, 27, LEG_DARK);
+    // Short neck: body-coloured pixels that rise out of the body and overlap
+    // it, so the head drawn on top stays joined with no outline seam.
+    canvas.fill_ellipse(19, 19, 3, 4, BODY);
+    canvas.fill_ellipse(18, 20, 2, 2, BODY_LIGHT);
     draw_head(&mut canvas, 20, 12, blink);
     finish(canvas)
 }

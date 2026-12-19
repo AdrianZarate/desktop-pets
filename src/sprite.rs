@@ -926,7 +926,7 @@ mod tests {
             (
                 Species::Chicken,
                 BehaviorState::Sit,
-                &[0xd0763070c125cf42, 0xcf79bd68a492ef1d],
+                &[0xd8b70cea39662471, 0x09ba559b0344d85a],
             ),
             (
                 Species::Chicken,
@@ -1479,6 +1479,58 @@ mod tests {
                     checked >= 20,
                     "Zoro {state:?} frame {index} needs visible sword pixels, got {checked}"
                 );
+            }
+        }
+    }
+
+    /// S17: in the chicken Sit frames the head sits joined to the body by a
+    /// short neck of body-coloured pixels, so the whole silhouette stays a
+    /// single non-outline component (no dark outline seam between head and
+    /// body).
+    #[test]
+    fn chicken_sit_head_is_connected_to_the_body_without_an_outline_seam() {
+        let frames = frames_for(Species::Chicken, BehaviorState::Sit);
+        assert_eq!(frames.len(), 2);
+        for (index, frame) in frames.iter().enumerate() {
+            let width = frame.width();
+            let height = frame.height();
+            let solid = |x: u32, y: u32| {
+                let pixel = frame.pixel(x, y);
+                pixel.a != 0 && pixel != OUTLINE
+            };
+            // The topmost solid pixel of the sprite belongs to the comb, so
+            // flooding from it reaches the head first.
+            let (start_x, start_y) = (0..height)
+                .find_map(|y| (0..width).find(|&x| solid(x, y)).map(|x| (x, y)))
+                .expect("chicken Sit frame needs opaque pixels");
+            let mut seen = vec![false; (width * height) as usize];
+            seen[(start_y * width + start_x) as usize] = true;
+            let mut stack = vec![(start_x, start_y)];
+            while let Some((x, y)) = stack.pop() {
+                for (dx, dy) in [(1i32, 0i32), (-1, 0), (0, 1), (0, -1)] {
+                    let nx = x as i32 + dx;
+                    let ny = y as i32 + dy;
+                    if nx < 0 || ny < 0 || nx >= width as i32 || ny >= height as i32 {
+                        continue;
+                    }
+                    let (nx, ny) = (nx as u32, ny as u32);
+                    let slot = &mut seen[(ny * width + nx) as usize];
+                    if *slot || !solid(nx, ny) {
+                        continue;
+                    }
+                    *slot = true;
+                    stack.push((nx, ny));
+                }
+            }
+            for y in 0..height {
+                for x in 0..width {
+                    if solid(x, y) {
+                        assert!(
+                            seen[(y * width + x) as usize],
+                            "chicken Sit frame {index}: solid pixel at ({x},{y}) is not connected to the head"
+                        );
+                    }
+                }
             }
         }
     }
