@@ -202,7 +202,7 @@ característicos, se puede arrastrar y cae con gravedad como el resto.
   fotogramas más anchos y el doble y medio de velocidad que caminando; cuando
   avanza hacia la izquierda camina. Al cambiar de dirección en el borde de la
   pantalla, el auto se convierte en caminata y viceversa, y sus tramos de
-  caminata o manejo duran 8-20 s.
+  caminata o manejo duran hasta 20 s (normalmente entre 8 y 20 s).
 - Cada 25-40 s hace su gesto característico: celebra con puño, trofeo y
   champán, y después retoma la caminata o el manejo.
 
@@ -244,7 +244,7 @@ el momento (sin necesidad de tocar **Soltar mascotas**), se lee al abrir el
 selector y se vuelve a consultar periódicamente y al recuperar el foco para
 reflejar cambios hechos desde la bandeja. Si falla, se muestra un mensaje en el
 pie y la casilla conserva el estado real del registro. En el pie también se
-muestra discretamente la versión actual (por ejemplo `v0.2.0`). Si hay una
+muestra discretamente la versión actual (por ejemplo `v0.2.1`). Si hay una
 versión nueva disponible, arriba de las tarjetas aparece el aviso **Hay una
 nueva versión: vX.Y.Z** con el botón **Actualizar**: al hacer clic el selector
 le pide a la app principal que descargue, verifique y aplique la actualización
@@ -266,14 +266,16 @@ reemplaza el directorio de configuración.
   clics a las ventanas de abajo.
 - Soltá el mouse y la mascota cae con gravedad hasta el borde inferior del área
   de trabajo del monitor que tenga debajo.
-- Por su cuenta, todas las mascotas alternan caminatas largas (8-20 s) con
-  pausas cortas (2-5 s; reposo, o sentarse en los animales). Cada mascota
-  tiene su propio reloj y cada 25-40 s (al azar, alrededor de 30 s) hace un
-  gesto característico de 2-4 s y vuelve a caminar o descansar; los gestos
-  nunca empiezan fuera de ese momento. En los animales: el gato duerme, el
-  perro ladra con un globo de “¡Guau!”, la vaca y el caballo bajan la cabeza a
-  comer pasto y el pollo picotea granos de maíz. Los personajes eligen al azar
-  uno de sus movimientos propios cuando les toca el gesto.
+- Por su cuenta, todas las mascotas alternan caminatas largas (hasta 20 s,
+  normalmente entre 8 y 20 s) con pausas cortas (2-5 s; reposo, o sentarse en
+  los animales). Cada mascota tiene su propio reloj y cada 25-40 s (al azar,
+  alrededor de 30 s) hace un gesto característico de 2-4 s (los gestos
+  tranquilos, como la siesta del gato y la meditación de Zoro, duran más) y
+  vuelve a caminar o descansar; los gestos nunca empiezan fuera de ese momento.
+  En los animales: el gato duerme, el perro ladra con un globo de “¡Guau!”, la
+  vaca y el caballo bajan la cabeza a comer pasto y el pollo picotea granos de
+  maíz. Los personajes eligen al azar uno de sus movimientos propios cuando les
+  toca el gesto.
 - Podés arrastrar a tus mascotas con el mouse en cualquier momento.
 - Si cambiás la barra de tareas (mostrarla u ocultarla automáticamente, moverla
   o cambiar su tamaño), la resolución, el DPI o los monitores mientras la app
@@ -287,8 +289,9 @@ reemplaza el directorio de configuración.
 
 Luffy y Zoro nunca se sientan ni se duermen como los animales (igual que Sanji,
 Tomoe, Law, Messi, Cristiano y Leclerc): cada uno tiene su propio conjunto de
-comportamientos característicos, también elegidos al azar. Caminan 8-20 s,
-descansan 2-5 s y cada 25-40 s hacen uno de sus gestos.
+comportamientos característicos, también elegidos al azar. Caminan hasta
+20 s (normalmente entre 8 y 20 s), descansan 2-5 s y cada 25-40 s hacen uno
+de sus gestos.
 
 **Luffy**
 
