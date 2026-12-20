@@ -1,7 +1,7 @@
 //! Trafalgar Law (One Piece) chibi pixel art.
 //!
-//! Chibi Law: white fuzzy spotted hat, dark hair and goatee, heavy tired eyes
-//! with dark circles, yellow-black hoodie with the Heart Pirates smiley
+//! Chibi Law: white fuzzy spotted hat, dark hair and neat goatee, calm steel-grey
+//! eyes with lowered lids, yellow-black hoodie with the Heart Pirates smiley
 //! Jolly Roger on the chest, spotted jeans and the long nodachi Kikoku resting
 //! on his shoulder. `frames(state)` is the only public surface this module
 //! exposes.
@@ -65,8 +65,10 @@ const HILT_RED_LIGHT: Rgba = Rgba::new(232, 100, 88, 255);
 const GUARD: Rgba = Rgba::new(212, 176, 88, 255);
 const GUARD_DARK: Rgba = Rgba::new(150, 112, 52, 255);
 const EYE_WHITE: Rgba = Rgba::new(246, 243, 236, 255);
-const TIRED: Rgba = Rgba::new(184, 168, 190, 255);
-const TIRED_DARK: Rgba = Rgba::new(150, 134, 162, 255);
+const IRIS: Rgba = Rgba::new(94, 104, 122, 255);
+const IRIS_DARK: Rgba = Rgba::new(58, 66, 84, 255);
+const BROW: Rgba = Rgba::new(34, 30, 46, 255);
+const MOUTH_LINE: Rgba = Rgba::new(132, 74, 74, 255);
 const MOUTH_INSIDE: Rgba = Rgba::new(120, 54, 60, 255);
 const TEETH: Rgba = Rgba::new(255, 250, 240, 255);
 const BLUSH: Rgba = Rgba::new(234, 166, 148, 255);
@@ -93,7 +95,7 @@ const BASE_FEET_Y: i32 = 63;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Eyes {
-    Tired,
+    Calm,
     Blink,
     Wide,
     Annoyed,
@@ -319,84 +321,109 @@ fn draw_mouth(canvas: &mut Canvas, cx: i32, cy: i32, mouth: Mouth) {
     let my = cy + 6;
     match mouth {
         Mouth::Smirk => {
-            canvas.fill_rect(cx - 2, my, cx + 1, my, EYE);
-            canvas.set(cx + 2, my - 1, EYE);
+            // Quiet closed smirk: a short line whose corner lifts toward his left.
+            canvas.fill_rect(cx - 2, my, cx, my, MOUTH_LINE);
+            canvas.fill_rect(cx + 1, my - 1, cx + 2, my - 1, MOUTH_LINE);
+            canvas.set(cx, my + 1, SKIN_SHADOW);
         }
         Mouth::Flat => {
-            canvas.fill_rect(cx - 2, my, cx + 1, my, EYE);
+            canvas.fill_rect(cx - 2, my, cx + 1, my, MOUTH_LINE);
+            canvas.set(cx, my + 1, SKIN_SHADOW);
         }
         Mouth::Frown => {
-            canvas.fill_rect(cx - 1, my + 1, cx + 1, my + 1, EYE);
-            canvas.set(cx - 2, my, EYE);
-            canvas.set(cx + 2, my, EYE);
+            canvas.fill_rect(cx - 1, my + 1, cx + 1, my + 1, MOUTH_LINE);
+            canvas.set(cx - 2, my, MOUTH_LINE);
+            canvas.set(cx + 2, my, MOUTH_LINE);
         }
         Mouth::Open => {
-            canvas.fill_ellipse(cx, my, 2, 2, EYE);
+            canvas.fill_rect(cx - 2, my - 1, cx + 2, my + 1, MOUTH_LINE);
+            canvas.fill_rect(cx - 1, my - 1, cx + 1, my, MOUTH_INSIDE);
             canvas.set(cx, my + 1, MOUTH_INSIDE);
         }
         Mouth::Shout => {
-            canvas.fill_ellipse(cx, my, 4, 3, EYE);
-            canvas.fill_ellipse(cx, my + 1, 3, 2, MOUTH_INSIDE);
-            canvas.fill_rect(cx - 3, my - 3, cx + 3, my - 3, TEETH);
+            canvas.fill_rect(cx - 3, my - 2, cx + 3, my - 2, TEETH);
+            canvas.fill_rect(cx - 3, my - 1, cx + 3, my + 1, MOUTH_INSIDE);
+            canvas.fill_rect(cx - 3, my - 1, cx - 3, my + 1, MOUTH_LINE);
+            canvas.fill_rect(cx + 3, my - 1, cx + 3, my + 1, MOUTH_LINE);
+            canvas.fill_rect(cx - 3, my + 1, cx + 3, my + 1, MOUTH_LINE);
         }
     }
 }
 
-fn draw_face(canvas: &mut Canvas, cx: i32, cy: i32, face: &Face) {
-    let eye_y = cy;
-    // Tired dark circles under both eyes.
-    for side in [-1, 1] {
-        let ex = cx + side * 4;
-        canvas.fill_rect(ex - 2, eye_y + 2, ex + 2, eye_y + 2, TIRED);
-        canvas.fill_rect(ex - 1, eye_y + 3, ex + 1, eye_y + 3, TIRED_DARK);
-    }
-    match face.eyes {
-        Eyes::Tired => {
-            for side in [-1, 1] {
-                let ex = cx + side * 4;
-                canvas.fill_rect(ex - 2, eye_y - 1, ex + 2, eye_y + 1, EYE_WHITE);
-                canvas.fill_rect(ex - 1 + face.look, eye_y, ex + face.look, eye_y + 1, EYE);
-                // Heavy upper lid and low brow.
-                canvas.fill_rect(ex - 3, eye_y - 2, ex + 2, eye_y - 2, EYE);
-                canvas.set(ex + 3, eye_y - 1, EYE);
-                canvas.fill_rect(ex - 3, eye_y - 4, ex + 2, eye_y - 4, HAIR);
-            }
+/// Shaped eye: rounded white, steel-grey iris with a white glint and a heavy
+/// upper lash line that keeps his calm, half-lidded look.
+fn draw_eye(canvas: &mut Canvas, ex: i32, cy: i32, eyes: Eyes, look: i32) {
+    let ix = (ex - 1 + look).clamp(ex - 1, ex);
+    match eyes {
+        Eyes::Calm => {
+            canvas.fill_rect(ex - 2, cy - 2, ex + 2, cy - 2, EYE);
+            canvas.fill_rect(ex - 1, cy - 1, ex + 1, cy - 1, EYE_WHITE);
+            canvas.fill_rect(ex - 2, cy, ex + 2, cy, EYE_WHITE);
+            canvas.fill_rect(ex - 1, cy + 1, ex + 1, cy + 1, EYE_WHITE);
+            canvas.fill_rect(ix, cy - 1, ix + 1, cy + 1, IRIS);
+            canvas.set(ix, cy - 1, HIGHLIGHT);
+            canvas.set(ix + 1, cy + 1, IRIS_DARK);
         }
         Eyes::Blink => {
-            for side in [-1, 1] {
-                let ex = cx + side * 4;
-                canvas.fill_rect(ex - 2, eye_y, ex + 2, eye_y, EYE);
-                canvas.set(ex - 3, eye_y - 1, EYE);
-                canvas.set(ex + 3, eye_y - 1, EYE);
-                canvas.fill_rect(ex - 3, eye_y - 4, ex + 2, eye_y - 4, HAIR);
-            }
+            // Closed: one calm lash line with its outer corners lifted.
+            canvas.fill_rect(ex - 2, cy, ex + 2, cy, EYE);
+            canvas.set(ex - 3, cy - 1, EYE);
+            canvas.set(ex + 3, cy - 1, EYE);
         }
         Eyes::Wide => {
-            for side in [-1, 1] {
-                let ex = cx + side * 4;
-                canvas.fill_ellipse(ex, eye_y, 3, 3, EYE_WHITE);
-                canvas.fill_rect(ex - 1 + face.look, eye_y - 1, ex + face.look, eye_y, EYE);
-                canvas.set(ex - 1 + face.look, eye_y - 1, HIGHLIGHT);
-                canvas.fill_rect(ex - 3, eye_y - 5, ex + 2, eye_y - 5, HAIR);
-            }
+            // Startled: bigger white with a wide steel iris and its glint.
+            canvas.fill_rect(ex - 2, cy - 2, ex + 2, cy - 2, EYE);
+            canvas.fill_rect(ex - 1, cy - 1, ex + 1, cy - 1, EYE_WHITE);
+            canvas.fill_rect(ex - 2, cy, ex + 2, cy + 1, EYE_WHITE);
+            canvas.fill_rect(ex - 1, cy + 2, ex + 1, cy + 2, EYE_WHITE);
+            canvas.fill_rect(ix, cy - 1, ix + 1, cy, IRIS);
+            canvas.set(ix, cy - 1, HIGHLIGHT);
+            canvas.set(ix + 1, cy, IRIS_DARK);
         }
         Eyes::Annoyed => {
-            for side in [-1, 1] {
-                let ex = cx + side * 4;
-                canvas.fill_rect(ex - 2, eye_y - 1, ex + 2, eye_y, EYE_WHITE);
-                canvas.fill_rect(ex - 1 + face.look, eye_y, ex + face.look, eye_y, EYE);
-                canvas.fill_rect(ex - 3, eye_y - 2, ex + 2, eye_y - 2, EYE);
-            }
-            canvas.set(cx - 7, cy - 4, HAIR);
-            canvas.fill_rect(cx - 6, cy - 3, cx - 3, cy - 3, HAIR);
-            canvas.set(cx + 7, cy - 4, HAIR);
-            canvas.fill_rect(cx + 3, cy - 3, cx + 6, cy - 3, HAIR);
+            // Narrowed, unimpressed stare under a knit brow.
+            canvas.fill_rect(ex - 2, cy - 1, ex + 2, cy - 1, EYE);
+            canvas.fill_rect(ex - 2, cy, ex + 2, cy, EYE_WHITE);
+            canvas.fill_rect(ex - 1, cy + 1, ex + 1, cy + 1, EYE_WHITE);
+            canvas.fill_rect(ix, cy, ix + 1, cy + 1, IRIS);
+            canvas.set(ix, cy, HIGHLIGHT);
         }
     }
-    // Nose and blush.
-    canvas.set(cx, cy + 3, SKIN_SHADOW);
-    canvas.fill_rect(cx - 8, cy + 4, cx - 7, cy + 4, BLUSH);
-    canvas.fill_rect(cx + 7, cy + 4, cx + 8, cy + 4, BLUSH);
+}
+
+/// Defined dark eyebrow: level when calm, lifted when startled and knit down
+/// toward the nose when annoyed.
+fn draw_brow(canvas: &mut Canvas, ex: i32, cy: i32, eyes: Eyes, side: i32) {
+    let row = match eyes {
+        Eyes::Wide => cy - 5,
+        _ => cy - 4,
+    };
+    canvas.fill_rect(ex - 2, row, ex + 2, row, BROW);
+    match eyes {
+        Eyes::Annoyed => canvas.set(ex - side * 2, row + 1, BROW),
+        _ => canvas.set(ex + side * 3, row + 1, BROW),
+    }
+}
+
+fn draw_face(canvas: &mut Canvas, cx: i32, cy: i32, face: &Face) {
+    // Small shaded nose: lit bridge, shadow down the far side and under the tip.
+    canvas.set(cx - 1, cy + 2, SKIN_LIGHT);
+    canvas.set(cx, cy + 2, SKIN_SHADOW);
+    canvas.fill_rect(cx - 1, cy + 3, cx + 1, cy + 3, SKIN_SHADOW);
+    canvas.set(cx, cy + 3, SKIN_LIGHT);
+    // Soft cheek warmth plus shaded temples and jaw edge.
+    for side in [-1, 1] {
+        canvas.fill_rect(cx + side * 6, cy + 4, cx + side * 7, cy + 4, BLUSH);
+        canvas.set(cx + side * 8, cy - 1, SKIN_SHADOW);
+        canvas.set(cx + side * 8, cy, SKIN_SHADOW);
+        canvas.set(cx + side * 6, cy + 7, SKIN_SHADOW);
+    }
+    // Shaped eyes with steel iris and glints, under defined brows.
+    for side in [-1, 1] {
+        let ex = cx + side * 4;
+        draw_eye(canvas, ex, cy, face.eyes, face.look);
+        draw_brow(canvas, ex, cy, face.eyes, side);
+    }
     draw_mouth(canvas, cx, cy, face.mouth);
 }
 
@@ -450,20 +477,23 @@ fn draw_head(canvas: &mut Canvas, details: &mut Canvas, cx: i32, cy: i32, face: 
     canvas.fill_ellipse(cx - 11, cy + 1, 2, 4, HAIR);
     canvas.fill_ellipse(cx + 11, cy + 1, 2, 4, HAIR);
     canvas.set(cx - 6, cy - 7, HAIR_LIGHT);
-    // Ears.
-    canvas.fill_ellipse(cx - 10, cy + 1, 2, 3, SKIN);
-    canvas.fill_ellipse(cx + 10, cy + 1, 2, 3, SKIN);
-    canvas.set(cx - 10, cy + 2, SKIN_SHADOW);
-    canvas.set(cx + 10, cy + 2, SKIN_SHADOW);
+    // Ears with an inner fold.
+    for side in [-1, 1] {
+        let ear = cx + side * 10;
+        canvas.fill_ellipse(ear, cy + 1, 2, 3, SKIN);
+        canvas.set(ear - side, cy, SKIN_LIGHT);
+        canvas.set(ear, cy + 1, SKIN_SHADOW);
+        canvas.set(ear - side, cy + 2, SKIN_SHADOW);
+    }
     // Face with a light chin.
     canvas.fill_ellipse(cx, cy + 1, 9, 9, SKIN);
-    canvas.fill_ellipse(cx, cy + 5, 7, 4, SKIN_LIGHT);
-    // Sideburns tucked under the hat brim.
+    canvas.fill_ellipse(cx, cy + 6, 5, 2, SKIN_LIGHT);
+    // Sideburns tucked under the hat brim and a neat short goatee.
     canvas.fill_rect(cx - 10, cy - 3, cx - 9, cy, HAIR);
     canvas.fill_rect(cx + 9, cy - 3, cx + 10, cy, HAIR);
-    // Goatee on the chin.
     canvas.fill_rect(cx - 1, cy + 8, cx + 1, cy + 8, HAIR);
-    canvas.fill_ellipse(cx, cy + 9, 2, 1, HAIR);
+    canvas.fill_rect(cx - 1, cy + 9, cx + 1, cy + 9, HAIR);
+    canvas.set(cx - 1, cy + 9, HAIR_LIGHT);
     canvas.set(cx, cy + 10, HAIR);
     draw_face(canvas, cx, cy, face);
     draw_hat(canvas, cx, cy, face);
@@ -552,8 +582,8 @@ fn idle(index: usize) -> Sprite {
     let mut details = character_canvas();
     let feet_y = BASE_FEET_Y;
     let (bob, sway, face) = match index % 3 {
-        0 => (0, 0, Face::new(Eyes::Tired, Mouth::Smirk)),
-        1 => (-1, 1, Face::new(Eyes::Tired, Mouth::Smirk).head(0, -1)),
+        0 => (0, 0, Face::new(Eyes::Calm, Mouth::Smirk)),
+        1 => (-1, 1, Face::new(Eyes::Calm, Mouth::Smirk).head(0, -1)),
         _ => (0, 0, Face::new(Eyes::Blink, Mouth::Flat)),
     };
     draw_core(
@@ -581,28 +611,28 @@ fn walk(index: usize) -> Sprite {
             [Leg::step(-2, 2), Leg::step(2, 0)],
             0,
             3,
-            Face::new(Eyes::Tired, Mouth::Smirk),
+            Face::new(Eyes::Calm, Mouth::Smirk),
         ),
         1 => (
             0,
             [Leg::step(-2, 0), Leg::step(2, 2)],
             -1,
             1,
-            Face::new(Eyes::Tired, Mouth::Smirk),
+            Face::new(Eyes::Calm, Mouth::Smirk),
         ),
         2 => (
             -1,
             [Leg::step(-3, 2), Leg::step(3, 0)],
             1,
             -3,
-            Face::new(Eyes::Tired, Mouth::Smirk),
+            Face::new(Eyes::Calm, Mouth::Smirk),
         ),
         _ => (
             0,
             [Leg::step(-3, 0), Leg::step(3, 2)],
             0,
             -1,
-            Face::new(Eyes::Tired, Mouth::Smirk),
+            Face::new(Eyes::Calm, Mouth::Smirk),
         ),
     };
     draw_core(&mut canvas, &mut details, 32, feet_y, bob, legs, &face);
@@ -633,7 +663,7 @@ fn room(index: usize) -> Sprite {
         if index % 6 == 4 {
             Eyes::Blink
         } else {
-            Eyes::Tired
+            Eyes::Calm
         },
         Mouth::Smirk,
     );
@@ -842,7 +872,7 @@ fn lean_on_sword(index: usize) -> Sprite {
         if index % 4 == 2 {
             Eyes::Blink
         } else {
-            Eyes::Tired
+            Eyes::Calm
         },
         Mouth::Smirk,
     )
@@ -1315,6 +1345,64 @@ mod tests {
                 "lean frame {index}: the sheath is planted on the floor, bottom y = {bottom}"
             );
         }
+    }
+
+    /// The old lilac under-eye bags must never come back in any state.
+    const OLD_EYE_BAGS: [Rgba; 2] = [Rgba::new(184, 168, 190, 255), Rgba::new(150, 134, 162, 255)];
+
+    #[test]
+    fn no_eye_bag_colour_appears_in_any_state() {
+        for (state, _, _) in STATES {
+            for (index, frame) in frames(state).iter().enumerate() {
+                for y in 0..frame.height() {
+                    for x in 0..frame.width() {
+                        for pixel in [
+                            frame.pixel(x, y),
+                            frame.base_pixel(x, y),
+                            frame.detail_pixel(x, y),
+                        ] {
+                            assert!(
+                                !OLD_EYE_BAGS.contains(&pixel),
+                                "{state:?} frame {index} has an eye-bag pixel at ({x},{y})"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn idle_face_has_brows_iris_highlights_and_a_mouth() {
+        let frame = &frames(BehaviorState::Idle)[0];
+        // Idle frame 0 stands on the floor without a bob: head centre (32, 26).
+        let (cx, cy) = (32i32, 26i32);
+        let count_in = |color: Rgba, x0: i32, y0: i32, x1: i32, y1: i32| -> usize {
+            let mut count = 0;
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    if frame.base_pixel(x as u32, y as u32) == color {
+                        count += 1;
+                    }
+                }
+            }
+            count
+        };
+        let left_brow = count_in(BROW, cx - 7, cy - 6, cx - 1, cy - 3);
+        let right_brow = count_in(BROW, cx + 1, cy - 6, cx + 7, cy - 3);
+        assert!(left_brow >= 4, "left eyebrow pixels: {left_brow}");
+        assert!(right_brow >= 4, "right eyebrow pixels: {right_brow}");
+        let iris = count_in(IRIS, cx - 8, cy - 3, cx + 8, cy + 2)
+            + count_in(IRIS_DARK, cx - 8, cy - 3, cx + 8, cy + 2);
+        let glints = count_in(HIGHLIGHT, cx - 8, cy - 3, cx + 8, cy + 2);
+        assert!(iris >= 8, "steel iris pixels: {iris}");
+        assert!(glints >= 2, "eye highlight pixels: {glints}");
+        let mouth = count_in(MOUTH_LINE, cx - 4, cy + 5, cx + 4, cy + 7);
+        assert!(mouth >= 3, "mouth line pixels: {mouth}");
+        let nose = count_in(SKIN_SHADOW, cx - 1, cy + 2, cx + 1, cy + 3);
+        assert!(nose >= 2, "nose shading pixels: {nose}");
+        let goatee = count_in(HAIR, cx - 2, cy + 8, cx + 2, cy + 10);
+        assert!(goatee >= 6, "goatee pixels on the chin: {goatee}");
     }
 
     #[test]
