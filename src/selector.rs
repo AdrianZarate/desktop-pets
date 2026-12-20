@@ -187,7 +187,7 @@ impl SelectorApp {
         let autostart = AutostartView::load(autostart_provider.as_ref());
         let (update_tx, update_rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let _ = update_tx.send(crate::update::check_latest_release());
+            let _ = update_tx.send(crate::update::check_latest_release_cached());
         });
         Self {
             selection,

@@ -228,7 +228,10 @@ fn run(
         let _ = config::load_selection();
         Species::ALL.iter().for_each(|species| drop(PetImages::build(*species)));
         update::signal_update_ready(pid);
-        update::wait_for_process_exit(pid, update::UPDATED_FROM_WAIT_MS);
+        if !update::wait_for_process_exit(pid, update::UPDATED_FROM_WAIT_MS) {
+            report_error(update::OLD_INSTANCE_RUNNING_MESSAGE);
+            return Ok(());
+        }
     }
     let _main_instance = match ipc::acquire_instance_mutex(ipc::main_mutex_name())? {
         Some(guard) => guard,
@@ -333,7 +336,10 @@ fn run(
                     }
                 },
                 update::UpdateEvent::InstallFinished(result) => match result {
-                    Ok(()) => return Ok(false),
+                    Ok(()) => {
+                        ipc::close_selector_window();
+                        return Ok(false);
+                    }
                     Err(detail) => {
                         debug_log(&format!("update install failed: {detail}"));
                         update_state.installing = false;
@@ -699,6 +705,7 @@ fn request_install(
     installable: update::InstallableUpdate,
 ) {
     if state.installing {
+        tray.balloon(update::INSTALLING_BALLOON, true);
         return;
     }
     let selection =

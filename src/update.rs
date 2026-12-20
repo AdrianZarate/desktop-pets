@@ -3,9 +3,11 @@ use std::io::{Read, Write};
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+
+use crate::config;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows::Win32::Networking::WinHttp::{
@@ -46,6 +48,67 @@ const MAX_REDIRECTS: usize = 5;
 
 pub const DOWNLOADING_BALLOON: &str = "Descargando actualización…";
 pub const SEARCH_FAILED_BALLOON: &str = "No se pudo buscar actualizaciones";
+pub const INSTALLING_BALLOON: &str = "Ya se está descargando la actualización…";
+pub const OLD_INSTANCE_RUNNING_MESSAGE: &str =
+    "La versión anterior de Mascota virtual sigue abierta; cerrala y volvé a abrir la aplicación.";
+pub const UPDATE_CACHE_FILE: &str = "update-check.json";
+pub const UPDATE_CACHE_TTL_SECS: u64 = 3_600;
+pub const UPDATE_DOWNLOAD_DEADLINE_SECS: u64 = 300;
+
+const DOWNLOAD_DEADLINE_ERROR: &str = "se agotó el tiempo máximo para descargar la actualización";
+
+#[derive(Serialize, Deserialize)]
+struct UpdateCache {
+    checked_at: u64,
+    outcome: CheckOutcome,
+}
+fn now_unix_secs() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+pub fn save_cached_update(dir: &Path, outcome: &CheckOutcome, now: u64) -> Result<(), String> {
+    std::fs::create_dir_all(dir)
+        .map_err(|e| format!("no se pudo crear el directorio de configuración: {e}"))?;
+    let json = serde_json::to_vec(&UpdateCache { checked_at: now, outcome: outcome.clone() })
+        .map_err(|e| format!("no se pudo guardar la caché de actualizaciones: {e}"))?;
+    std::fs::write(dir.join(UPDATE_CACHE_FILE), json)
+        .map_err(|e| format!("no se pudo guardar la caché de actualizaciones: {e}"))
+}
+pub fn load_cached_update(dir: &Path, now: u64) -> Option<CheckOutcome> {
+    let text = std::fs::read_to_string(dir.join(UPDATE_CACHE_FILE)).ok()?;
+    let cache: UpdateCache = serde_json::from_str(&text).ok()?;
+    (now.saturating_sub(cache.checked_at) < UPDATE_CACHE_TTL_SECS).then_some(cache.outcome)
+}
+pub fn normalize_cached_outcome(outcome: CheckOutcome, current: Version) -> CheckOutcome {
+    match outcome {
+        CheckOutcome::Available { version, .. } if version <= current => {
+            CheckOutcome::UpToDate { latest: version }
+        }
+        other => other,
+    }
+}
+pub fn check_latest_release_cached() -> Result<CheckOutcome, String> {
+    if let Some(dir) = config::config_dir() {
+        if let Some(outcome) = load_cached_update(&dir, now_unix_secs()) {
+            return Ok(normalize_cached_outcome(outcome, current_version()));
+        }
+    }
+    check_latest_release()
+}
+struct DeadlineReader<'a, R> {
+    inner: &'a mut R,
+    deadline: Instant,
+}
+impl<R: Read> Read for DeadlineReader<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if Instant::now() >= self.deadline {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                DOWNLOAD_DEADLINE_ERROR,
+            ));
+        }
+        self.inner.read(buf)
+    }
+}
 pub const UPDATE_ROLLED_BACK_BALLOON: &str =
     "No se pudo completar la actualización; se mantuvo la versión anterior.";
 pub const UPDATE_READY_TIMEOUT_MS: u32 = 20_000;
@@ -68,7 +131,7 @@ pub fn signal_update_ready(old_pid: u32) {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Version {
     pub major: u64,
     pub minor: u64,
@@ -120,7 +183,7 @@ pub struct ReleaseInfo {
     pub sha_url: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstallableUpdate {
     pub version: Version,
     pub exe_url: String,
@@ -128,7 +191,7 @@ pub struct InstallableUpdate {
     pub release_page: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CheckOutcome {
     UpToDate {
         latest: Version,
@@ -606,9 +669,9 @@ impl Drop for WinHttpHandle {
 }
 
 struct HttpResponse {
-    _session: WinHttpHandle,
-    _connect: WinHttpHandle,
     request: WinHttpHandle,
+    _connect: WinHttpHandle,
+    _session: WinHttpHandle,
 }
 
 impl Read for HttpResponse {
@@ -754,9 +817,9 @@ fn http_get_response(url: &str, headers: &str, max_bytes: u64) -> Result<HttpRes
             let content_length = query_content_length(request.0);
             check_declared_size(content_length, max_bytes)?;
             return Ok(HttpResponse {
-                _session: session,
-                _connect: connect,
                 request,
+                _connect: connect,
+                _session: session,
             });
         }
         Err("el servidor envió demasiadas redirecciones".to_string())
@@ -782,12 +845,21 @@ fn http_get_bytes(url: &str, headers: &str, max_bytes: u64) -> Result<Vec<u8>, S
     Ok(data)
 }
 
-fn download_asset_to_file(url: &str, headers: &str, destination: &Path) -> Result<(), String> {
+fn download_asset_to_file(
+    url: &str,
+    headers: &str,
+    destination: &Path,
+    deadline: Instant,
+) -> Result<(), String> {
     let result = (|| -> Result<(), String> {
+        if Instant::now() >= deadline {
+            return Err(DOWNLOAD_DEADLINE_ERROR.to_string());
+        }
         let mut response = http_get_response(url, headers, MAX_DOWNLOAD_BYTES)?;
         let mut file = std::fs::File::create(destination)
             .map_err(|error| format!("no se pudo crear el archivo de actualización: {error}"))?;
-        copy_capped(&mut response, &mut file, MAX_DOWNLOAD_BYTES)?;
+        let mut reader = DeadlineReader { inner: &mut response, deadline };
+        copy_capped(&mut reader, &mut file, MAX_DOWNLOAD_BYTES)?;
         let _ = file.sync_all();
         Ok(())
     })();
@@ -797,7 +869,7 @@ fn download_asset_to_file(url: &str, headers: &str, destination: &Path) -> Resul
     result
 }
 
-pub fn check_latest_release() -> Result<CheckOutcome, String> {
+fn fetch_latest_release() -> Result<CheckOutcome, String> {
     let headers = format!(
         "User-Agent: {}\r\nAccept: application/vnd.github+json\r\n",
         user_agent()
@@ -810,6 +882,14 @@ pub fn check_latest_release() -> Result<CheckOutcome, String> {
     })
 }
 
+pub fn check_latest_release() -> Result<CheckOutcome, String> {
+    let outcome = fetch_latest_release()?;
+    if let Some(dir) = config::config_dir() {
+        let _ = save_cached_update(&dir, &outcome, now_unix_secs());
+    }
+    Ok(outcome)
+}
+
 pub fn install_from_release(
     installable: &InstallableUpdate,
     exe: &Path,
@@ -817,6 +897,7 @@ pub fn install_from_release(
 ) -> Result<(), String> {
     let new_path = new_exe_path(exe);
     let _ = std::fs::remove_file(&new_path);
+    let deadline = Instant::now() + Duration::from_secs(UPDATE_DOWNLOAD_DEADLINE_SECS);
     let sha_headers = format!(
         "User-Agent: {}\r\nAccept: application/vnd.github+json\r\n",
         user_agent()
@@ -828,7 +909,7 @@ pub fn install_from_release(
         "el archivo de suma SHA-256 publicado no tiene un formato válido".to_string()
     })?;
     let download_headers = format!("User-Agent: {}\r\n", user_agent());
-    download_asset_to_file(&installable.exe_url, &download_headers, &new_path)?;
+    download_asset_to_file(&installable.exe_url, &download_headers, &new_path, deadline)?;
     verify_or_remove_new_file(&new_path, &expected)?;
     install_update_with(exe, &new_path, old_pid, spawn_and_wait_updated_process)
 }
@@ -836,7 +917,7 @@ pub fn install_from_release(
 pub fn spawn_periodic_checker() {
     std::thread::spawn(|| loop {
         std::thread::sleep(Duration::from_secs(FIRST_CHECK_DELAY_SECS));
-        let result = check_latest_release();
+        let result = check_latest_release_cached();
         push_event(UpdateEvent::CheckFinished {
             on_demand: false,
             auto_install: false,
@@ -848,7 +929,11 @@ pub fn spawn_periodic_checker() {
 
 pub fn spawn_check(on_demand: bool, auto_install: bool) {
     std::thread::spawn(move || {
-        let result = check_latest_release();
+        let result = if on_demand {
+            check_latest_release()
+        } else {
+            check_latest_release_cached()
+        };
         push_event(UpdateEvent::CheckFinished {
             on_demand,
             auto_install,
@@ -1541,5 +1626,66 @@ mod tests {
         });
         assert!(result.is_err(), "missing .new must not spawn");
         assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn update_cache_is_reused_for_an_hour_and_ignored_when_stale() {
+        let temp = TempDir::new("cache");
+        let version = Version::parse_tag("v0.2.0").unwrap();
+        let outcome = CheckOutcome::Available {
+            version,
+            release_page: "https://github.com/AdrianZarate/desktop-pets/releases/tag/v0.2.0".to_string(),
+            installable: Some(InstallableUpdate {
+                version,
+                exe_url: "https://github.com/a/b/mascota-virtual.exe".to_string(),
+                sha_url: "https://github.com/a/b/mascota-virtual.exe.sha256".to_string(),
+                release_page: "https://github.com/AdrianZarate/desktop-pets/releases/tag/v0.2.0".to_string(),
+            }),
+        };
+        save_cached_update(temp.path(), &outcome, 1_000).unwrap();
+        assert_eq!(load_cached_update(temp.path(), 1_000), Some(outcome.clone()));
+        assert_eq!(
+            load_cached_update(temp.path(), 1_000 + UPDATE_CACHE_TTL_SECS - 1),
+            Some(outcome.clone())
+        );
+        assert_eq!(
+            load_cached_update(temp.path(), 1_000 + UPDATE_CACHE_TTL_SECS),
+            None
+        );
+        assert_eq!(
+            normalize_cached_outcome(outcome, version),
+            CheckOutcome::UpToDate { latest: version }
+        );
+        std::fs::write(temp.path().join(UPDATE_CACHE_FILE), "no json").unwrap();
+        assert_eq!(load_cached_update(temp.path(), 1_000), None);
+    }
+
+    #[test]
+    fn download_deadline_aborts_with_spanish_error() {
+        assert_eq!(UPDATE_DOWNLOAD_DEADLINE_SECS, 300);
+        let data = b"MZdata".to_vec();
+        let mut cursor = std::io::Cursor::new(data);
+        let deadline = Instant::now() - Duration::from_secs(1);
+        let mut reader = DeadlineReader {
+            inner: &mut cursor,
+            deadline,
+        };
+        let mut out = Vec::new();
+        let error = copy_capped(&mut reader, &mut out, 100).expect_err("deadline must abort");
+        assert!(error.contains("tiempo máximo"), "{error}");
+        assert!(error.contains("descargar la actualización"), "{error}");
+    }
+
+    #[test]
+    fn process_wait_is_bounded_and_handles_missing_pid() {
+        assert!(!wait_for_process_exit(std::process::id(), 1));
+        assert!(wait_for_process_exit(u32::MAX - 1, 1));
+    }
+
+    #[test]
+    fn update_followup_texts_match_spec() {
+        assert_eq!(INSTALLING_BALLOON, "Ya se está descargando la actualización…");
+        assert!(OLD_INSTANCE_RUNNING_MESSAGE.contains("sigue abierta"));
+        assert!(OLD_INSTANCE_RUNNING_MESSAGE.contains("volvé a abrir"));
     }
 }

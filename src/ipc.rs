@@ -14,9 +14,9 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, BringWindowToTop, FindWindowW, FlashWindowEx, GetForegroundWindow,
-    GetWindowThreadProcessId, IsIconic, IsWindowVisible, SendMessageW, SetForegroundWindow,
-    ShowWindow, FLASHWINFO, FLASHW_ALL, FLASHW_TIMERNOFG, SHOW_WINDOW_CMD, SW_RESTORE, SW_SHOW,
-    WM_COPYDATA,
+    GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW, SendMessageW,
+    SetForegroundWindow, ShowWindow, FLASHWINFO, FLASHW_ALL, FLASHW_TIMERNOFG, SHOW_WINDOW_CMD,
+    SW_RESTORE, SW_SHOW, WM_CLOSE, WM_COPYDATA,
 };
 
 use crate::config::Selection;
@@ -98,6 +98,23 @@ pub fn find_selector_window() -> Option<HWND> {
         .chain(std::iter::once(0))
         .collect();
     unsafe { FindWindowW(None::<&PCWSTR>, PCWSTR(title.as_ptr())).ok() }
+}
+
+pub fn close_selector_with<F, G>(find: F, post: G) -> bool
+where
+    F: FnOnce() -> Option<HWND>,
+    G: FnOnce(HWND) -> bool,
+{
+    match find() {
+        Some(hwnd) => post(hwnd),
+        None => false,
+    }
+}
+
+pub fn close_selector_window() -> bool {
+    close_selector_with(find_selector_window, |hwnd| unsafe {
+        PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0)).is_ok()
+    })
 }
 
 /// Which ShowWindow command makes an existing selector usable again.
@@ -337,6 +354,23 @@ mod tests {
         assert_eq!(decode_message(b"not json"), None);
         assert_eq!(decode_message(br#"{"type":"unknown"}"#), None);
         assert_eq!(decode_message(br#"{"type":"apply"}"#), None);
+    }
+
+    #[test]
+    fn close_selector_posts_close_only_when_window_exists() {
+        let dummy = HWND(0x1234 as *mut c_void);
+        let posted = std::cell::Cell::new(0usize);
+        assert!(close_selector_with(|| Some(dummy), |hwnd| {
+            posted.set(hwnd.0 as usize);
+            true
+        }));
+        assert_eq!(posted.get(), dummy.0 as usize);
+        let called = std::cell::Cell::new(false);
+        assert!(!close_selector_with(|| None, |_| {
+            called.set(true);
+            true
+        }));
+        assert!(!called.get());
     }
 
     #[test]
