@@ -207,7 +207,7 @@ el momento (sin necesidad de tocar **Soltar mascotas**), se lee al abrir el
 selector y se vuelve a consultar periódicamente y al recuperar el foco para
 reflejar cambios hechos desde la bandeja. Si falla, se muestra un mensaje en el
 pie y la casilla conserva el estado real del registro. En el pie también se
-muestra discretamente la versión actual (por ejemplo `v0.1.0`). Si hay una
+muestra discretamente la versión actual (por ejemplo `v0.1.1`). Si hay una
 versión nueva disponible, arriba de las tarjetas aparece el aviso **Hay una
 nueva versión: vX.Y.Z** con el botón **Actualizar**: al hacer clic el selector
 le pide a la app principal que descargue, verifique y aplique la actualización

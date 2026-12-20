@@ -780,7 +780,8 @@ mod tests {
             .iter()
             .any(|(text, _)| text == "Hay una nueva versión: v0.2.0"));
         assert!(texts.iter().any(|(text, _)| text == UPDATE_BUTTON_LABEL));
-        assert!(texts.iter().any(|(text, _)| text == "v0.1.0"));
+        let current_label = format!("v{}", env!("CARGO_PKG_VERSION"));
+        assert!(texts.iter().any(|(text, _)| *text == current_label));
         let window = egui::Rect::from_min_size(
             egui::pos2(0.0, 0.0),
             egui::vec2(WINDOW_WIDTH, WINDOW_HEIGHT),
@@ -821,11 +822,12 @@ mod tests {
         let mut selection = Selection::default();
         let (_, output) = harness.frame(&mut selection, Vec::new());
         let texts = text_rects(&output);
-        assert!(texts.iter().any(|(text, _)| text == "v0.1.0"));
+        let current_label = format!("v{}", env!("CARGO_PKG_VERSION"));
+        assert!(texts.iter().any(|(text, _)| *text == current_label));
         assert!(!texts
             .iter()
             .any(|(text, _)| text.starts_with(UPDATE_BANNER_PREFIX)));
-        assert_eq!(selector_version_label(), "v0.1.0");
+        assert_eq!(selector_version_label(), current_label);
         assert_eq!(
             update_banner_text("v0.2.0"),
             "Hay una nueva versión: v0.2.0"
