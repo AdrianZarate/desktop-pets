@@ -96,11 +96,17 @@ pub fn bubble_text(pending: &[ReminderKind]) -> Option<String> {
 #[derive(Clone, Debug)]
 pub struct Reminders {
     /// Time-since-start each reminder's interval counts from: app start or
-    /// the moment it was last acknowledged.
+    /// the moment it was last acknowledged, measured on the monotonic
+    /// schedule clock (`last_seen`).
     anchors: [Duration; 4],
-    /// Last observed wall-clock time, clamped so a backward clock jump never
-    /// rewinds the schedule.
+    /// Monotonic schedule time at the last observation. A backward wall-clock
+    /// step contributes zero elapsed time and then the schedule keeps
+    /// advancing from the new reading, so a backward jump never rewinds the
+    /// state and never freezes the schedule at the old high-water mark.
     last_seen: Duration,
+    /// Raw wall-clock reading at the last observation, used to measure the
+    /// next forward delta or rebase after a backward step.
+    last_reading: Duration,
 }
 
 impl Default for Reminders {
@@ -114,6 +120,17 @@ impl Reminders {
         Self {
             anchors: [Duration::ZERO; 4],
             last_seen: Duration::ZERO,
+            last_reading: Duration::ZERO,
+        }
+    }
+
+    /// Monotonic schedule time for a raw wall-clock reading: forward readings
+    /// advance by their delta, backward readings count as zero elapsed.
+    fn schedule_time(&self, reading: Duration) -> Duration {
+        if reading > self.last_reading {
+            self.last_seen + (reading - self.last_reading)
+        } else {
+            self.last_seen
         }
     }
 
@@ -121,47 +138,54 @@ impl Reminders {
     /// bubble order. Without a duck on screen nothing is pending and every
     /// cycle restarts from `now`, so a duck added later starts fresh.
     pub fn sync(&mut self, now: Duration, has_duck: bool) -> Vec<ReminderKind> {
-        let now = self.last_seen.max(now);
+        let schedule_now = self.schedule_time(now);
+        let step = schedule_now.saturating_sub(self.last_seen);
+        self.last_reading = now;
+        self.last_seen = schedule_now;
         if !has_duck {
-            self.anchors = [now; 4];
-            self.last_seen = now;
+            self.anchors = [schedule_now; 4];
             return Vec::new();
         }
-        if now.saturating_sub(self.last_seen) > RESUME_GAP {
+        if step > RESUME_GAP {
             // Stalled loop or sleep/resume: reminders already due stay
             // pending; the ones still in progress start their countdown
             // fresh so they do not fire minutes after coming back.
             for (index, kind) in ReminderKind::ALL.iter().enumerate() {
-                let due = now.saturating_sub(self.anchors[index]) >= kind.interval();
+                let due = schedule_now.saturating_sub(self.anchors[index]) >= kind.interval();
                 if !due {
-                    self.anchors[index] = now;
+                    self.anchors[index] = schedule_now;
                 }
             }
         }
-        self.last_seen = now;
-        self.pending(now)
+        self.pending_at(schedule_now)
+    }
+
+    fn pending_at(&self, schedule_now: Duration) -> Vec<ReminderKind> {
+        ReminderKind::ALL
+            .iter()
+            .copied()
+            .filter(|kind| {
+                schedule_now.saturating_sub(self.anchors[kind.index()]) >= kind.interval()
+            })
+            .collect()
     }
 
     /// Reminders due at `now`, in bubble order.
     pub fn pending(&self, now: Duration) -> Vec<ReminderKind> {
-        let now = self.last_seen.max(now);
-        ReminderKind::ALL
-            .iter()
-            .copied()
-            .filter(|kind| now.saturating_sub(self.anchors[kind.index()]) >= kind.interval())
-            .collect()
+        self.pending_at(self.schedule_time(now))
     }
 
     /// Acknowledges the reminders pending at `now`, restarting only those
     /// cycles; reminders still in progress keep their anchor.
     pub fn acknowledge(&mut self, now: Duration) {
-        let now = self.last_seen.max(now);
+        let schedule_now = self.schedule_time(now);
         for (index, kind) in ReminderKind::ALL.iter().enumerate() {
-            if now.saturating_sub(self.anchors[index]) >= kind.interval() {
-                self.anchors[index] = now;
+            if schedule_now.saturating_sub(self.anchors[index]) >= kind.interval() {
+                self.anchors[index] = schedule_now;
             }
         }
-        self.last_seen = now;
+        self.last_reading = now;
+        self.last_seen = schedule_now;
     }
 }
 
@@ -349,6 +373,33 @@ mod tests {
         assert!(
             at_resume_plus_two_hours.contains(&Stretch),
             "stretch is due two hours after resume: {at_resume_plus_two_hours:?}"
+        );
+    }
+
+    #[test]
+    fn backward_wall_clock_step_rebases_and_counts_forward_from_the_new_reading() {
+        use ReminderKind::*;
+        let mut reminders = Reminders::new();
+        assert!(reminders.sync(Duration::ZERO, true).is_empty());
+        assert_eq!(
+            drive(&mut reminders, Duration::ZERO, t(30), true),
+            vec![Eyes, Posture]
+        );
+        reminders.acknowledge(t(30));
+        // The clock jumps back 30 min (from 30 min to 0 on the wall clock).
+        assert!(reminders.sync(Duration::ZERO, true).is_empty());
+        // 20 min of real time later the wall-clock reading is 20 min again:
+        // the eyes reminder counts from the rebase, not from the old mark.
+        assert!(drive(
+            &mut reminders,
+            Duration::ZERO,
+            t(19) + Duration::from_secs(59),
+            true
+        )
+        .is_empty());
+        assert_eq!(
+            drive(&mut reminders, t(19) + Duration::from_secs(59), t(20), true),
+            vec![Eyes]
         );
     }
 

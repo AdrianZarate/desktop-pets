@@ -349,12 +349,29 @@ impl Pet {
     /// Returns `true` when the release was a duck click (no drag), so the app
     /// can acknowledge a pending health reminder on that click.
     pub fn release_drag(&mut self, monitors: &[MonitorInfo], pet_w: i32, pet_h: i32) -> bool {
+        self.release_drag_with(monitors, pet_w, pet_h, true)
+    }
+
+    /// Drops a dragged pet when the button-up was lost (pointer capture
+    /// cancelled). This never counts as a click, so a duck neither squashes
+    /// nor acknowledges a pending reminder.
+    pub fn cancel_drag(&mut self, monitors: &[MonitorInfo], pet_w: i32, pet_h: i32) {
+        self.release_drag_with(monitors, pet_w, pet_h, false);
+    }
+
+    fn release_drag_with(
+        &mut self,
+        monitors: &[MonitorInfo],
+        pet_w: i32,
+        pet_h: i32,
+        allow_click: bool,
+    ) -> bool {
         if self.behavior.state() != BehaviorState::Dragged {
             return false;
         }
         if self.species == Species::Duck {
             self.vy = 0;
-            if !self.drag_moved {
+            if allow_click && !self.drag_moved {
                 self.behavior.enter_squash();
                 return true;
             }
@@ -1921,6 +1938,30 @@ mod tests {
         assert!(
             saw_ordinary_gesture,
             "the duck must resume its ordinary gestures after the reminder is acknowledged"
+        );
+    }
+
+    #[test]
+    fn duck_cancel_without_drag_is_not_a_click_and_keeps_the_reminder_pending() {
+        let monitors = [monitor(0, 1920, 1040)];
+        let mut pet = Pet::new(500, 500, Species::Duck, 42, false);
+        pet.set_reminder_pending(true);
+        pet.advance(&monitors, 128, 128);
+        assert_eq!(pet.state(), BehaviorState::DuckReminder);
+        pet.begin_drag(500, 500);
+        pet.cancel_drag(&monitors, 128, 128);
+        assert_ne!(
+            pet.state(),
+            BehaviorState::Squash,
+            "losing pointer capture without a button-up is not a click"
+        );
+        assert_eq!((pet.x, pet.y), (500, 500));
+        pet.set_reminder_pending(true);
+        pet.advance(&monitors, 128, 128);
+        assert_eq!(
+            pet.state(),
+            BehaviorState::DuckReminder,
+            "a cancelled drag does not acknowledge the reminder"
         );
     }
 

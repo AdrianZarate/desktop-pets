@@ -521,11 +521,8 @@ fn run(
                         let instance = &mut pets[index];
                         let pet_width = instance.images.width as i32;
                         let pet_height = instance.images.height as i32;
-                        let clicked = instance.pet.release_drag(&available, pet_width, pet_height);
+                        instance.pet.cancel_drag(&available, pet_width, pet_height);
                         duck_released = instance.pet.species == Species::Duck;
-                        if clicked {
-                            duck_ack_click = Some(index);
-                        }
                     }
                     if duck_released {
                         persist_duck_positions(duck_positions_of(&pets), persist_duck_moves);
@@ -686,8 +683,9 @@ fn selection_comes_from_saved(count: Option<usize>, pets: Option<&[Species]>) ->
     count.is_none() && pets.is_none()
 }
 
-/// Wall-clock time elapsed since `start`; a clock that jumped backwards reads
-/// as zero (the reminder schedule clamps it so nothing ever rewinds).
+/// Wall-clock time elapsed since `start`; a backward clock step reads as zero
+/// until the clock passes `start` again (the reminder schedule treats the
+/// backward step as zero elapsed and continues from the new reading).
 fn elapsed_since(start: SystemTime) -> Duration {
     SystemTime::now()
         .duration_since(start)
