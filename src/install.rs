@@ -39,6 +39,7 @@ pub const UNINSTALL_PROMPT: &str = "¿Desinstalar Mascota virtual? Se borran el 
 pub const CLOSE_INSTALLED_FIRST_MESSAGE: &str = "Mascota virtual está abierta. Cerrá la app desde la bandeja del sistema (Salir) y volvé a intentar.";
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 const INSTALL_TEMP_SUFFIX: &str = ".installing";
+const UNINSTALL_CLEANUP_ATTEMPTS: usize = 8;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FirstRunContext {
@@ -349,8 +350,14 @@ pub fn validate_uninstall_dir(dir: &Path) -> Result<(), String> {
 
 pub fn build_uninstall_command(dir: &Path) -> Result<String, String> {
     validate_uninstall_dir(dir)?;
-    let text = dir.to_string_lossy();
-    Ok(format!("ping -n 2 127.0.0.1 >nul & rmdir /s /q \"{text}\""))
+    let quoted = format!("\"{}\"", dir.to_string_lossy());
+    let mut command = format!("ping -n 2 127.0.0.1 >nul & rmdir /s /q {quoted} 2>nul");
+    for _ in 1..UNINSTALL_CLEANUP_ATTEMPTS {
+        command.push_str(&format!(
+            " & if exist {quoted} ping -n 2 127.0.0.1 >nul & if exist {quoted} rmdir /s /q {quoted} 2>nul"
+        ));
+    }
+    Ok(command)
 }
 
 pub fn shortcut_spec(installed_exe: &Path, install_dir: &Path) -> ShortcutSpec {
@@ -771,8 +778,7 @@ fn spawn_detached_cleanup(command: &str) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     Command::new("cmd")
-        .arg("/C")
-        .arg(command)
+        .raw_arg(format!("/S /C \"{command}\""))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -1162,10 +1168,47 @@ mod tests {
 
         let command = build_uninstall_command(Path::new(LOCAL_DIR)).unwrap();
         assert_eq!(
-            command,
-            format!("ping -n 2 127.0.0.1 >nul & rmdir /s /q \"{LOCAL_DIR}\"")
+            command
+                .matches(&format!("rmdir /s /q \"{LOCAL_DIR}\""))
+                .count(),
+            8
         );
         assert!(build_uninstall_command(Path::new(r"C:\Windows\System32")).is_err());
+        assert!(
+            build_uninstall_command(Path::new(r"C:\Users\A\100%\Programs\MascotaVirtual")).is_err()
+        );
+    }
+
+    #[test]
+    fn uninstall_cleanup_command_quotes_and_retries_paths_with_special_chars() {
+        let dir = Path::new(r"C:\Users\A\One & Two ^ Three\Programs\MascotaVirtual");
+        let command = build_uninstall_command(dir).unwrap();
+        let quoted = format!("\"{}\"", dir.display());
+        assert_eq!(command.matches(&format!("rmdir /s /q {quoted}")).count(), 8);
+        assert_eq!(command.matches(&format!("if exist {quoted}")).count(), 14);
+        assert!(!command.contains("\"\""));
+    }
+
+    #[test]
+    fn uninstall_cleanup_command_deletes_temp_dir_with_space_and_ampersand() {
+        let temp = TempDir::new("cleanupcmd");
+        let dir = temp
+            .path()
+            .join("A B & C^D")
+            .join("Programs")
+            .join(INSTALL_DIR_NAME);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("marker.txt"), b"x").unwrap();
+        let command = build_uninstall_command(&dir).unwrap();
+        spawn_detached_cleanup(&command).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while std::time::Instant::now() < deadline && dir.exists() {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert!(
+            !dir.exists(),
+            "cleanup command must delete the temp dir: {command}"
+        );
     }
 
     #[test]

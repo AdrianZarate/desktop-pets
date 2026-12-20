@@ -925,7 +925,7 @@ mod tests {
     #[test]
     fn install_decline_round_trips_and_is_omitted_when_none() {
         let temp = TempDir::new("decline");
-        let mut selection = Selection::default();
+        let selection = Selection::from_species([Species::Cat, Species::Dog]);
         assert!(selection.install_prompt_declined_for.is_none());
         save_to_dir(temp.path(), &selection).unwrap();
         let text = fs::read_to_string(temp.path().join(CONFIG_FILE_NAME)).unwrap();
@@ -940,6 +940,6 @@ mod tests {
             Some(r"c:\downloads\mascota-virtual.exe")
         );
         assert_eq!(loaded.count(Species::Cat), 1);
-        selection.install_prompt_declined_for = None;
+        assert_eq!(loaded.count(Species::Dog), 1);
     }
 }

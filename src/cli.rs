@@ -59,7 +59,14 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
 {
-    let mut iter = args.into_iter().map(|s| s.as_ref().to_string());
+    let args: Vec<String> = args.into_iter().map(|s| s.as_ref().to_string()).collect();
+    if args.iter().any(|arg| arg == "--version") {
+        if args.len() == 1 {
+            return Ok(CliAction::Version);
+        }
+        return Err("error: --version no se puede combinar con otras opciones".to_string());
+    }
+    let mut iter = args.into_iter();
     let mut count = None;
     let mut pets: Option<Vec<Species>> = None;
     let mut selector = false;
@@ -70,7 +77,6 @@ where
     while let Some(arg) = iter.next() {
         match arg.as_str() {
             "--help" => return Ok(CliAction::Help),
-            "--version" => return Ok(CliAction::Version),
             "--selector" => selector = true,
             "--autostart" => autostart = true,
             "--check-update" => check_update = true,
@@ -562,5 +568,25 @@ mod tests {
             format!("mascota-virtual {}\n", env!("CARGO_PKG_VERSION"))
         );
         assert!(USAGE.contains("--version"));
+    }
+
+    #[test]
+    fn version_flag_rejects_combining_with_other_args() {
+        for args in [
+            &["--version", "--count", "2"][..],
+            &["--selector", "--version"][..],
+            &["--version", "--pet", "gato"][..],
+            &["--version", "--autostart"][..],
+            &["--version", "--updated-from", "12"][..],
+            &["--version", "--check-update"][..],
+            &["--version", "--help"][..],
+            &["--version", "extra"][..],
+        ] {
+            assert_eq!(
+                parse(args),
+                Err("error: --version no se puede combinar con otras opciones".to_string()),
+                "{args:?}"
+            );
+        }
     }
 }
