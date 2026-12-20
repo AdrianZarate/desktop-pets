@@ -13,6 +13,12 @@ pub const CONFIG_FILE_NAME: &str = "config.json";
 pub const CONFIG_DIR_ENV: &str = "MASCOTA_VIRTUAL_CONFIG_DIR";
 const TEMP_FILE_NAME: &str = "config.json.tmp";
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DuckPosition {
+    pub x: i32,
+    pub y: i32,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Selection {
     #[serde(default)]
@@ -41,6 +47,10 @@ pub struct Selection {
     pub cristiano: usize,
     #[serde(default)]
     pub leclerc: usize,
+    #[serde(default, alias = "duck")]
+    pub pato: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub duck_positions: Vec<DuckPosition>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub install_prompt_declined_for: Option<String>,
 }
@@ -67,6 +77,8 @@ impl Default for Selection {
             messi: 0,
             cristiano: 0,
             leclerc: 0,
+            pato: 0,
+            duck_positions: Vec::new(),
             install_prompt_declined_for: None,
         }
     }
@@ -88,6 +100,7 @@ impl Selection {
             Species::Messi => self.messi,
             Species::Cristiano => self.cristiano,
             Species::Leclerc => self.leclerc,
+            Species::Duck => self.pato,
         }
     }
 
@@ -106,6 +119,7 @@ impl Selection {
             Species::Messi => self.messi = value,
             Species::Cristiano => self.cristiano = value,
             Species::Leclerc => self.leclerc = value,
+            Species::Duck => self.pato = value,
         }
     }
 
@@ -156,6 +170,8 @@ impl Selection {
             messi: 0,
             cristiano: 0,
             leclerc: 0,
+            pato: 0,
+            duck_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
         for species in species {
@@ -477,6 +493,8 @@ mod tests {
             messi: 0,
             cristiano: 0,
             leclerc: 0,
+            pato: 0,
+            duck_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
         let json = serde_json::to_string(&selection).unwrap();
@@ -528,6 +546,8 @@ mod tests {
                 messi: 0,
                 cristiano: 0,
                 leclerc: 0,
+                pato: 0,
+                duck_positions: Vec::new(),
                 install_prompt_declined_for: None,
             }
         );
@@ -551,6 +571,8 @@ mod tests {
             messi: 0,
             cristiano: 0,
             leclerc: 0,
+            pato: 0,
+            duck_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
         save_to_dir(&dir, &first).unwrap();
@@ -572,6 +594,8 @@ mod tests {
             messi: 0,
             cristiano: 0,
             leclerc: 0,
+            pato: 0,
+            duck_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
         save_to_dir(&dir, &second).unwrap();
@@ -603,6 +627,8 @@ mod tests {
             messi: 0,
             cristiano: 0,
             leclerc: 0,
+            pato: 0,
+            duck_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
         for _ in 0..10 {
@@ -648,6 +674,8 @@ mod tests {
             messi: 0,
             cristiano: 0,
             leclerc: 0,
+            pato: 0,
+            duck_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
         assert!(!empty.remove(Species::Cat));
@@ -670,6 +698,8 @@ mod tests {
             messi: 0,
             cristiano: 0,
             leclerc: 0,
+            pato: 0,
+            duck_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
         assert_eq!(
@@ -725,13 +755,15 @@ mod tests {
             messi: 0,
             cristiano: 0,
             leclerc: 0,
+            pato: 0,
+            duck_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
         assert_eq!(
             diff_selection(&current, &desired),
             SelectionDiff {
-                remove: [1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-                spawn: [0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                remove: [1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                spawn: [0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
             }
         );
         let same = diff_selection(
@@ -750,6 +782,8 @@ mod tests {
                 messi: 0,
                 cristiano: 0,
                 leclerc: 0,
+                pato: 0,
+                duck_positions: Vec::new(),
                 install_prompt_declined_for: None,
             },
         );
@@ -770,11 +804,13 @@ mod tests {
                 messi: 0,
                 cristiano: 0,
                 leclerc: 0,
+                pato: 0,
+                duck_positions: Vec::new(),
                 install_prompt_declined_for: None,
             },
         );
-        assert_eq!(all_gone.remove, [2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        assert_eq!(all_gone.spawn, [0; 13]);
+        assert_eq!(all_gone.remove, [2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(all_gone.spawn, [0; 14]);
     }
 
     #[test]
@@ -800,6 +836,8 @@ mod tests {
             messi: 0,
             cristiano: 0,
             leclerc: 0,
+            pato: 0,
+            duck_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
         assert_eq!(removal_indices(&current, &desired), vec![2, 3, 4]);
@@ -982,5 +1020,56 @@ mod tests {
         s.install_prompt_declined_for = Some(k.clone());
         assert!(install_declined_for(&s, &k));
         assert!(!install_declined_for(&s, &update_decline_key(p, "v0.1.4")));
+    }
+    #[test]
+    fn old_config_without_pato_and_duck_positions_keeps_loading() {
+        let temp = TempDir::new("oldduck");
+        fs::write(
+            temp.path().join(CONFIG_FILE_NAME),
+            r#"{"cat":2,"dog":1,"cow":0,"horse":0,"chicken":0,"luffy":1,"zoro":0,"sanji":0,"tomoe":0,"law":0,"messi":0,"cristiano":0,"leclerc":0}"#,
+        )
+        .unwrap();
+        let loaded = load_from_dir(temp.path());
+        assert_eq!(loaded.count(Species::Cat), 2);
+        assert_eq!(loaded.count(Species::Duck), 0);
+        assert!(loaded.duck_positions.is_empty());
+        assert_eq!(loaded.total(), 4);
+    }
+
+    #[test]
+    fn duck_count_and_positions_round_trip_through_json() {
+        let temp = TempDir::new("duckpositions");
+        let mut selection = Selection::from_species([Species::Duck, Species::Duck]);
+        assert_eq!(selection.count(Species::Duck), 2);
+        selection.duck_positions = vec![
+            DuckPosition { x: 120, y: 340 },
+            DuckPosition { x: -40, y: 520 },
+        ];
+        save_to_dir(temp.path(), &selection).unwrap();
+        let text = fs::read_to_string(temp.path().join(CONFIG_FILE_NAME)).unwrap();
+        assert!(text.contains("\"pato\": 2"), "json: {text}");
+        assert!(text.contains("\"duck_positions\""), "json: {text}");
+        let loaded = load_from_dir(temp.path());
+        assert_eq!(loaded, selection);
+        assert_eq!(
+            loaded.duck_positions,
+            vec![
+                DuckPosition { x: 120, y: 340 },
+                DuckPosition { x: -40, y: 520 }
+            ]
+        );
+    }
+
+    #[test]
+    fn duck_count_without_saved_position_loads_and_accepts_duck_alias() {
+        let temp = TempDir::new("duckalias");
+        fs::write(temp.path().join(CONFIG_FILE_NAME), r#"{"pato":1}"#).unwrap();
+        let loaded = load_from_dir(temp.path());
+        assert_eq!(loaded.count(Species::Duck), 1);
+        assert!(loaded.duck_positions.is_empty());
+        fs::write(temp.path().join(CONFIG_FILE_NAME), r#"{"duck":2}"#).unwrap();
+        let aliased = load_from_dir(temp.path());
+        assert_eq!(aliased.count(Species::Duck), 2);
+        assert!(aliased.duck_positions.is_empty());
     }
 }

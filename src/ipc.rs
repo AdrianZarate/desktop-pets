@@ -282,6 +282,8 @@ mod tests {
                 messi: 0,
                 cristiano: 0,
                 leclerc: 0,
+                pato: 0,
+                duck_positions: Vec::new(),
                 install_prompt_declined_for: None,
             },
         };
@@ -332,6 +334,19 @@ mod tests {
                 "json missing {key}: {json}"
             );
         }
+        assert_eq!(decode_message(&bytes), Some(message));
+    }
+
+    #[test]
+    fn apply_message_round_trips_duck_count() {
+        let mut selection = Selection::default();
+        assert!(selection.remove(Species::Cat));
+        assert!(selection.add(Species::Duck));
+        assert!(selection.add(Species::Duck));
+        let message = BridgeMessage::Apply { selection };
+        let bytes = encode_message(&message);
+        let json = std::str::from_utf8(&bytes).unwrap();
+        assert!(json.contains("\"pato\":2"), "json: {json}");
         assert_eq!(decode_message(&bytes), Some(message));
     }
 

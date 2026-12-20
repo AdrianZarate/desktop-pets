@@ -3,8 +3,10 @@
 Aplicación de escritorio para Windows escrita en Rust. Una o varias mascotas
 virtuales de pixel art dibujadas por código pasean por encima de todas las
 ventanas y de todos los monitores, caminan, se sientan, tienen sus
-comportamientos propios y se pueden arrastrar con el mouse. Incluye un selector nativo de mascotas y un ícono en
-la bandeja del sistema para controlar la app.
+comportamientos propios y se pueden arrastrar con el mouse; entre ellas hay un
+pato de goma que se queda quietecito donde lo dejes para acompañarte mientras
+trabajás. Incluye un selector nativo de mascotas y un ícono en la bandeja del
+sistema para controlar la app.
 
 ## Descarga
 
@@ -93,6 +95,8 @@ cargo run --release
 cargo run --release -- --count 3
 cargo run --release -- --pet gato,perro,vaca,caballo,pollo,luffy,zoro
 cargo run --release -- --pet sanji,tomoe,law,messi,cristiano,leclerc
+cargo run --release -- --pet pato
+cargo run --release -- --pet gato,pato,duck
 cargo run --release -- --check-update
 cargo run --release -- --version
 cargo run --release -- --help
@@ -106,11 +110,11 @@ Opciones:
   una cantidad fija, no abre el selector y no pisa la selección guardada
 - `--pet LISTA` — muestra exactamente las especies indicadas, separadas por
   coma: `gato`, `perro`, `vaca`, `caballo`, `pollo`, `luffy`, `zoro`, `sanji`,
-  `tomoe`, `law`, `messi`, `cristiano` (alias `ronaldo`) y `leclerc` (también
-  se aceptan los alias en inglés `cat`, `dog`, `cow`, `horse`, `chicken`). No
-  distingue mayúsculas y permite repetidas, por ejemplo
-  `--pet gato,gato,pollo` o `--pet luffy,zoro`. No abre el selector ni modifica
-  la selección guardada. No se puede combinar con `--count` ni con
+  `tomoe`, `law`, `messi`, `cristiano` (alias `ronaldo`), `leclerc` y `pato`
+  (alias `duck`) (también se aceptan los alias en inglés `cat`, `dog`, `cow`,
+  `horse`, `chicken`). No distingue mayúsculas y permite repetidas, por
+  ejemplo `--pet gato,gato,pollo` o `--pet luffy,zoro`. No abre el selector ni
+  modifica la selección guardada. No se puede combinar con `--count` ni con
   `--selector`.
 - `--selector` — abre solo la ventana del selector de mascotas (uso
   avanzado/interno; normalmente se abre al iniciar o desde la bandeja)
@@ -129,9 +133,10 @@ Opciones:
 - `--help` — muestra la ayuda y sale
 
 Especies disponibles: **Gato**, **Perro**, **Vaca**, **Caballo**, **Pollo**,
-**Luffy**, **Zoro**, **Sanji**, **Tomoe**, **Law**, **Messi**, **Cristiano** y
-**Leclerc**. Todas tienen arte pixel art propio y animaciones para reposo,
-caminata, ser arrastradas y caer. Los animales (Gato, Perro, Vaca, Caballo y
+**Luffy**, **Zoro**, **Sanji**, **Tomoe**, **Law**, **Messi**, **Cristiano**,
+**Leclerc** y **Pato**. Todas tienen arte pixel art propio; salvo el Pato, que
+es un pato de goma quietecito con animaciones en el lugar, todas tienen
+animaciones para reposo, caminata, ser arrastradas y caer. Los animales (Gato, Perro, Vaca, Caballo y
 Pollo) se dibujan en 32×32 píxeles lógicos escalados ×3 y además se sientan;
 solo el gato duerme (con la “z”), mientras que el perro ladra, la vaca y el
 caballo comen pasto y el pollo picotea maíz.
@@ -206,6 +211,30 @@ característicos, se puede arrastrar y cae con gravedad como el resto.
 - Cada 25-40 s hace su gesto característico: celebra con puño, trofeo y
   champán, y después retoma la caminata o el manejo.
 
+**Pato** (`--pet pato`, alias `duck`)
+
+Un pato de goma clásico, amarillo con pico naranja y brillito plástico, pensado
+para acompañarte en las jornadas largas de trabajo. Está inspirado en la idea
+de «explicarle tu problema al pato» (*rubber duck debugging*): cuando te
+trabás con algo, contale en voz alta qué estás haciendo o qué te pasa; el pato
+no responde ni hace ruido, pero ayuda a ordenar las ideas. Se dibuja en 64×64
+píxeles lógicos escalados ×2, igual que los personajes.
+
+- **Nunca camina ni se mueve solo** y no emite sonidos: se queda donde lo
+  dejaste.
+- Se puede arrastrar con el mouse como las demás, pero al soltarlo **queda
+  exactamente donde lo soltaste**, siempre dentro del área de trabajo de algún
+  monitor (no cae con gravedad).
+- Su **posición se recuerda en la configuración** y se restaura al volver a
+  abrir la app; si ese lugar ya no está en la pantalla, aparece abajo a la
+  derecha del área de trabajo principal. Si hay varios patos, se acomodan con
+  un pequeño desfase para no superponerse exactamente.
+- Un **clic sin arrastrar** lo aplasta un instante con un globo de “¡Cuac!”.
+- En reposo se balancea suavemente y parpadea; cada 25-40 s hace uno de sus
+  gestos en el lugar: inclina la cabeza como escuchando, asiente, se acicala
+  las plumas, hace “¡Cuac!” o muestra una frase para pensar: “Contame…”,
+  “¿Y eso por qué?”, “Paso a paso” o “Tomate un agua”.
+
 ## Ícono de la aplicación
 
 El `.exe` lleva incrustado un ícono de varios tamaños (16, 24, 32, 48, 64 y
@@ -227,10 +256,10 @@ extra de compilación.
 
 El selector se abre al iniciar cuando la app no recibe argumentos de línea de
 comandos, y desde **Elegir mascotas…** en el menú de la bandeja. Es una ventana
-fija titulada "Mascota virtual — Elegí tus mascotas" con una grilla de 13
+fija titulada "Mascota virtual — Elegí tus mascotas" con una grilla de 14
 tarjetas sin barra de desplazamiento, en tres filas (5 arriba con los animales
-y 4 + 4 abajo con los personajes) para Gato, Perro, Vaca, Caballo, Pollo,
-Luffy, Zoro, Sanji, Tomoe, Law, Messi, Cristiano y Leclerc. Cada
+y 5 + 4 abajo con los personajes y Pato) para Gato, Perro, Vaca, Caballo,
+Pollo, Luffy, Zoro, Sanji, Tomoe, Law, Messi, Cristiano, Leclerc y Pato. Cada
 tarjeta muestra una vista previa animada grande, el nombre de la especie y un
 control `−` / cantidad / `+`. Cada especie admite entre 0 y 10 mascotas y el
 total está limitado a 32.
@@ -254,10 +283,13 @@ de la app activa a la vez; si la abrís de nuevo mientras ya está corriendo, le
 pide a esa copia que muestre el selector.
 
 La selección se guarda en `%APPDATA%\mascota-virtual\config.json` cada vez que
-se aplica (se escribe de forma atómica con un archivo temporal). Si el archivo
-no existe o está corrupto, se usa un Gato por defecto. Para pruebas o
-ejecuciones de humo, la variable de entorno `MASCOTA_VIRTUAL_CONFIG_DIR`
-reemplaza el directorio de configuración.
+se aplica (se escribe de forma atómica con un archivo temporal). Ahí también se
+guarda la posición de los patos; si el archivo viene de una versión anterior y
+no tiene ese campo, se carga igual y el pato se ubica abajo a la derecha del
+área de trabajo principal. Si el archivo no existe o
+está corrupto, se usa un Gato por defecto. Para pruebas o ejecuciones de humo,
+la variable de entorno `MASCOTA_VIRTUAL_CONFIG_DIR` reemplaza el directorio de
+configuración.
 
 ## Usar las mascotas
 
@@ -265,7 +297,9 @@ reemplaza el directorio de configuración.
   píxeles transparentes y las zonas fuera de las mascotas dejan pasar los
   clics a las ventanas de abajo.
 - Soltá el mouse y la mascota cae con gravedad hasta el borde inferior del área
-  de trabajo del monitor que tenga debajo.
+  de trabajo del monitor que tenga debajo. La excepción es el Pato: queda
+  exactamente donde lo soltaste, siempre dentro del área de trabajo de algún
+  monitor, y recuerda ese lugar para la próxima vez.
 - Por su cuenta, todas las mascotas alternan caminatas largas (hasta 20 s,
   normalmente entre 8 y 20 s) con pausas cortas (2-5 s; reposo, o sentarse en
   los animales). Cada mascota tiene su propio reloj y cada 25-40 s (al azar,
@@ -275,15 +309,19 @@ reemplaza el directorio de configuración.
   En los animales: el gato duerme, el perro ladra con un globo de “¡Guau!”, la
   vaca y el caballo bajan la cabeza a comer pasto y el pollo picotea granos de
   maíz. Los personajes eligen al azar uno de sus movimientos propios cuando les
-  toca el gesto.
+  toca el gesto. El Pato no camina ni se mueve solo: se queda donde lo dejaste,
+  se balancea y parpadea en reposo, y cada 25-40 s hace su gesto en el lugar
+  (inclinación de cabeza, saludo con la cabeza, acicalarse o una frase para
+  pensar). Un clic sin arrastrar lo aplasta con un globo de “¡Cuac!”.
 - Podés arrastrar a tus mascotas con el mouse en cualquier momento.
 - Si cambiás la barra de tareas (mostrarla u ocultarla automáticamente, moverla
   o cambiar su tamaño), la resolución, el DPI o los monitores mientras la app
   está abierta, las mascotas recalculan el piso al instante: las que quedan por
   debajo del nuevo borde del área de trabajo suben apoyadas sobre él, las que
   quedan elevadas caen con gravedad y las que estaban en un monitor que
-  desapareció se acomodan en el más cercano. Las mascotas se mantienen siempre
-  por delante de la barra de tareas.
+  desapareció se acomodan en el más cercano. El Pato, que no cae, se acomoda
+  dentro del área de trabajo sin cambiar de piso ni entrar en caída. Las
+  mascotas se mantienen siempre por delante de la barra de tareas.
 
 ## Comportamientos de Luffy y Zoro
 

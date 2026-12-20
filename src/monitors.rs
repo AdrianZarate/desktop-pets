@@ -152,6 +152,111 @@ pub fn nearest_floor(monitors: &[MonitorInfo], center_x: i32) -> Option<(i32, i3
         })
 }
 
+/// Clamps a pet box `(x, y, pet_w, pet_h)` into the work area of the monitor
+/// nearest to its center (fully containing it when possible, otherwise
+/// clamping to the nearest work edge). Returns `None` when there are no
+/// monitors.
+pub fn clamp_to_work_area(
+    monitors: &[MonitorInfo],
+    x: i32,
+    y: i32,
+    pet_w: i32,
+    pet_h: i32,
+) -> Option<(i32, i32)> {
+    if monitors.is_empty() {
+        return None;
+    }
+    let center_x = x + pet_w / 2;
+    let center_y = y + pet_h / 2;
+    let mut best: Option<((i64, i64), (i32, i32))> = None;
+    for monitor in monitors {
+        let work = monitor.work;
+        let dx = if center_x < work.left {
+            (work.left - center_x) as i64
+        } else if center_x >= work.right {
+            (center_x - (work.right - 1)) as i64
+        } else {
+            0
+        };
+        let dy = if center_y < work.top {
+            (work.top - center_y) as i64
+        } else if center_y >= work.bottom {
+            (center_y - (work.bottom - 1)) as i64
+        } else {
+            0
+        };
+        let max_x = (work.right - pet_w).max(work.left);
+        let max_y = (work.bottom - pet_h).max(work.top);
+        let clamped = (x.clamp(work.left, max_x), y.clamp(work.top, max_y));
+        let key = (dx, dy);
+        let replace = match best {
+            None => true,
+            Some((previous, _)) => {
+                previous.0 * previous.0 + previous.1 * previous.1 > key.0 * key.0 + key.1 * key.1
+            }
+        };
+        if replace {
+            best = Some((key, clamped));
+        }
+    }
+    best.map(|(_, position)| position)
+}
+
+/// True when the pet box is fully inside some monitor's work area.
+pub fn is_inside_work_area(
+    monitors: &[MonitorInfo],
+    x: i32,
+    y: i32,
+    pet_w: i32,
+    pet_h: i32,
+) -> bool {
+    monitors.iter().any(|monitor| {
+        let work = monitor.work;
+        x >= work.left && y >= work.top && x + pet_w <= work.right && y + pet_h <= work.bottom
+    })
+}
+
+/// Position for a stationary duck: a saved position still on a monitor work
+/// area is restored exactly; otherwise it falls back to the bottom-right
+/// corner of the primary work area. Duplicate positions are offset so several
+/// ducks never overlap exactly.
+pub fn restore_duck_position(
+    monitors: &[MonitorInfo],
+    saved: Option<(i32, i32)>,
+    pet_w: i32,
+    pet_h: i32,
+    occupied: &[(i32, i32)],
+) -> Option<(i32, i32)> {
+    if monitors.is_empty() {
+        return None;
+    }
+    let base = match saved {
+        Some((x, y)) if is_inside_work_area(monitors, x, y, pet_w, pet_h) => (x, y),
+        _ => {
+            let primary = monitors.iter().find(|m| m.primary).unwrap_or(&monitors[0]);
+            let max_x = (primary.work.right - pet_w).max(primary.work.left);
+            let max_y = (primary.work.bottom - pet_h).max(primary.work.top);
+            (max_x, max_y)
+        }
+    };
+    if !occupied.contains(&base) {
+        return Some(base);
+    }
+    let step_x = (pet_w / 2).max(16);
+    let step_y = (pet_h / 2).max(16);
+    let mut candidate = base;
+    for attempt in 1..=64i32 {
+        let dx = step_x * attempt;
+        let dy = step_y * ((attempt - 1) / 4);
+        candidate =
+            clamp_to_work_area(monitors, base.0 - dx, base.1 - dy, pet_w, pet_h).unwrap_or(base);
+        if !occupied.contains(&candidate) {
+            break;
+        }
+    }
+    Some(candidate)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -237,5 +342,95 @@ mod tests {
         let gap = [monitor(0, 1000, 1000), monitor(1100, 2000, 1080)];
         assert_eq!(nearest_floor(&gap, 1020), Some((999, 1000)));
         assert_eq!(nearest_floor(&gap, 1050), Some((1100, 1080)));
+    }
+    fn full_monitor(left: i32, top: i32, right: i32, bottom: i32, primary: bool) -> MonitorInfo {
+        MonitorInfo {
+            monitor: Rect::new(left, top, right, bottom),
+            work: Rect::new(left, top, right, bottom),
+            primary,
+        }
+    }
+
+    #[test]
+    fn clamp_to_work_area_keeps_inside_and_clamps_outside_monitors() {
+        let monitors = [
+            full_monitor(0, 0, 1920, 1040, true),
+            full_monitor(1920, 0, 3200, 1000, false),
+        ];
+        assert_eq!(
+            clamp_to_work_area(&monitors, 300, 400, 128, 128),
+            Some((300, 400))
+        );
+        assert_eq!(
+            clamp_to_work_area(&monitors, -500, 400, 128, 128),
+            Some((0, 400))
+        );
+        assert_eq!(
+            clamp_to_work_area(&monitors, 1850, 1000, 128, 128),
+            Some((1792, 912))
+        );
+        assert_eq!(clamp_to_work_area(&[], 0, 0, 128, 128), None);
+    }
+
+    #[test]
+    fn restore_duck_keeps_onscreen_position_and_offsets_duplicate_fallbacks() {
+        let monitors = [
+            full_monitor(0, 0, 1920, 1040, true),
+            full_monitor(-1280, 0, 0, 1024, false),
+        ];
+        let pet = 128;
+        assert_eq!(
+            restore_duck_position(&monitors, Some((300, 400)), pet, pet, &[]),
+            Some((300, 400))
+        );
+        assert_eq!(
+            restore_duck_position(&monitors, Some((-900, 200)), pet, pet, &[]),
+            Some((-900, 200)),
+            "a saved position on a secondary monitor stays there"
+        );
+        let first = restore_duck_position(&monitors, None, pet, pet, &[]).unwrap();
+        assert_eq!(
+            first,
+            (1920 - pet, 1040 - pet),
+            "bottom-right of primary work area"
+        );
+        let second = restore_duck_position(&monitors, None, pet, pet, &[first]).unwrap();
+        assert_ne!(second, first, "several ducks must not overlap exactly");
+        assert!(is_inside_work_area(
+            &[monitors[0]],
+            second.0,
+            second.1,
+            pet,
+            pet
+        ));
+    }
+
+    #[test]
+    fn restore_duck_falls_back_to_primary_bottom_right_when_saved_spot_is_offscreen() {
+        let monitors = [
+            full_monitor(0, 0, 1920, 1040, true),
+            full_monitor(1920, 0, 3200, 1000, false),
+        ];
+        let pet = 128;
+        let fallback = restore_duck_position(&monitors, None, pet, pet, &[]).unwrap();
+        for offscreen in [(5000, 5000), (-500, 200), (1900, 1000)] {
+            assert_eq!(
+                restore_duck_position(&monitors, Some(offscreen), pet, pet, &[]),
+                Some(fallback),
+                "saved position {offscreen:?} is outside every work area"
+            );
+        }
+    }
+
+    #[test]
+    fn restore_duck_offsets_identical_saved_positions() {
+        let monitors = [full_monitor(0, 0, 1920, 1040, true)];
+        let pet = 128;
+        let first = restore_duck_position(&monitors, Some((400, 400)), pet, pet, &[]).unwrap();
+        let second =
+            restore_duck_position(&monitors, Some((400, 400)), pet, pet, &[first]).unwrap();
+        assert_eq!(first, (400, 400));
+        assert_ne!(second, first);
+        assert!(is_inside_work_area(&monitors, second.0, second.1, pet, pet));
     }
 }

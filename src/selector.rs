@@ -427,13 +427,13 @@ fn render_selector(
         .show(ctx, |ui| {
             let content_width = ui.available_width();
             ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-            // 13 cards in 3 rows: the five animals, then the eight characters
-            // in two rows of four (5 + 4 + 4), all visible without a scrollbar.
-            let (animals, characters) = Species::ALL.split_at(CARD_COLUMNS);
+            // 14 cards in 3 rows: the five animals, then the characters and
+            // Pato in rows of five and four (5 + 5 + 4), all visible without
+            // a scrollbar.
             let rows: [&[Species]; 3] = [
-                animals,
-                &characters[..characters.len() / 2],
-                &characters[characters.len() / 2..],
+                &Species::ALL[..CARD_COLUMNS],
+                &Species::ALL[CARD_COLUMNS..CARD_COLUMNS * 2],
+                &Species::ALL[CARD_COLUMNS * 2..],
             ];
             for (row_index, row) in rows.iter().enumerate() {
                 if row_index > 0 {
@@ -742,6 +742,7 @@ fn species_backdrop(species: Species) -> Color32 {
         Species::Messi => Color32::from_rgb(208, 232, 252),
         Species::Cristiano => Color32::from_rgb(232, 246, 228),
         Species::Leclerc => Color32::from_rgb(255, 220, 208),
+        Species::Duck => Color32::from_rgb(206, 240, 245),
     }
 }
 
@@ -803,7 +804,7 @@ mod tests {
             })
             .map(|(rect, _)| *rect)
             .collect();
-        assert_eq!(cards.len(), 13);
+        assert_eq!(cards.len(), 14);
         for card in &cards {
             assert!(
                 window.contains_rect(*card),
@@ -863,10 +864,11 @@ mod tests {
             Species::Messi,
             Species::Cristiano,
             Species::Leclerc,
+            Species::Duck,
         ] {
             assert_eq!(preview_scale(species), 2, "{species:?}");
         }
-        assert_eq!(Species::ALL.len(), 13);
+        assert_eq!(Species::ALL.len(), 14);
     }
 
     #[test]
@@ -897,7 +899,7 @@ mod tests {
     }
 
     #[test]
-    fn selector_renders_thirteen_cards_without_overlap_in_rows_5_4_4() {
+    fn selector_renders_fourteen_cards_without_overlap_in_rows_5_5_4() {
         let mut harness = HeadlessSelector::new();
         let mut selection = Selection::default();
         let (_, output) = harness.frame(&mut selection, Vec::new());
@@ -916,6 +918,7 @@ mod tests {
             "Messi",
             "Cristiano",
             "Leclerc",
+            "Pato",
         ] {
             assert!(
                 texts.iter().any(|(text, _)| text == label),
@@ -937,7 +940,7 @@ mod tests {
             })
             .map(|(rect, _)| rect)
             .collect();
-        assert_eq!(cards.len(), 13, "expected 13 species cards, got {cards:?}");
+        assert_eq!(cards.len(), 14, "expected 14 species cards, got {cards:?}");
         for (index, card) in cards.iter().enumerate() {
             assert!(
                 window.contains_rect(*card),
@@ -963,7 +966,7 @@ mod tests {
                 .expect("card row");
             per_row[row] += 1;
         }
-        assert_eq!(per_row, vec![5, 4, 4], "rows must be 5+4+4");
+        assert_eq!(per_row, vec![5, 5, 4], "rows must be 5+5+4");
     }
 
     #[test]
@@ -977,6 +980,7 @@ mod tests {
             Species::Messi,
             Species::Cristiano,
             Species::Leclerc,
+            Species::Duck,
         ] {
             let before = selection.count(species);
             assert!(!harness.click(&mut selection, species, "+"));
@@ -1312,6 +1316,8 @@ mod tests {
             messi: 0,
             cristiano: 0,
             leclerc: 0,
+            pato: 0,
+            duck_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
 
@@ -1338,6 +1344,8 @@ mod tests {
             messi: 0,
             cristiano: 0,
             leclerc: 0,
+            pato: 0,
+            duck_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
         assert_eq!(selection.total(), config::MAX_TOTAL);
@@ -1371,6 +1379,8 @@ mod tests {
             messi: 0,
             cristiano: 0,
             leclerc: 0,
+            pato: 0,
+            duck_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
         let (_, output) = harness.frame(&mut selection, Vec::new());
@@ -1392,6 +1402,8 @@ mod tests {
                 messi: 0,
                 cristiano: 0,
                 leclerc: 0,
+                pato: 0,
+                duck_positions: Vec::new(),
                 install_prompt_declined_for: None,
             }
         );

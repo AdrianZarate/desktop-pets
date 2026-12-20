@@ -16,6 +16,9 @@ pub const SHAMBLES_REAPPEAR_TICK: u32 =
     SHAMBLES_VANISH_FRAME as u32 * ANIMATION_INTERVAL_TICKS + ANIMATION_INTERVAL_TICKS / 2;
 pub const GRAVITY_ACCEL: i32 = 2;
 pub const TERMINAL_VELOCITY: i32 = 30;
+/// Cursor movement below this many pixels while holding a pet counts as a
+/// click without drag (duck squash reaction).
+pub const CLICK_DRAG_THRESHOLD_PX: i32 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WalkStep {
@@ -225,6 +228,10 @@ pub struct Pet {
     pub behavior: Behavior,
     vy: i32,
     drag_offset: (i32, i32),
+    drag_start_cursor: (i32, i32),
+    drag_moved: bool,
+    /// Chosen DuckThink phrase frame for the current gesture occurrence.
+    duck_phrase: usize,
     /// Ticks spent in the current behavior state (0 on the tick it was
     /// entered), used as the relative clock for state-internal events.
     state_ticks: u32,
@@ -242,6 +249,9 @@ impl Pet {
             behavior: Behavior::new(species, behavior_seed),
             vy: 0,
             drag_offset: (0, 0),
+            drag_start_cursor: (0, 0),
+            drag_moved: false,
+            duck_phrase: 0,
             state_ticks: 0,
         }
     }
@@ -253,6 +263,8 @@ impl Pet {
     /// Starts a mouse drag, preserving the cursor-to-pet grab offset.
     pub fn begin_drag(&mut self, cursor_x: i32, cursor_y: i32) {
         self.drag_offset = drag_offset(self.x, self.y, cursor_x, cursor_y);
+        self.drag_start_cursor = (cursor_x, cursor_y);
+        self.drag_moved = false;
         self.vy = 0;
         self.behavior.enter_dragged();
     }
@@ -262,15 +274,36 @@ impl Pet {
         if self.behavior.state() != BehaviorState::Dragged {
             return;
         }
+        let moved_x = (cursor_x - self.drag_start_cursor.0).abs();
+        let moved_y = (cursor_y - self.drag_start_cursor.1).abs();
+        if moved_x.max(moved_y) > CLICK_DRAG_THRESHOLD_PX {
+            self.drag_moved = true;
+        }
         let (x, y) = dragged_position(cursor_x, cursor_y, self.drag_offset);
         self.x = x;
         self.y = y;
     }
 
-    /// Drops a dragged pet: clamps its center to the nearest monitor when over
-    /// no monitor span, then enters Falling.
-    pub fn release_drag(&mut self, monitors: &[MonitorInfo], pet_w: i32) {
+    /// Drops a dragged pet. Most species clamp to the nearest monitor span and
+    /// enter Falling; the duck stays exactly where it was dropped (clamped to a
+    /// monitor work area) or squashes in place when it was a click without drag.
+    pub fn release_drag(&mut self, monitors: &[MonitorInfo], pet_w: i32, pet_h: i32) {
         if self.behavior.state() != BehaviorState::Dragged {
+            return;
+        }
+        if self.species == Species::Duck {
+            self.vy = 0;
+            if !self.drag_moved {
+                self.behavior.enter_squash();
+                return;
+            }
+            if let Some((x, y)) =
+                monitors::clamp_to_work_area(monitors, self.x, self.y, pet_w, pet_h)
+            {
+                self.x = x;
+                self.y = y;
+            }
+            self.behavior.land();
             return;
         }
         if let Some((clamped_x, _floor)) = resolve_floor(monitors, self.x, pet_w) {
@@ -288,6 +321,18 @@ impl Pet {
         pet_w: i32,
         pet_h: i32,
     ) {
+        if self.species == Species::Duck {
+            if self.behavior.state() == BehaviorState::Dragged {
+                return;
+            }
+            if let Some((x, y)) =
+                monitors::clamp_to_work_area(new_monitors, self.x, self.y, pet_w, pet_h)
+            {
+                self.x = x;
+                self.y = y;
+            }
+            return;
+        }
         let dragged = self.behavior.state() == BehaviorState::Dragged;
         let adjustment = adjust_for_monitors(
             old_monitors,
@@ -326,6 +371,21 @@ impl Pet {
                 return;
             }
             _ => {}
+        }
+
+        if self.species == Species::Duck {
+            let previous_state = self.behavior.state();
+            if let Some(next_state) = self.behavior.tick() {
+                if next_state == BehaviorState::DuckThink {
+                    self.duck_phrase = (self.behavior.random_u64() % 4) as usize;
+                }
+            }
+            if self.behavior.state() == previous_state {
+                self.state_ticks = self.state_ticks.wrapping_add(1);
+            } else {
+                self.state_ticks = 0;
+            }
+            return;
         }
 
         // A pet positioned above its floor (spawn or external move) falls.
@@ -453,6 +513,12 @@ impl Pet {
         let state = self.behavior.state();
         self.frame = if state == BehaviorState::Shambles {
             shambles_frame(self.state_ticks, frame_count)
+        } else if state == BehaviorState::DuckThink {
+            if frame_count == 0 {
+                0
+            } else {
+                self.duck_phrase % frame_count
+            }
         } else {
             animation_frame(state, self.tick, frame_count)
         };
@@ -519,7 +585,13 @@ pub fn animation_frame(state: BehaviorState, tick: u32, frame_count: usize) -> u
         | BehaviorState::Celebrate
         | BehaviorState::FreeKickStance
         | BehaviorState::Siuuu
-        | BehaviorState::Drive => ((tick / ANIMATION_INTERVAL_TICKS) as usize) % frame_count,
+        | BehaviorState::Drive
+        | BehaviorState::HeadTilt
+        | BehaviorState::Nod
+        | BehaviorState::Preen
+        | BehaviorState::Quack
+        | BehaviorState::DuckThink
+        | BehaviorState::Squash => ((tick / ANIMATION_INTERVAL_TICKS) as usize) % frame_count,
     }
 }
 
@@ -890,7 +962,7 @@ mod tests {
         pet.adjust_to_monitors(&old, &new, 48, 48);
         assert_eq!(pet.state(), BehaviorState::Dragged);
         assert_eq!((pet.x, pet.y), (100, 992));
-        pet.release_drag(&new, 48);
+        pet.release_drag(&new, 48, 48);
         for _ in 0..200 {
             pet.advance(&new, 48, 48);
             if pet.state() == BehaviorState::Idle {
@@ -943,7 +1015,7 @@ mod tests {
         let mut pet = Pet::new(100, 992, Species::Cat, 42, false);
         pet.begin_drag(100, 992);
         pet.drag_to(500, 400);
-        pet.release_drag(&monitors, 48);
+        pet.release_drag(&monitors, 48, 48);
         assert_eq!(pet.state(), BehaviorState::Falling);
         assert_eq!(pet.x, 500);
         for _ in 0..200 {
@@ -962,7 +1034,7 @@ mod tests {
         let monitors = [monitor(0, 1000, 1000), monitor(1000, 2000, 1080)];
         let mut pet = Pet::new(2500, 200, Species::Cat, 42, false);
         pet.begin_drag(2500, 200);
-        pet.release_drag(&monitors, 48);
+        pet.release_drag(&monitors, 48, 48);
         assert_eq!(pet.state(), BehaviorState::Falling);
         assert_eq!(pet.x, 1975);
         for _ in 0..200 {
@@ -1455,6 +1527,120 @@ mod tests {
                 assert!(animation_frame(state, tick, 3) < 3, "{state:?} tick {tick}");
                 assert_eq!(animation_frame(state, tick, 0), 0);
             }
+        }
+    }
+    #[test]
+    fn duck_never_moves_or_falls_over_a_long_simulation_without_drag() {
+        let monitors = [monitor(0, 1920, 1040)];
+        let pet_w = 128;
+        let pet_h = 128;
+        let mut pet = Pet::new(400, 200, Species::Duck, 42, false);
+        // Even spawned away from the floor, the duck stays exactly there.
+        assert_eq!((pet.x, pet.y), (400, 200));
+        for step in 0..60_000 {
+            pet.advance(&monitors, pet_w, pet_h);
+            assert_eq!(
+                (pet.x, pet.y),
+                (400, 200),
+                "duck moved at step {step} in state {:?}",
+                pet.state()
+            );
+            assert!(
+                !matches!(
+                    pet.state(),
+                    BehaviorState::Walk
+                        | BehaviorState::Falling
+                        | BehaviorState::Sit
+                        | BehaviorState::Sleep
+                ),
+                "duck entered {:?} at step {step}",
+                pet.state()
+            );
+            let state = pet.state();
+            assert!(BehaviorState::DUCK_STATES.contains(&state), "{state:?}");
+        }
+    }
+
+    #[test]
+    fn duck_drop_stays_where_dropped_without_falling_and_clamps_to_work_area() {
+        let monitors = [monitor(301, 1920, 1040)];
+        let pet_w = 128;
+        let pet_h = 128;
+        let mut pet = Pet::new(400, 600, Species::Duck, 42, false);
+        pet.begin_drag(400, 600);
+        pet.drag_to(600, 300);
+        assert_eq!((pet.x, pet.y), (600, 300));
+        pet.release_drag(&monitors, pet_w, pet_h);
+        assert_ne!(pet.state(), BehaviorState::Falling);
+        assert_eq!((pet.x, pet.y), (600, 300), "stays exactly where dropped");
+        for _ in 0..3000 {
+            pet.advance(&monitors, pet_w, pet_h);
+            assert_ne!(pet.state(), BehaviorState::Falling);
+            assert_eq!((pet.x, pet.y), (600, 300));
+        }
+        // Dropping outside the work area clamps into the nearest work area.
+        pet.begin_drag(pet.x, pet.y);
+        pet.drag_to(5000, -400);
+        pet.release_drag(&monitors, pet_w, pet_h);
+        assert_ne!(pet.state(), BehaviorState::Falling);
+        let work = monitors[0].work;
+        assert!(
+            pet.x >= work.left && pet.x + pet_w <= work.right,
+            "x {}",
+            pet.x
+        );
+        assert!(
+            pet.y >= work.top && pet.y + pet_h <= work.bottom,
+            "y {}",
+            pet.y
+        );
+        let dropped = (pet.x, pet.y);
+        for _ in 0..1000 {
+            pet.advance(&monitors, pet_w, pet_h);
+            assert_eq!((pet.x, pet.y), dropped);
+            assert_ne!(pet.state(), BehaviorState::Falling);
+        }
+    }
+
+    #[test]
+    fn duck_click_without_drag_squashes_with_quack_bubble_and_returns_to_idle() {
+        let monitors = [monitor(0, 1920, 1040)];
+        let mut pet = Pet::new(500, 500, Species::Duck, 42, false);
+        pet.begin_drag(510, 510);
+        pet.release_drag(&monitors, 128, 128);
+        assert_eq!(
+            pet.state(),
+            BehaviorState::Squash,
+            "click without drag starts the squash animation"
+        );
+        assert_eq!((pet.x, pet.y), (500, 500), "click keeps the duck in place");
+        let squash_frames = crate::sprite::frames_for(Species::Duck, BehaviorState::Squash);
+        assert!(!squash_frames.is_empty());
+        assert!(squash_frames.iter().all(crate::sprite::Sprite::has_overlay));
+        let mut returned_to_idle = false;
+        for _ in 0..600 {
+            pet.advance(&monitors, 128, 128);
+            assert_eq!((pet.x, pet.y), (500, 500));
+            assert_ne!(pet.state(), BehaviorState::Falling);
+            if pet.state() == BehaviorState::Idle {
+                returned_to_idle = true;
+                break;
+            }
+        }
+        assert!(returned_to_idle, "squash animation must return to Idle");
+    }
+
+    #[test]
+    fn duck_monitor_change_clamps_in_place_without_falling() {
+        let old = [monitor(0, 1920, 700)];
+        let new = [monitor(0, 1920, 1040)];
+        let mut pet = Pet::new(300, 600, Species::Duck, 42, false);
+        pet.adjust_to_monitors(&old, &new, 128, 128);
+        assert_ne!(pet.state(), BehaviorState::Falling);
+        assert_eq!((pet.x, pet.y), (300, 600), "still inside the new work area");
+        for _ in 0..100 {
+            pet.advance(&new, 128, 128);
+            assert_eq!((pet.x, pet.y), (300, 600));
         }
     }
 }

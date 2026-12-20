@@ -66,11 +66,23 @@ pub enum BehaviorState {
     Siuuu,
     /// Leclerc: driving the red F1 car rightwards, faster than walking.
     Drive,
+    /// Duck: tilting its head sideways as if listening.
+    HeadTilt,
+    /// Duck: nodding its head.
+    Nod,
+    /// Duck: preening its feathers.
+    Preen,
+    /// Duck: opening its beak with a "¡Cuac!" bubble.
+    Quack,
+    /// Duck: showing a short thinking phrase bubble.
+    DuckThink,
+    /// Duck: squashed reaction when clicked without dragging.
+    Squash,
 }
 
 impl BehaviorState {
     /// Every state defined by the app (superset of any single species set).
-    pub const ALL: [BehaviorState; 31] = [
+    pub const ALL: [BehaviorState; 37] = [
         BehaviorState::Idle,
         BehaviorState::Walk,
         BehaviorState::Sit,
@@ -102,6 +114,12 @@ impl BehaviorState {
         BehaviorState::FreeKickStance,
         BehaviorState::Siuuu,
         BehaviorState::Drive,
+        BehaviorState::HeadTilt,
+        BehaviorState::Nod,
+        BehaviorState::Preen,
+        BehaviorState::Quack,
+        BehaviorState::DuckThink,
+        BehaviorState::Squash,
     ];
 
     /// The cat is the only animal that still sleeps.
@@ -230,6 +248,19 @@ impl BehaviorState {
         BehaviorState::Falling,
     ];
 
+    /// Duck never walks, sits, sleeps or falls: it only stays in place with
+    /// its own in-place animations, plus input-driven dragging and clicking.
+    pub const DUCK_STATES: [BehaviorState; 8] = [
+        BehaviorState::Idle,
+        BehaviorState::Dragged,
+        BehaviorState::Squash,
+        BehaviorState::HeadTilt,
+        BehaviorState::Nod,
+        BehaviorState::Preen,
+        BehaviorState::Quack,
+        BehaviorState::DuckThink,
+    ];
+
     pub fn index(self) -> usize {
         match self {
             BehaviorState::Idle => 0,
@@ -263,6 +294,12 @@ impl BehaviorState {
             BehaviorState::FreeKickStance => 28,
             BehaviorState::Siuuu => 29,
             BehaviorState::Drive => 30,
+            BehaviorState::HeadTilt => 31,
+            BehaviorState::Nod => 32,
+            BehaviorState::Preen => 33,
+            BehaviorState::Quack => 34,
+            BehaviorState::DuckThink => 35,
+            BehaviorState::Squash => 36,
         }
     }
 
@@ -307,6 +344,12 @@ impl BehaviorState {
             // Short wind-up: FreeKickStance always leads into Shot.
             BehaviorState::FreeKickStance => (32, 40),
             BehaviorState::Siuuu => (56, 72),
+            BehaviorState::HeadTilt
+            | BehaviorState::Nod
+            | BehaviorState::Preen
+            | BehaviorState::Quack
+            | BehaviorState::DuckThink => (2 * tps, 4 * tps),
+            BehaviorState::Squash => (24, 24),
         }
     }
 }
@@ -413,6 +456,14 @@ impl Behavior {
         self.in_gesture = false;
     }
 
+    /// Enters the duck's click reaction: a short squash animation that then
+    /// returns to the stationary idle loop without touching the gesture timer.
+    pub fn enter_squash(&mut self) {
+        self.state = BehaviorState::Squash;
+        self.ticks_left = duration_range_for(self.species, BehaviorState::Squash).0;
+        self.in_gesture = false;
+    }
+
     /// Forces a state change with a fresh duration, used by direction-driven
     /// rules (Leclerc switches between Walk and Drive).
     pub fn force_state(&mut self, next: BehaviorState) {
@@ -432,6 +483,16 @@ impl Behavior {
             return None;
         }
 
+        if self.species == Species::Duck && self.state == BehaviorState::Squash {
+            self.ticks_left = self.ticks_left.saturating_sub(1);
+            if self.ticks_left > 0 {
+                return None;
+            }
+            self.state = BehaviorState::Idle;
+            self.ticks_left = pick_duration(self.species, self.state, &mut self.rng);
+            return Some(self.state);
+        }
+
         if self.in_gesture {
             self.ticks_left = self.ticks_left.saturating_sub(1);
             if self.ticks_left > 0 {
@@ -444,6 +505,11 @@ impl Behavior {
                 return Some(self.state);
             }
             self.in_gesture = false;
+            if self.species == Species::Duck {
+                self.state = BehaviorState::Idle;
+                self.ticks_left = pick_duration(self.species, self.state, &mut self.rng);
+                return Some(self.state);
+            }
             self.state = BehaviorState::Walk;
             self.ticks_left = pick_duration(self.species, self.state, &mut self.rng);
             return Some(self.state);
@@ -467,7 +533,9 @@ impl Behavior {
             return Some(gesture);
         }
         if state_finished {
-            let next = if matches!(self.state, BehaviorState::Walk | BehaviorState::Drive) {
+            let next = if self.species == Species::Duck {
+                BehaviorState::Idle
+            } else if matches!(self.state, BehaviorState::Walk | BehaviorState::Drive) {
                 choose_pause(self.species, &mut self.rng)
             } else {
                 BehaviorState::Walk
@@ -506,6 +574,7 @@ fn gesture_states(species: Species) -> &'static [BehaviorState] {
         // FreeKickStance always chains into Shot as one gesture.
         Species::Cristiano => &[FreeKickStance, Siuuu],
         Species::Leclerc => &[Celebrate],
+        Species::Duck => &[HeadTilt, Nod, Preen, Quack, DuckThink],
     }
 }
 
@@ -1021,7 +1090,7 @@ mod tests {
 
     #[test]
     fn dragged_pauses_timer_and_transitions_through_falling_to_idle() {
-        for species in [Species::Cat, Species::Luffy, Species::Zoro] {
+        for species in [Species::Cat, Species::Luffy, Species::Zoro, Species::Duck] {
             let mut behavior = Behavior::new(species, 42);
             for _ in 0..10 {
                 behavior.tick();
@@ -1056,7 +1125,7 @@ mod tests {
         }
     }
 
-    fn all_species() -> [Species; 13] {
+    fn all_species() -> [Species; 14] {
         [
             Species::Cat,
             Species::Dog,
@@ -1071,6 +1140,7 @@ mod tests {
             Species::Messi,
             Species::Cristiano,
             Species::Leclerc,
+            Species::Duck,
         ]
     }
 
@@ -1096,6 +1166,7 @@ mod tests {
             Species::Messi => &[Shot, Celebrate],
             Species::Cristiano => &[FreeKickStance, Shot, Siuuu],
             Species::Leclerc => &[Celebrate],
+            Species::Duck => &[HeadTilt, Nod, Preen, Quack, DuckThink],
         }
     }
 
@@ -1164,6 +1235,11 @@ mod tests {
         let pause_low = PAUSE_DURATION_SECONDS.0 * tps;
         let pause_high = PAUSE_DURATION_SECONDS.1 * tps;
         for (index, species) in all_species().into_iter().enumerate() {
+            if species == Species::Duck {
+                // The duck never walks; its stationary idle loop is covered by
+                // `duck_never_walks_and_gestures_only_on_the_timer`.
+                continue;
+            }
             let seed = 211 + (index as u64 + 1) * 7919;
             let mut behavior = Behavior::new(species, seed);
             let mut previous = behavior.state();
@@ -1248,10 +1324,14 @@ mod tests {
                             );
                         }
                     } else if !is_loop_state(previous) && is_loop_state(next) {
+                        let expected_next = if species == Species::Duck {
+                            BehaviorState::Idle
+                        } else {
+                            BehaviorState::Walk
+                        };
                         assert_eq!(
-                            next,
-                            BehaviorState::Walk,
-                            "{species:?} gesture {previous:?} must return to the walk loop"
+                            next, expected_next,
+                            "{species:?} gesture {previous:?} must return to its rest loop"
                         );
                     }
                     previous = next;
@@ -1344,6 +1424,113 @@ mod tests {
                     "{species:?} pets with different seeds synced a gesture at tick {tick}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn duck_never_walks_and_gestures_only_on_the_timer() {
+        use BehaviorState::*;
+        let tps = TICKS_PER_SECOND;
+        let gestures = [HeadTilt, Nod, Preen, Quack, DuckThink];
+        assert_eq!(gesture_states(Species::Duck), &gestures);
+        for unexpected in [
+            BehaviorState::Sleep,
+            BehaviorState::Bark,
+            BehaviorState::Graze,
+            BehaviorState::PeckCorn,
+            BehaviorState::Shambles,
+            BehaviorState::Drive,
+            BehaviorState::Squash,
+        ] {
+            assert!(
+                !gesture_states(Species::Duck).contains(&unexpected),
+                "duck gesture set must not contain {unexpected:?}"
+            );
+        }
+        let pause_min = PAUSE_DURATION_SECONDS.0 * tps;
+        let pause_max = PAUSE_DURATION_SECONDS.1 * tps;
+        let timer_min = GESTURE_TIMER_SECONDS.0 * tps;
+        let timer_max = GESTURE_TIMER_SECONDS.1 * tps;
+        let mut observed: Vec<BehaviorState> = Vec::new();
+        for seed in 1..=20u64 {
+            let mut behavior = Behavior::new(Species::Duck, seed * 7919);
+            let mut previous = behavior.state();
+            let mut elapsed = 0u32;
+            let mut last_gesture_start: Option<u32> = None;
+            let mut current_tick = 0u32;
+            let mut saw_idle_segment = false;
+            for _ in 0..600 * tps {
+                current_tick += 1;
+                elapsed += 1;
+                if let Some(next) = behavior.tick() {
+                    assert!(
+                        BehaviorState::DUCK_STATES.contains(&next),
+                        "duck seed {seed} entered {next:?}"
+                    );
+                    assert!(
+                        !matches!(
+                            next,
+                            BehaviorState::Walk
+                                | BehaviorState::Sit
+                                | BehaviorState::Sleep
+                                | BehaviorState::Falling
+                        ),
+                        "duck must never walk, sit, sleep or fall: {next:?}"
+                    );
+                    let next_is_gesture = gestures.contains(&next);
+                    if previous == BehaviorState::Idle && next == BehaviorState::Idle {
+                        assert!(
+                            (pause_min..=pause_max).contains(&elapsed),
+                            "duck idle lasted {elapsed}, expected {pause_min}..={pause_max}"
+                        );
+                        saw_idle_segment = true;
+                    }
+                    if previous == BehaviorState::Idle && next_is_gesture {
+                        assert!(
+                            elapsed <= pause_max,
+                            "duck idle interrupted after {elapsed} > {pause_max}"
+                        );
+                        if let Some(last) = last_gesture_start {
+                            let interval = current_tick - last;
+                            assert!(
+                                interval >= timer_min,
+                                "duck gesture interval {interval} < {timer_min}"
+                            );
+                            assert!(
+                                interval <= timer_max * 2,
+                                "duck gesture interval suspiciously long: {interval}"
+                            );
+                        }
+                        last_gesture_start = Some(current_tick);
+                        if !observed.contains(&next) {
+                            observed.push(next);
+                        }
+                    }
+                    if next_is_gesture {
+                        let (min, max) = duration_range_for(Species::Duck, next);
+                        assert!((min..=max).contains(&behavior.ticks_remaining()));
+                    }
+                    if gestures.contains(&previous) && !next_is_gesture {
+                        assert_eq!(
+                            next,
+                            BehaviorState::Idle,
+                            "duck gesture must return to Idle"
+                        );
+                    }
+                    previous = next;
+                    elapsed = 0;
+                }
+            }
+            assert!(
+                saw_idle_segment,
+                "duck seed {seed} must complete idle pauses"
+            );
+        }
+        for gesture in gestures {
+            assert!(
+                observed.contains(&gesture),
+                "duck never performed {gesture:?}; observed {observed:?}"
+            );
         }
     }
 

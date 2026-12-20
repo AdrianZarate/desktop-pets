@@ -8,6 +8,8 @@ mod cow;
 mod cristiano;
 #[path = "sprite/dog.rs"]
 mod dog;
+#[path = "sprite/duck.rs"]
+mod duck;
 #[path = "sprite/horse.rs"]
 mod horse;
 #[path = "sprite/law.rs"]
@@ -56,12 +58,13 @@ pub enum Species {
     Messi,
     Cristiano,
     Leclerc,
+    Duck,
 }
 
 impl Species {
     /// Number of species, also the length of the per-species arrays in the
     /// config selection diff.
-    pub const COUNT: usize = 13;
+    pub const COUNT: usize = 14;
 
     pub const ALL: [Species; Species::COUNT] = [
         Species::Cat,
@@ -77,6 +80,7 @@ impl Species {
         Species::Messi,
         Species::Cristiano,
         Species::Leclerc,
+        Species::Duck,
     ];
 
     pub fn label(self) -> &'static str {
@@ -94,6 +98,7 @@ impl Species {
             Species::Messi => "Messi",
             Species::Cristiano => "Cristiano",
             Species::Leclerc => "Leclerc",
+            Species::Duck => "Pato",
         }
     }
 
@@ -112,6 +117,7 @@ impl Species {
             Species::Messi => "messi",
             Species::Cristiano => "cristiano",
             Species::Leclerc => "leclerc",
+            Species::Duck => "pato",
         }
     }
 
@@ -130,6 +136,7 @@ impl Species {
             "messi" => Some(Species::Messi),
             "cristiano" | "ronaldo" => Some(Species::Cristiano),
             "leclerc" => Some(Species::Leclerc),
+            "pato" | "duck" => Some(Species::Duck),
             _ => None,
         }
     }
@@ -149,6 +156,7 @@ impl Species {
             Species::Messi => 10,
             Species::Cristiano => 11,
             Species::Leclerc => 12,
+            Species::Duck => 13,
         }
     }
 
@@ -164,7 +172,8 @@ impl Species {
             | Species::Law
             | Species::Messi
             | Species::Cristiano
-            | Species::Leclerc => (CHARACTER_SPRITE_SIZE, CHARACTER_SPRITE_SIZE),
+            | Species::Leclerc
+            | Species::Duck => (CHARACTER_SPRITE_SIZE, CHARACTER_SPRITE_SIZE),
             _ => (SPRITE_WIDTH, SPRITE_HEIGHT),
         }
     }
@@ -179,7 +188,8 @@ impl Species {
             | Species::Law
             | Species::Messi
             | Species::Cristiano
-            | Species::Leclerc => CHARACTER_SPRITE_SCALE,
+            | Species::Leclerc
+            | Species::Duck => CHARACTER_SPRITE_SCALE,
             _ => SPRITE_SCALE,
         }
     }
@@ -197,6 +207,7 @@ impl Species {
             Species::Messi => &BehaviorState::MESSI_STATES,
             Species::Cristiano => &BehaviorState::CRISTIANO_STATES,
             Species::Leclerc => &BehaviorState::LECLERC_STATES,
+            Species::Duck => &BehaviorState::DUCK_STATES,
             Species::Cat => &BehaviorState::CAT_STATES,
             Species::Dog => &BehaviorState::DOG_STATES,
             Species::Cow => &BehaviorState::COW_STATES,
@@ -770,6 +781,7 @@ pub fn frames_for(species: Species, state: BehaviorState) -> Vec<Sprite> {
         Species::Messi => messi::frames(state),
         Species::Cristiano => cristiano::frames(state),
         Species::Leclerc => leclerc::frames(state),
+        Species::Duck => duck::frames(state),
     }
 }
 
@@ -851,7 +863,8 @@ mod tests {
                 "Law",
                 "Messi",
                 "Cristiano",
-                "Leclerc"
+                "Leclerc",
+                "Pato"
             ]
         );
     }
@@ -864,11 +877,46 @@ mod tests {
         assert_eq!(zoro.keyword(), "zoro");
         assert_eq!(luffy.label(), "Luffy");
         assert_eq!(zoro.label(), "Zoro");
-        assert_eq!(Species::ALL.len(), 13);
+        assert_eq!(Species::ALL.len(), 14);
         assert_eq!(Species::ALL.get(5), Some(&luffy));
         assert_eq!(Species::ALL.get(6), Some(&zoro));
         assert_eq!(luffy.index(), 5);
         assert_eq!(zoro.index(), 6);
+    }
+
+    #[test]
+    fn duck_species_parses_pato_and_duck_aliases() {
+        assert_eq!(Species::from_keyword("pato"), Some(Species::Duck));
+        assert_eq!(Species::from_keyword("PATO"), Some(Species::Duck));
+        assert_eq!(Species::from_keyword("duck"), Some(Species::Duck));
+        assert_eq!(Species::from_keyword(" DUCK "), Some(Species::Duck));
+        assert_eq!(Species::Duck.keyword(), "pato");
+        assert_eq!(Species::Duck.label(), "Pato");
+        assert_eq!(Species::Duck.index(), 13);
+        assert_eq!(Species::ALL[13], Species::Duck);
+        assert_eq!(Species::canvas_size(Species::Duck), (64, 64));
+        assert_eq!(Species::Duck.scale(), 2);
+        for state in [
+            BehaviorState::Idle,
+            BehaviorState::Dragged,
+            BehaviorState::Squash,
+            BehaviorState::HeadTilt,
+            BehaviorState::Nod,
+            BehaviorState::Preen,
+            BehaviorState::Quack,
+            BehaviorState::DuckThink,
+        ] {
+            assert!(Species::Duck.states().contains(&state), "{state:?}");
+        }
+        for state in [
+            BehaviorState::Walk,
+            BehaviorState::Sit,
+            BehaviorState::Sleep,
+            BehaviorState::Falling,
+        ] {
+            assert!(!Species::Duck.states().contains(&state), "{state:?}");
+        }
+        assert_eq!(Species::Duck.states().len(), 8);
     }
 
     #[test]
@@ -1198,7 +1246,8 @@ mod tests {
                 | Species::Law
                 | Species::Messi
                 | Species::Cristiano
-                | Species::Leclerc => {
+                | Species::Leclerc
+                | Species::Duck => {
                     assert_eq!((width, height, scale), (64, 64, 2), "{species:?}");
                 }
             }
@@ -1370,9 +1419,14 @@ mod tests {
     fn every_species_has_full_animation_frame_counts() {
         for species in Species::ALL {
             assert!(frames_for(species, BehaviorState::Idle).len() >= 2);
-            assert_eq!(frames_for(species, BehaviorState::Walk).len(), 4);
+            if species == Species::Duck {
+                assert!(frames_for(species, BehaviorState::Walk).is_empty());
+                assert!(frames_for(species, BehaviorState::Falling).is_empty());
+            } else {
+                assert_eq!(frames_for(species, BehaviorState::Walk).len(), 4);
+                assert!(frames_for(species, BehaviorState::Falling).len() >= 2);
+            }
             assert!(frames_for(species, BehaviorState::Dragged).len() >= 2);
-            assert!(frames_for(species, BehaviorState::Falling).len() >= 2);
             let states = species.states();
             if states.contains(&BehaviorState::Sit) {
                 assert_eq!(frames_for(species, BehaviorState::Sit).len(), 2);
@@ -1850,13 +1904,24 @@ mod tests {
 
     #[test]
     fn pixel_font_covers_speech_bubble_text() {
-        for ch in "Shishishi?.¡Guau!ROOMHmpIU".chars() {
+        for ch in "Shishishi?.¡Guau!ROOMHmpIUCPTYcegnortqé¿…AENQÉ¡Cuac!CONTAMEPASOAGUA".chars()
+        {
             assert!(text::supports(ch), "missing glyph for {ch:?}");
         }
+        assert!(text::supports(' '), "space must advance the cursor");
         assert_eq!(text::text_width("Shishishi"), 35);
         assert!(text::text_width("?") > 0);
         assert_eq!(text::text_width("¡Guau!"), 23);
-        for text in ["ROOM", "¡Hmph!", "¡SIUUU!"] {
+        for text in [
+            "ROOM",
+            "¡Hmph!",
+            "¡SIUUU!",
+            "¡Cuac!",
+            "CONTAME…",
+            "¿Y ESO POR QUÉ?",
+            "PASO A PASO",
+            "TOMATE UN AGUA",
+        ] {
             assert!(text.chars().all(text::supports), "missing glyph in {text}");
             assert!(text::text_width(text) > 0);
         }
@@ -1949,6 +2014,9 @@ mod tests {
             (Species::Tomoe, BehaviorState::Pout),
             (Species::Law, BehaviorState::Room),
             (Species::Cristiano, BehaviorState::Siuuu),
+            (Species::Duck, BehaviorState::Squash),
+            (Species::Duck, BehaviorState::Quack),
+            (Species::Duck, BehaviorState::DuckThink),
         ] {
             let frames = frames_for(species, state);
             assert!(!frames.is_empty(), "{species:?} {state:?} needs frames");
@@ -2060,6 +2128,10 @@ mod tests {
         assert_bubble_not_mirrored(Species::Zoro, BehaviorState::Lost, 0..24);
         assert_bubble_not_mirrored(Species::Zoro, BehaviorState::Meditate, 0..24);
         assert_bubble_not_mirrored(Species::Dog, BehaviorState::Bark, 0..18);
+        assert_bubble_not_mirrored(Species::Duck, BehaviorState::Quack, 0..22);
+        assert_bubble_not_mirrored(Species::Duck, BehaviorState::Squash, 0..22);
+        assert_bubble_not_mirrored(Species::Duck, BehaviorState::DuckThink, 0..22);
+        assert!(frames_for(Species::Duck, BehaviorState::Quack)[0].has_overlay());
         assert!(frames_for(Species::Luffy, BehaviorState::Laugh)[0].has_overlay());
         assert!(frames_for(Species::Zoro, BehaviorState::Lost)[0].has_overlay());
         assert!(frames_for(Species::Zoro, BehaviorState::Meditate)[0].has_overlay());

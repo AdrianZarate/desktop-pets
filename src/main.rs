@@ -271,16 +271,40 @@ fn run(
         .unwrap_or(0x1234_5678_9abc_def0);
     let mut rng = Xorshift64::new(now_seed);
 
+    let saved_selection = config::load_selection();
     let show_selector_on_start = allow_selector && count.is_none() && pets.is_none();
     let initial_species = match (count, pets) {
         (_, Some(pets)) => pets,
         (Some(count), None) => (0..count).map(|_| random_species(&mut rng)).collect(),
-        (None, None) => config::load_selection().species_list(),
+        (None, None) => saved_selection.species_list(),
     };
 
     let mut pets = Vec::with_capacity(initial_species.len());
+    let (duck_w, duck_h) = species_pixel_size(Species::Duck);
+    let mut duck_occupied: Vec<(i32, i32)> = Vec::new();
+    let mut duck_index = 0usize;
     for (index, species) in initial_species.into_iter().enumerate() {
-        pets.push(spawn_pet(&available, &mut rng, species, index)?);
+        let forced_position = if species == Species::Duck {
+            let saved = saved_selection
+                .duck_positions
+                .get(duck_index)
+                .map(|position| (position.x, position.y));
+            let position =
+                monitors::restore_duck_position(&available, saved, duck_w, duck_h, &duck_occupied)
+                    .unwrap_or((0, 0));
+            duck_occupied.push(position);
+            duck_index += 1;
+            Some(position)
+        } else {
+            None
+        };
+        pets.push(spawn_pet(
+            &available,
+            &mut rng,
+            species,
+            index,
+            forced_position,
+        )?);
     }
 
     let tray_sprite = icon::app_icon_sprite();
@@ -366,8 +390,9 @@ fn run(
         for message in tray::take_bridge_messages() {
             match message {
                 ipc::BridgeMessage::OpenSelector => open_pet_selector(),
-                ipc::BridgeMessage::Apply { selection } => {
+                ipc::BridgeMessage::Apply { mut selection } => {
                     apply_selection(&mut pets, &available, &mut rng, &selection)?;
+                    selection.duck_positions = duck_positions_of(&pets);
                     if let Err(error) = config::save_selection(&selection) {
                         report_error(&format!(
                             "No se pudo guardar la selección de mascotas: {error}"
@@ -436,16 +461,28 @@ fn run(
                     cursor_x,
                     cursor_y,
                 } => {
+                    let mut duck_released = false;
                     if let Some(instance) = pets.iter_mut().find(|i| i.window.id() == hwnd) {
                         instance.pet.drag_to(cursor_x, cursor_y);
                         let pet_width = instance.images.width as i32;
-                        instance.pet.release_drag(&available, pet_width);
+                        let pet_height = instance.images.height as i32;
+                        instance.pet.release_drag(&available, pet_width, pet_height);
+                        duck_released = instance.pet.species == Species::Duck;
+                    }
+                    if duck_released {
+                        persist_duck_positions(&pets);
                     }
                 }
                 window::PetInputEvent::Cancel { hwnd } => {
+                    let mut duck_released = false;
                     if let Some(instance) = pets.iter_mut().find(|i| i.window.id() == hwnd) {
                         let pet_width = instance.images.width as i32;
-                        instance.pet.release_drag(&available, pet_width);
+                        let pet_height = instance.images.height as i32;
+                        instance.pet.release_drag(&available, pet_width, pet_height);
+                        duck_released = instance.pet.species == Species::Duck;
+                    }
+                    if duck_released {
+                        persist_duck_positions(&pets);
                     }
                 }
             }
@@ -533,11 +570,36 @@ fn random_species(rng: &mut Xorshift64) -> Species {
     Species::ALL[index]
 }
 
+fn species_pixel_size(species: Species) -> (i32, i32) {
+    let (width, height) = species.canvas_size();
+    let scale = species.scale();
+    ((width * scale) as i32, (height * scale) as i32)
+}
+
+fn duck_positions_of(pets: &[PetInstance]) -> Vec<config::DuckPosition> {
+    pets.iter()
+        .filter(|instance| instance.pet.species == Species::Duck)
+        .map(|instance| config::DuckPosition {
+            x: instance.pet.x,
+            y: instance.pet.y,
+        })
+        .collect()
+}
+
+fn persist_duck_positions(pets: &[PetInstance]) {
+    let mut selection = config::load_selection();
+    selection.duck_positions = duck_positions_of(pets);
+    if let Err(error) = config::save_selection(&selection) {
+        report_error(&format!("No se pudo guardar la posición del pato: {error}"));
+    }
+}
+
 fn spawn_pet(
     available: &[MonitorInfo],
     rng: &mut Xorshift64,
     species: Species,
     index: usize,
+    forced_position: Option<(i32, i32)>,
 ) -> Result<PetInstance, String> {
     let monitor = available[index % available.len()];
     let t = rng.next_f64();
@@ -548,7 +610,10 @@ fn spawn_pet(
     let images = PetImages::build(pet.species);
     let pet_width = images.width as i32;
     let pet_height = images.height as i32;
-    let (x, y) = monitors::spawn_position(monitor.work, pet_width, pet_height, t);
+    let (x, y) = match forced_position {
+        Some(position) => position,
+        None => monitors::spawn_position(monitor.work, pet_width, pet_height, t),
+    };
     pet.x = x;
     pet.y = y;
     let state = pet.state();
@@ -589,10 +654,37 @@ fn apply_selection(
             !remove
         });
     }
+    let saved_selection = config::load_selection();
+    let (duck_w, duck_h) = species_pixel_size(Species::Duck);
+    let mut duck_occupied: Vec<(i32, i32)> = pets
+        .iter()
+        .filter(|instance| instance.pet.species == Species::Duck)
+        .map(|instance| (instance.pet.x, instance.pet.y))
+        .collect();
+    let mut duck_index = duck_occupied.len();
     let mut next_spawn_index = pets.len();
     for species in Species::ALL {
         for _ in 0..diff.spawn[species.index()] {
-            let instance = spawn_pet(available, rng, species, next_spawn_index)?;
+            let forced_position = if species == Species::Duck {
+                let saved = saved_selection
+                    .duck_positions
+                    .get(duck_index)
+                    .map(|position| (position.x, position.y));
+                let position = monitors::restore_duck_position(
+                    available,
+                    saved,
+                    duck_w,
+                    duck_h,
+                    &duck_occupied,
+                )
+                .unwrap_or((0, 0));
+                duck_occupied.push(position);
+                duck_index += 1;
+                Some(position)
+            } else {
+                None
+            };
+            let instance = spawn_pet(available, rng, species, next_spawn_index, forced_position)?;
             next_spawn_index += 1;
             pets.push(instance);
         }
@@ -741,6 +833,7 @@ fn request_install(
     if let Some(mut selection) = config::update_save_selection(&running) {
         selection.install_prompt_declined_for =
             config::load_selection().install_prompt_declined_for;
+        selection.duck_positions = duck_positions_of(pets);
         if let Err(error) = config::save_selection(&selection) {
             tray.balloon(
                 &update::install_error_balloon(&format!(
@@ -948,7 +1041,47 @@ mod tests {
     }
 
     #[test]
-    fn random_species_covers_all_thirteen_including_the_new_characters() {
+    fn duck_images_use_in_place_frames_with_bubble_headroom() {
+        let duck = PetImages::build(Species::Duck);
+        assert_eq!((duck.width, duck.height), (128, 128), "64x64 at scale 2");
+        for state in [
+            BehaviorState::Idle,
+            BehaviorState::Dragged,
+            BehaviorState::Squash,
+            BehaviorState::HeadTilt,
+            BehaviorState::Nod,
+            BehaviorState::Preen,
+            BehaviorState::Quack,
+            BehaviorState::DuckThink,
+        ] {
+            assert!(
+                duck.frame_count(state) >= 2,
+                "{state:?} needs frames for the duck"
+            );
+        }
+        for absent in [
+            BehaviorState::Walk,
+            BehaviorState::Sit,
+            BehaviorState::Sleep,
+            BehaviorState::Falling,
+        ] {
+            assert_eq!(duck.frame_count(absent), 0, "duck never uses {absent:?}");
+        }
+        for bubble_state in [
+            BehaviorState::Squash,
+            BehaviorState::Quack,
+            BehaviorState::DuckThink,
+        ] {
+            let image = duck.image(bubble_state, false, 0);
+            assert!(
+                image.height > 128,
+                "{bubble_state:?} needs vertical headroom for its bubble"
+            );
+        }
+    }
+
+    #[test]
+    fn random_species_covers_all_fourteen_including_the_new_characters() {
         let mut rng = Xorshift64::new(0x5EED_1234_5678_9ABC);
         let mut seen = vec![0usize; Species::ALL.len()];
         for _ in 0..2000 {

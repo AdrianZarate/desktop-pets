@@ -13,10 +13,10 @@ Opciones:
                selector de mascotas.
   --pet LISTA  Especies a mostrar separadas por coma: gato, perro, vaca,
                caballo, pollo, luffy, zoro, sanji, tomoe, law, messi,
-               cristiano (alias ronaldo), leclerc (también se aceptan cat,
-               dog, cow, horse, chicken; sin distinguir mayúsculas; se
-               permiten repetidas). No abre el selector ni modifica la
-               selección guardada.
+               cristiano (alias ronaldo), leclerc y pato (alias duck) (también
+               se aceptan cat, dog, cow, horse, chicken; sin distinguir
+               mayúsculas; se permiten repetidas). No abre el selector ni
+               modifica la selección guardada.
   --selector   Abre directamente la ventana para elegir mascotas
   --autostart  (interno) Inicia con Windows: restaura tu selección guardada
                sin abrir el selector
@@ -32,7 +32,7 @@ Opciones:
 ";
 
 const SPECIES_HELP: &str =
-    "gato, perro, vaca, caballo, pollo, luffy, zoro, sanji, tomoe, law, messi, cristiano, leclerc";
+    "gato, perro, vaca, caballo, pollo, luffy, zoro, sanji, tomoe, law, messi, cristiano, leclerc, pato";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum CliAction {
@@ -332,8 +332,22 @@ mod tests {
     }
 
     #[test]
+    fn parses_duck_pato_and_duck_alias_case_insensitively() {
+        let action = parse(&["--pet", "pato,DUCK,Pato"]).expect("duck must parse");
+        let CliAction::Run {
+            pets: Some(pets), ..
+        } = action
+        else {
+            panic!("expected --pet run action");
+        };
+        assert_eq!(pets, vec![Species::Duck, Species::Duck, Species::Duck]);
+        assert_eq!(Species::Duck.keyword(), "pato");
+        assert_eq!(Species::Duck.label(), "Pato");
+    }
+
+    #[test]
     fn rejects_unknown_species_with_exact_message() {
-        let valid = "gato, perro, vaca, caballo, pollo, luffy, zoro, sanji, tomoe, law, messi, cristiano, leclerc";
+        let valid = "gato, perro, vaca, caballo, pollo, luffy, zoro, sanji, tomoe, law, messi, cristiano, leclerc, pato";
         assert_eq!(
             parse(&["--pet", "unicorn"]),
             Err(format!(
@@ -350,7 +364,7 @@ mod tests {
 
     #[test]
     fn rejects_empty_or_malformed_pet_list() {
-        let valid = "gato, perro, vaca, caballo, pollo, luffy, zoro, sanji, tomoe, law, messi, cristiano, leclerc";
+        let valid = "gato, perro, vaca, caballo, pollo, luffy, zoro, sanji, tomoe, law, messi, cristiano, leclerc, pato";
         assert_eq!(
             parse(&["--pet", ""]),
             Err(format!(
@@ -457,6 +471,8 @@ mod tests {
             "messi",
             "cristiano",
             "leclerc",
+            "pato",
+            "duck",
         ] {
             assert!(USAGE.contains(name), "usage must list {name}");
         }
