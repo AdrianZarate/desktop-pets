@@ -14,8 +14,9 @@
 //!   bubble headroom and `frame_origin` bottom-anchors taller frames.
 //! - Anchoring: feet on the bottom row for Idle, Walk, Room and LeanOnSword.
 //!   Shambles is the teleport: the pet is relocated only while fully invisible
-//!   at `pet::SHAMBLES_REAPPEAR_TICK` (16 ticks = two animation frames after
-//!   entering the state, on frame 2), so frames read: 0 solid cast flash with
+//!   at `pet::SHAMBLES_REAPPEAR_TICK` (the middle of frame 2, with ticks before,
+//!   on and after the relocation all showing that vanish frame), so frames read:
+//!   0 solid cast flash with
 //!   the blue ring, 1 fading ghost, 2 invisible vanish with only sparkles and
 //!   ring, 3 fading in inside a flash, 4 the exact normal Idle pose.
 //!   Dragged/Falling are free poses.
@@ -30,7 +31,7 @@
 //!   `cargo test`.
 
 use super::*;
-use crate::behavior::BehaviorState;
+use crate::behavior::{BehaviorState, SHAMBLES_FRAME_COUNT};
 
 const SKIN: Rgba = Rgba::new(250, 208, 170, 255);
 const SKIN_LIGHT: Rgba = Rgba::new(255, 231, 202, 255);
@@ -80,7 +81,7 @@ pub(super) fn frames(state: BehaviorState) -> Vec<Sprite> {
         BehaviorState::Idle => (0..3).map(idle).collect(),
         BehaviorState::Walk => (0..4).map(walk).collect(),
         BehaviorState::Room => (0..6).map(room).collect(),
-        BehaviorState::Shambles => (0..5).map(shambles).collect(),
+        BehaviorState::Shambles => (0..SHAMBLES_FRAME_COUNT).map(shambles).collect(),
         BehaviorState::LeanOnSword => (0..4).map(lean_on_sword).collect(),
         BehaviorState::Dragged => (0..3).map(dragged).collect(),
         BehaviorState::Falling => (0..3).map(falling).collect(),
@@ -770,7 +771,7 @@ fn shambles_body(cx: i32, feet_y: i32, sway: i32) -> (Canvas, Canvas, i32) {
 fn shambles(index: usize) -> Sprite {
     let cx = 32;
     let feet_y = BASE_FEET_Y;
-    match index % 5 {
+    match index % SHAMBLES_FRAME_COUNT {
         // Cast: he is still solid where he stands, inside a blue flash ring.
         0 => {
             let (canvas, details, anchor) = shambles_body(cx, feet_y, 0);
@@ -954,12 +955,13 @@ fn falling(index: usize) -> Sprite {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::behavior::SHAMBLES_VANISH_FRAME;
 
     const STATES: [(BehaviorState, usize, (u32, u32)); 7] = [
         (BehaviorState::Idle, 3, (64, 64)),
         (BehaviorState::Walk, 4, (64, 64)),
         (BehaviorState::Room, 6, (64, 80)),
-        (BehaviorState::Shambles, 5, (64, 64)),
+        (BehaviorState::Shambles, SHAMBLES_FRAME_COUNT, (64, 64)),
         (BehaviorState::LeanOnSword, 4, (64, 64)),
         (BehaviorState::Dragged, 3, (64, 64)),
         (BehaviorState::Falling, 3, (64, 64)),
@@ -1184,7 +1186,11 @@ mod tests {
     #[test]
     fn shambles_reads_as_a_clean_vanish_and_reappear() {
         let shambles = frames(BehaviorState::Shambles);
-        assert_eq!(shambles.len(), 5, "flash, fade-out, vanish, fade-in, idle");
+        assert_eq!(
+            shambles.len(),
+            SHAMBLES_FRAME_COUNT,
+            "flash, fade-out, vanish, fade-in, idle"
+        );
         let opaque = |frame: &Sprite| frame.pixels.iter().filter(|p| p.a == 255).count();
         let ghost = |frame: &Sprite| frame.pixels.iter().filter(|p| p.a > 0 && p.a < 255).count();
 
@@ -1223,7 +1229,7 @@ mod tests {
 
         // Frame 2 is the vanish moment the relocation happens on: no body or
         // sword pixels, only translucent/blue effect pixels.
-        let vanish = &shambles[2];
+        let vanish = &shambles[SHAMBLES_VANISH_FRAME];
         let body_pixels = vanish
             .pixels
             .iter()
@@ -1263,7 +1269,7 @@ mod tests {
                     None => {
                         assert_eq!(
                             (state, index),
-                            (BehaviorState::Shambles, 2),
+                            (BehaviorState::Shambles, SHAMBLES_VANISH_FRAME),
                             "{state:?} frame {index} needs a details layer"
                         );
                         continue;

@@ -1,5 +1,11 @@
 use crate::sprite::Species;
 
+/// Number of Shambles animation frames: cast flash, fade-out, vanish,
+/// fade-in, and the final normal Idle pose.
+pub const SHAMBLES_FRAME_COUNT: usize = 5;
+/// Index of the fully invisible vanish frame in the Shambles sequence.
+pub const SHAMBLES_VANISH_FRAME: usize = 2;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BehaviorState {
     Idle,

@@ -1,4 +1,4 @@
-use crate::behavior::{Behavior, BehaviorState};
+use crate::behavior::{Behavior, BehaviorState, SHAMBLES_VANISH_FRAME};
 use crate::monitors::{self, MonitorInfo};
 use crate::sprite::Species;
 
@@ -9,9 +9,11 @@ pub const SLEEP_ANIMATION_INTERVAL_TICKS: u32 = 24;
 pub const WALK_SPEED_PX_PER_TICK: i32 = 2;
 /// Leclerc's F1 car is 2.5x faster than walking while driving rightwards.
 pub const DRIVE_SPEED_PX_PER_TICK: i32 = 5;
-/// Ticks after entering Shambles at which Law relocates to the new spot:
-/// two 8-tick frames in (flash, fade-out), on the fully invisible vanish frame.
-pub const SHAMBLES_REAPPEAR_TICK: u32 = 16;
+/// Ticks after entering Shambles at which Law relocates to the new spot: the
+/// middle of the vanish frame, so ticks before, on, and after the relocation
+/// all draw the same fully invisible frame.
+pub const SHAMBLES_REAPPEAR_TICK: u32 =
+    SHAMBLES_VANISH_FRAME as u32 * ANIMATION_INTERVAL_TICKS + ANIMATION_INTERVAL_TICKS / 2;
 pub const GRAVITY_ACCEL: i32 = 2;
 pub const TERMINAL_VELOCITY: i32 = 30;
 
@@ -1320,7 +1322,10 @@ mod tests {
         let tick = relocation_tick.expect("Shambles must relocate");
         let frame = relocation_frame.expect("relocation frame");
         assert_eq!(tick, SHAMBLES_REAPPEAR_TICK);
-        assert_eq!(frame, 2, "relocation must show the vanish frame");
+        assert_eq!(
+            frame, SHAMBLES_VANISH_FRAME,
+            "relocation must show the vanish frame"
+        );
         assert!(
             opaque(frame) < opaque(0) && opaque(frame) < opaque(4),
             "vanish frame must be much emptier than the visible frames"
@@ -1329,11 +1334,35 @@ mod tests {
         for &(state_tick, shown_frame, x) in &records {
             if state_tick < tick {
                 assert_eq!(x, old_x, "tick {state_tick} must stay at the old spot");
-                assert!(shown_frame < 2, "tick {state_tick} is a fade-out frame");
+                assert!(
+                    shown_frame <= SHAMBLES_VANISH_FRAME,
+                    "tick {state_tick} cannot skip past the vanish frame"
+                );
             } else if state_tick > tick {
                 assert_eq!(x, new_x, "tick {state_tick} must stay at the new spot");
             }
         }
+        let at = |wanted: u32| {
+            records
+                .iter()
+                .find(|&&(state_tick, _, _)| state_tick == wanted)
+                .unwrap_or_else(|| panic!("missing Shambles tick {wanted}"))
+        };
+        let before = at(tick - 1);
+        let on = at(tick);
+        let after = at(tick + 1);
+        assert_eq!(
+            (before.1, on.1, after.1),
+            (
+                SHAMBLES_VANISH_FRAME,
+                SHAMBLES_VANISH_FRAME,
+                SHAMBLES_VANISH_FRAME
+            ),
+            "ticks before, on and after the relocation must all show the vanish frame"
+        );
+        assert_eq!(before.2, old_x, "tick before relocation stays at old spot");
+        assert_eq!(on.2, new_x, "relocation tick is already at the new spot");
+        assert_eq!(after.2, new_x, "tick after relocation stays at new spot");
         let first_tick = records[0].0;
         assert_eq!(first_tick, 0, "state clock starts at zero on entry");
         assert_eq!(records[0].1, 0, "Shambles always starts on the cast flash");
