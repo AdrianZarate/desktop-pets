@@ -13,8 +13,8 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW,
-    RegisterClassExW, SetWindowPos, ShowWindow, TranslateMessage, UpdateLayeredWindow,
-    HWND_TOPMOST, MSG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
+    LoadCursorW, RegisterClassExW, SetWindowPos, ShowWindow, TranslateMessage, UpdateLayeredWindow,
+    HWND_TOPMOST, IDC_HAND, MSG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
     SW_SHOWNOACTIVATE, ULW_ALPHA, WM_CAPTURECHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
     WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
@@ -136,10 +136,13 @@ pub fn register_window_class() -> Result<(), String> {
     unsafe {
         let module = GetModuleHandleW(None::<&PCWSTR>)
             .map_err(|e| format!("GetModuleHandleW failed: {e}"))?;
+        let hand_cursor =
+            LoadCursorW(None, IDC_HAND).map_err(|e| format!("LoadCursorW failed: {e}"))?;
         let wc = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(def_window_proc),
             hInstance: HINSTANCE(module.0),
+            hCursor: hand_cursor,
             lpszClassName: w!("MascotaVirtualPet"),
             ..Default::default()
         };
@@ -422,6 +425,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::UI::WindowsAndMessaging::{GetClassLongPtrW, GCLP_HCURSOR};
 
     #[test]
     fn layered_frame_keeps_position_and_bitmap_in_one_update_key() {
@@ -472,6 +476,15 @@ mod tests {
             TOPMOST_REASSERT_INTERVAL_TICKS + 10,
             false
         ));
+    }
+
+    #[test]
+    fn pet_window_class_uses_hand_cursor() {
+        register_window_class().expect("register pet window class");
+        let window = PetWindow::new(0, 0, 4, 4).expect("create pet window");
+        let expected = unsafe { LoadCursorW(None, IDC_HAND) }.expect("load hand cursor");
+        let actual = unsafe { GetClassLongPtrW(window.hwnd, GCLP_HCURSOR) };
+        assert_eq!(actual, expected.0 as usize);
     }
 
     #[test]
