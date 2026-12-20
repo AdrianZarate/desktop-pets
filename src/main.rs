@@ -498,11 +498,17 @@ fn run(
             instance.pet.update_frame(frame_count);
             let facing_left = instance.pet.facing_left;
             let frame = instance.pet.frame;
-            let (x, y) =
+            let (raw_x, y) =
                 instance
                     .images
                     .origin(instance.pet.x, instance.pet.y, state, facing_left, frame);
             let image = instance.images.image(state, facing_left, frame);
+            let x = monitors::clamp_frame_x(
+                &available,
+                instance.pet.x + pet_width / 2,
+                raw_x,
+                image.width as i32,
+            );
             let key = LayeredFrame::new(x, y, state, facing_left, frame, image);
             if key.needs_update(&instance.rendered) {
                 instance.window.update(key, image)?;
@@ -622,7 +628,8 @@ fn spawn_pet(
     let frame = pet.frame;
     let image = images.image(state, pet.facing_left, frame);
     let mut pet_window = PetWindow::new(x, y, images.width, images.height)?;
-    let (ox, oy) = images.origin(x, y, state, pet.facing_left, frame);
+    let (raw_ox, oy) = images.origin(x, y, state, pet.facing_left, frame);
+    let ox = monitors::clamp_frame_x(available, x + pet_width / 2, raw_ox, image.width as i32);
     let rendered = LayeredFrame::new(ox, oy, state, pet.facing_left, frame, image);
     pet_window.update(rendered, image)?;
     Ok(PetInstance {
@@ -1077,6 +1084,45 @@ mod tests {
                 image.height > 128,
                 "{bubble_state:?} needs vertical headroom for its bubble"
             );
+        }
+    }
+
+    #[test]
+    fn rendered_wide_frames_stay_inside_the_desktop_for_every_facing() {
+        let monitors = [MonitorInfo {
+            monitor: Rect::new(0, 0, 1280, 1040),
+            work: Rect::new(0, 0, 1280, 1040),
+            primary: true,
+        }];
+        for (species, state) in [
+            (Species::Luffy, BehaviorState::GomuPistol),
+            (Species::Leclerc, BehaviorState::Drive),
+            (Species::Messi, BehaviorState::Shot),
+            (Species::Duck, BehaviorState::DuckThink),
+        ] {
+            let images = PetImages::build(species);
+            let pet_w = images.width as i32;
+            let pet_h = images.height as i32;
+            let pet_x = 1280 - pet_w;
+            let pet_y = 1040 - pet_h;
+            for facing_left in [false, true] {
+                for frame in 0..images.frame_count(state) {
+                    let (raw_x, _) = images.origin(pet_x, pet_y, state, facing_left, frame);
+                    let image = images.image(state, facing_left, frame);
+                    let x = monitors::clamp_frame_x(
+                        &monitors,
+                        pet_x + pet_w / 2,
+                        raw_x,
+                        image.width as i32,
+                    );
+                    assert!(x >= 0, "{species:?} {state:?} frame {frame} left edge");
+                    assert!(
+                        x + image.width as i32 <= 1280,
+                        "{species:?} {state:?} frame {frame} right edge {}",
+                        x + image.width as i32
+                    );
+                }
+            }
         }
     }
 

@@ -202,6 +202,90 @@ pub fn clamp_to_work_area(
     best.map(|(_, position)| position)
 }
 
+/// Contiguous horizontal desktop span (union of touching or overlapping
+/// monitor spans) that contains `x`, if any.
+pub fn desktop_span_at_x(monitors: &[MonitorInfo], x: i32) -> Option<(i32, i32)> {
+    let mut span = monitors
+        .iter()
+        .find(|m| x >= m.monitor.left && x < m.monitor.right)
+        .map(|m| (m.monitor.left, m.monitor.right))?;
+    loop {
+        let mut changed = false;
+        for monitor in monitors {
+            if monitor.monitor.left <= span.1 && monitor.monitor.right >= span.0 {
+                if monitor.monitor.left < span.0 {
+                    span.0 = monitor.monitor.left;
+                    changed = true;
+                }
+                if monitor.monitor.right > span.1 {
+                    span.1 = monitor.monitor.right;
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            return Some(span);
+        }
+    }
+}
+
+/// Number of horizontal pixels of `[left, right)` not covered by any monitor
+/// span, so gaps and the outer desktop edges count as uncovered.
+pub fn desktop_uncovered_width(monitors: &[MonitorInfo], left: i32, right: i32) -> i64 {
+    if right <= left {
+        return 0;
+    }
+    let mut clips: Vec<(i32, i32)> = monitors
+        .iter()
+        .filter_map(|monitor| {
+            let clip_left = left.max(monitor.monitor.left);
+            let clip_right = right.min(monitor.monitor.right);
+            (clip_left < clip_right).then_some((clip_left, clip_right))
+        })
+        .collect();
+    clips.sort_unstable_by_key(|&(clip_left, clip_right)| (clip_left, clip_right));
+    let mut covered: i64 = 0;
+    let mut current: Option<(i32, i32)> = None;
+    for (clip_left, clip_right) in clips {
+        match current {
+            None => current = Some((clip_left, clip_right)),
+            Some((covered_left, covered_right)) if clip_left <= covered_right => {
+                current = Some((covered_left, covered_right.max(clip_right)));
+            }
+            Some((covered_left, covered_right)) => {
+                covered += covered_right as i64 - covered_left as i64;
+                current = Some((clip_left, clip_right));
+            }
+        }
+    }
+    if let Some((covered_left, covered_right)) = current {
+        covered += covered_right as i64 - covered_left as i64;
+    }
+    right as i64 - left as i64 - covered
+}
+
+/// Clamps a rendered frame's horizontal origin so the frame box
+/// `[x, x + frame_w)` stays inside the contiguous desktop span containing
+/// `pet_center_x`. Returns `x` unchanged when there are no monitors, and the
+/// left edge of the span when the frame is wider than the whole span.
+pub fn clamp_frame_x(
+    monitors: &[MonitorInfo],
+    pet_center_x: i32,
+    frame_x: i32,
+    frame_w: i32,
+) -> i32 {
+    let Some((left, right)) = desktop_span_at_x(monitors, pet_center_x) else {
+        return frame_x;
+    };
+    if frame_w <= 0 {
+        return frame_x.clamp(left, right);
+    }
+    if frame_w as i64 >= right as i64 - left as i64 {
+        return left;
+    }
+    frame_x.clamp(left, right - frame_w)
+}
+
 /// True when the pet box is fully inside some monitor's work area.
 pub fn is_inside_work_area(
     monitors: &[MonitorInfo],
@@ -289,6 +373,23 @@ mod tests {
         assert_eq!(spawn_position(work, 48, 48, 0.0), (-1920, 992));
         assert_eq!(spawn_position(work, 48, 48, 0.5), (-984, 992));
         assert_eq!(spawn_position(work, 48, 48, 1.0), (-48, 992));
+    }
+
+    #[test]
+    fn spawn_position_keeps_full_box_inside_work_area_for_all_widths() {
+        let works = [Rect::new(0, 0, 1920, 1040), Rect::new(-1280, 0, 0, 1024)];
+        for work in works {
+            for pet_w in [48, 96, 128] {
+                for t in [-1.0, 0.0, 0.25, 0.5, 0.75, 1.0, 2.0] {
+                    let (x, y) = spawn_position(work, pet_w, pet_w, t);
+                    assert!(
+                        x >= work.left && x + pet_w <= work.right,
+                        "spawn x={x} width={pet_w} outside work {work:?} at t={t}"
+                    );
+                    assert!(y >= work.top && y + pet_w <= work.bottom);
+                }
+            }
+        }
     }
 
     fn monitor(left: i32, right: i32, work_bottom: i32) -> MonitorInfo {
@@ -420,6 +521,41 @@ mod tests {
                 "saved position {offscreen:?} is outside every work area"
             );
         }
+    }
+
+    #[test]
+    fn clamp_frame_x_keeps_wide_frames_inside_the_contiguous_desktop_span() {
+        let monitors = [
+            full_monitor(-500, 0, 500, 1040, false),
+            full_monitor(500, 0, 1500, 1040, true),
+        ];
+        assert_eq!(
+            clamp_frame_x(&monitors, 1000, 1400, 224),
+            1276,
+            "frame crossing the right desktop edge shifts fully inside"
+        );
+        assert_eq!(
+            clamp_frame_x(&monitors, -400, -700, 464),
+            -500,
+            "frame crossing the left edge of a negative-origin monitor shifts inside"
+        );
+        assert_eq!(
+            clamp_frame_x(&monitors, 300, 300, 128),
+            300,
+            "frame already inside stays untouched"
+        );
+        let single = [full_monitor(0, 0, 1000, 1040, true)];
+        assert_eq!(
+            clamp_frame_x(&single, 900, 900, 464),
+            536,
+            "wide GomuPistol frame stays inside a single monitor"
+        );
+        assert_eq!(
+            clamp_frame_x(&single, 900, 900, 1200),
+            0,
+            "frame wider than the span aligns to its left edge"
+        );
+        assert_eq!(clamp_frame_x(&[], 0, 123, 464), 123);
     }
 
     #[test]

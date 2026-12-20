@@ -78,12 +78,21 @@ pub fn dragged_position(cursor_x: i32, cursor_y: i32, offset: (i32, i32)) -> (i3
     (cursor_x + offset.0, cursor_y + offset.1)
 }
 
-/// Floor under the pet's horizontal center, clamping the center to the
-/// nearest monitor when it lies in a gap or outside the desktop. Returns the
-/// clamped pet-left and that monitor's work-area bottom.
+/// Floor under the pet's horizontal center, clamping the full pet box into
+/// the contiguous desktop span nearest the center when it lies in a gap or
+/// past an outer edge. Returns the clamped pet-left and that monitor's
+/// work-area bottom.
 pub fn resolve_floor(monitors: &[MonitorInfo], x: i32, pet_w: i32) -> Option<(i32, i32)> {
     let center_x = x + pet_w / 2;
-    monitors::nearest_floor(monitors, center_x).map(|(center, floor)| (center - pet_w / 2, floor))
+    let (nearest_center, floor) = monitors::nearest_floor(monitors, center_x)?;
+    let (left, right) = monitors::desktop_span_at_x(monitors, nearest_center)?;
+    let max_x = right - pet_w;
+    let clamped_x = if max_x < left {
+        left
+    } else {
+        x.clamp(left, max_x)
+    };
+    Some((clamped_x, floor))
 }
 
 /// Result of reconciling a pet with a changed monitor layout.
@@ -181,12 +190,47 @@ pub fn step_move(
     pet_h: i32,
     speed: i32,
 ) -> WalkStep {
+    step_move_with_frame(monitors, x, y, facing_left, (pet_w, pet_h), speed, pet_w)
+}
+
+/// Advances one movement tick ensuring the whole rendered frame box (base
+/// canvas plus any forward extension of a wide frame) stays covered by the
+/// contiguous desktop span. A step that would leave the desktop or enter a
+/// gap turns the pet around; moving inward from a legacy partially-outside
+/// position is still allowed.
+fn step_move_with_frame(
+    monitors: &[MonitorInfo],
+    x: i32,
+    y: i32,
+    facing_left: bool,
+    size: (i32, i32),
+    speed: i32,
+    frame_w: i32,
+) -> WalkStep {
+    let (pet_w, pet_h) = size;
     let direction = if facing_left { -1 } else { 1 };
     let speed = speed.max(1);
     let proposed_x = x + direction * speed;
+    let box_w = frame_w.max(pet_w);
+    let box_left = |pet_x: i32| {
+        if facing_left && box_w > pet_w {
+            pet_x + pet_w - box_w
+        } else {
+            pet_x
+        }
+    };
+    let current_left = box_left(x);
+    let proposed_left = box_left(proposed_x);
+    let current_uncovered =
+        monitors::desktop_uncovered_width(monitors, current_left, current_left + box_w);
+    let proposed_uncovered =
+        monitors::desktop_uncovered_width(monitors, proposed_left, proposed_left + box_w);
     let center_x = proposed_x + pet_w / 2;
-    match monitors::floor_at_x(monitors, center_x) {
-        Some(floor) => {
+    let floor = monitors::floor_at_x(monitors, center_x);
+    let accepted =
+        floor.is_some() && (proposed_uncovered == 0 || proposed_uncovered < current_uncovered);
+    match (accepted, floor) {
+        (true, Some(floor)) => {
             let resting_y = floor - pet_h;
             WalkStep {
                 x: proposed_x,
@@ -195,13 +239,28 @@ pub fn step_move(
                 turned: false,
             }
         }
-        None => WalkStep {
+        _ => WalkStep {
             x,
             y,
             facing_left: !facing_left,
             turned: true,
         },
     }
+}
+
+/// Full screen-pixel width of Leclerc's wide F1 car Drive frames, cached
+/// once. Used so the car turns before any part of the frame leaves the
+/// desktop.
+fn leclerc_drive_frame_width_px() -> i32 {
+    use std::sync::OnceLock;
+    static WIDTH: OnceLock<i32> = OnceLock::new();
+    *WIDTH.get_or_init(|| {
+        crate::sprite::frames_for(Species::Leclerc, BehaviorState::Drive)
+            .iter()
+            .map(|frame| (frame.width() * Species::Leclerc.scale()) as i32)
+            .max()
+            .unwrap_or(0)
+    })
 }
 
 /// Target position of Law's Shambles relocation: `delta` pixels sideways from
@@ -423,14 +482,19 @@ impl Pet {
             BehaviorState::Walk | BehaviorState::Drive
         ) {
             let step = if self.behavior.state() == BehaviorState::Drive {
-                step_move(
+                let frame_w = if self.species == Species::Leclerc {
+                    leclerc_drive_frame_width_px()
+                } else {
+                    pet_w
+                };
+                step_move_with_frame(
                     monitors,
                     self.x,
                     self.y,
                     self.facing_left,
-                    pet_w,
-                    pet_h,
+                    (pet_w, pet_h),
                     DRIVE_SPEED_PX_PER_TICK,
+                    frame_w,
                 )
             } else {
                 step_walk(monitors, self.x, self.y, self.facing_left, pet_w, pet_h)
@@ -814,6 +878,165 @@ mod tests {
         );
     }
 
+    fn assert_inside_desktop(x: i32, pet_w: i32, left: i32, right: i32) {
+        assert!(
+            x >= left && x + pet_w <= right,
+            "pet box [{x}, {}) left desktop [{left}, {right})",
+            x + pet_w
+        );
+    }
+
+    #[test]
+    fn walking_never_leaves_single_or_dual_desktop_edges_for_any_width() {
+        let single = [monitor(0, 1000, 1000)];
+        let dual = [monitor(-1280, 0, 1000), monitor(0, 1366, 1040)];
+        let layouts: [(&[MonitorInfo], i32, i32); 2] = [(&single, 0, 1000), (&dual, -1280, 1366)];
+        for (monitors, left, right) in layouts {
+            for pet_w in [48, 96, 128] {
+                let pet_h = pet_w;
+                let floor = monitors[0].work.bottom;
+                let start_x = left + (right - left - pet_w) / 2;
+                let mut x = start_x;
+                let mut y = floor - pet_h;
+                let mut facing_left = false;
+                let mut turned = false;
+                for _ in 0..5000 {
+                    let step = step_walk(monitors, x, y, facing_left, pet_w, pet_h);
+                    x = step.x;
+                    y = step.y;
+                    facing_left = step.facing_left;
+                    assert_inside_desktop(x, pet_w, left, right);
+                    if step.turned {
+                        turned = true;
+                        break;
+                    }
+                    assert!(!facing_left);
+                }
+                assert!(turned, "width {pet_w} must turn at the right desktop edge");
+                turned = false;
+                for _ in 0..5000 {
+                    let step = step_walk(monitors, x, y, facing_left, pet_w, pet_h);
+                    x = step.x;
+                    y = step.y;
+                    facing_left = step.facing_left;
+                    assert_inside_desktop(x, pet_w, left, right);
+                    if step.turned {
+                        turned = true;
+                        break;
+                    }
+                    assert!(facing_left);
+                }
+                assert!(turned, "width {pet_w} must turn at the left desktop edge");
+            }
+        }
+    }
+
+    #[test]
+    fn walking_crosses_horizontally_adjacent_monitors() {
+        let monitors = [monitor(-1280, 0, 1040), monitor(0, 1366, 1040)];
+        let pet_w = 128;
+        let mut x = -300;
+        let mut y = 1040 - 128;
+        let mut facing_left = false;
+        let mut crossed = false;
+        for _ in 0..400 {
+            let step = step_walk(&monitors, x, y, facing_left, pet_w, 128);
+            assert_inside_desktop(step.x, pet_w, -1280, 1366);
+            assert!(!step.turned, "adjacent monitors must not turn the pet");
+            x = step.x;
+            y = step.y;
+            facing_left = step.facing_left;
+            if x > 0 {
+                crossed = true;
+                break;
+            }
+        }
+        assert!(
+            crossed,
+            "pet must walk across the seam between adjacent monitors"
+        );
+    }
+
+    #[test]
+    fn walking_turns_before_entering_a_gap_from_a_fully_inside_box() {
+        let monitors = [monitor(0, 1000, 1040), monitor(1100, 2000, 1040)];
+        let pet_w = 128;
+        let mut x = 850;
+        let y = 1040 - 128;
+        let mut turned = false;
+        for _ in 0..200 {
+            let step = step_walk(&monitors, x, y, false, pet_w, 128);
+            x = step.x;
+            assert!(x + pet_w <= 1000, "pet box leaked into the gap at x={x}");
+            if step.turned {
+                turned = true;
+                break;
+            }
+        }
+        assert!(turned, "pet must turn before its box enters the gap");
+    }
+
+    #[test]
+    fn leclerc_drive_keeps_the_wide_car_frame_inside_the_desktop_edge() {
+        let monitors = [monitor(0, 400, 1040)];
+        let species = Species::Leclerc;
+        let scale = species.scale();
+        let (base_w, base_h) = species.canvas_size();
+        let pet_w = (base_w * scale) as i32;
+        let pet_h = (base_h * scale) as i32;
+        let drive_frames = crate::sprite::frames_for(species, BehaviorState::Drive);
+        let seed = seed_reaching(species, BehaviorState::Walk);
+        let mut pet = Pet::new(100, 1040 - pet_h, species, seed, false);
+        let mut saw_drive = false;
+        let mut turned = false;
+        for _ in 0..6000 {
+            pet.advance(&monitors, pet_w, pet_h);
+            if pet.state() == BehaviorState::Drive {
+                saw_drive = true;
+                pet.update_frame(drive_frames.len());
+                let frame = &drive_frames[pet.frame];
+                let frame_w = (frame.width() * scale) as i32;
+                let frame_h = (frame.height() * scale) as i32;
+                let (ox, _) = crate::sprite::frame_origin(
+                    species,
+                    pet.x,
+                    pet.y,
+                    frame_w as u32,
+                    frame_h as u32,
+                    pet.facing_left,
+                );
+                assert_inside_desktop(pet.x, pet_w, 0, 400);
+                assert!(
+                    ox >= 0 && ox + frame_w <= 400,
+                    "Leclerc car frame [{ox}, {}) left desktop [0, 400)",
+                    ox + frame_w
+                );
+            }
+            if saw_drive && pet.facing_left {
+                turned = true;
+                break;
+            }
+        }
+        assert!(saw_drive, "Leclerc must drive rightwards");
+        assert!(turned, "Leclerc must turn at the right desktop edge");
+    }
+
+    #[test]
+    fn monitor_change_keeps_the_full_box_inside_a_negative_origin_secondary() {
+        let old = [monitor(-1920, 0, 1040)];
+        let new = [monitor(-1280, 0, 1040)];
+        let adjustment = adjust_for_monitors(&old, &new, -100, 912, 128, 128, false);
+        assert_eq!(
+            adjustment,
+            MonitorAdjustment {
+                x: -128,
+                y: 912,
+                falling: false,
+                changed: true,
+            }
+        );
+    }
+
     #[test]
     fn fall_accelerates_and_caps_at_terminal_velocity() {
         let first = step_fall(10, 100, 0, 48, 5000);
@@ -861,8 +1084,8 @@ mod tests {
         let monitors = [monitor(0, 1000, 1000), monitor(1000, 2000, 1080)];
         assert_eq!(resolve_floor(&monitors, 200, 48), Some((200, 1000)));
         assert_eq!(resolve_floor(&monitors, 1500, 48), Some((1500, 1080)));
-        assert_eq!(resolve_floor(&monitors, 3000, 48), Some((1975, 1080)));
-        assert_eq!(resolve_floor(&monitors, -3000, 48), Some((-24, 1000)));
+        assert_eq!(resolve_floor(&monitors, 3000, 48), Some((1952, 1080)));
+        assert_eq!(resolve_floor(&monitors, -3000, 48), Some((0, 1000)));
     }
 
     #[test]
@@ -930,7 +1153,7 @@ mod tests {
         assert_eq!(
             adjustment,
             MonitorAdjustment {
-                x: 975,
+                x: 952,
                 y: 992,
                 falling: false,
                 changed: true,
@@ -939,7 +1162,7 @@ mod tests {
 
         let mut pet = Pet::new(1500, 992, Species::Cat, 42, false);
         pet.adjust_to_monitors(&old, &new, 48, 48);
-        assert_eq!((pet.x, pet.y), (975, 992));
+        assert_eq!((pet.x, pet.y), (952, 992));
     }
 
     #[test]
@@ -1036,7 +1259,7 @@ mod tests {
         pet.begin_drag(2500, 200);
         pet.release_drag(&monitors, 48, 48);
         assert_eq!(pet.state(), BehaviorState::Falling);
-        assert_eq!(pet.x, 1975);
+        assert_eq!(pet.x, 1952);
         for _ in 0..200 {
             pet.advance(&monitors, 48, 48);
             if pet.state() == BehaviorState::Idle {
