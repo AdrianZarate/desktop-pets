@@ -6,11 +6,52 @@ ventanas y de todos los monitores, caminan, se sientan, tienen sus
 comportamientos propios y se pueden arrastrar con el mouse. Incluye un selector nativo de mascotas y un ícono en
 la bandeja del sistema para controlar la app.
 
+## Descarga
+
+1. Descargá `mascota-virtual.zip` desde la página de
+   [Releases](https://github.com/AdrianZarate/desktop-pets/releases/latest).
+2. Descomprimí el zip en una carpeta fija y hacé doble clic en
+   `mascota-virtual.exe`. Es para Windows 10/11 de 64 bits y no requiere
+   instalación.
+3. La primera vez, Windows SmartScreen puede mostrar el aviso
+   "Windows protegió su PC" porque el `.exe` no tiene firma digital: elegí
+   **Más información** → **Ejecutar de todas formas**.
+
+Tu selección de mascotas y la configuración se guardan por computadora y por
+usuario en `%APPDATA%\mascota-virtual\config.json`.
+
+## Aviso
+
+Este es un proyecto de fans, sin fines de lucro y sin afiliación ni respaldo de
+los titulares de derechos. One Piece (Eiichiro Oda / Shueisha / Toei Animation),
+Kamisama Hajimemashita (Julietta Suzuki / Hakusensha) y sus personajes
+pertenecen a sus dueños. Lionel Messi, Cristiano Ronaldo y Charles Leclerc son
+personas reales representadas como caricaturas sin afiliación, y los nombres y
+uniformes de selecciones y equipos pertenecen a sus dueños. Si algún titular de
+derechos lo solicita, el contenido se retira.
+
 ## Requisitos
 
 - Windows 10/11 x64
 - Rust con el toolchain `stable-x86_64-pc-windows-gnu`; no hace falta instalar
   las herramientas de compilación de MSVC.
+
+## Compilar desde el código
+
+Requiere Rust stable con el toolchain `stable-x86_64-pc-windows-gnu`; el
+proyecto apunta al target `x86_64-pc-windows-gnu` (configurado en
+`.cargo/config.toml`) y no necesita las herramientas de compilación de MSVC.
+
+```sh
+cargo build --release
+```
+
+El ejecutable queda en `target\release\mascota-virtual.exe`. Para armar el
+paquete portátil (`dist/mascota-virtual.zip` con el `.exe` y `LEEME.txt`):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/package.ps1
+```
 
 ## Compilar y ejecutar
 
