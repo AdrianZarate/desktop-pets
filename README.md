@@ -60,6 +60,7 @@ cargo run --release
 cargo run --release -- --count 3
 cargo run --release -- --pet gato,perro,vaca,caballo,pollo,luffy,zoro
 cargo run --release -- --pet sanji,tomoe,law,messi,cristiano,leclerc
+cargo run --release -- --check-update
 cargo run --release -- --help
 ```
 
@@ -82,6 +83,13 @@ Opciones:
 - `--autostart` — (uso interno) lo usa "Iniciar con Windows": restaura tu
   selección guardada sin abrir el selector. No se puede combinar con
   `--selector`, `--count` ni `--pet`
+- `--updated-from PID` — (uso interno) lo usa la actualización automática:
+  espera a que termine el proceso `PID`, restaura tus mascotas guardadas y
+  muestra el aviso de que la app se actualizó. No se puede combinar con
+  `--selector`, `--autostart`, `--count` ni `--pet`
+- `--check-update` — busca si hay una versión nueva en GitHub, muestra la
+  versión actual y la última (o el enlace a la release si no se puede
+  actualizar sola) y sale; no se puede combinar con otras opciones
 - `--help` — muestra la ayuda y sale
 
 Especies disponibles: **Gato**, **Perro**, **Vaca**, **Caballo**, **Pollo**,
@@ -198,7 +206,12 @@ opción del menú de la bandeja: al marcarla o desmarcarla el cambio se aplica e
 el momento (sin necesidad de tocar **Soltar mascotas**), se lee al abrir el
 selector y se vuelve a consultar periódicamente y al recuperar el foco para
 reflejar cambios hechos desde la bandeja. Si falla, se muestra un mensaje en el
-pie y la casilla conserva el estado real del registro. Cerrar el selector deja
+pie y la casilla conserva el estado real del registro. En el pie también se
+muestra discretamente la versión actual (por ejemplo `v0.1.0`). Si hay una
+versión nueva disponible, arriba de las tarjetas aparece el aviso **Hay una
+nueva versión: vX.Y.Z** con el botón **Actualizar**: al hacer clic el selector
+le pide a la app principal que descargue, verifique y aplique la actualización
+(el selector nunca reemplaza el `.exe` por sí mismo). Cerrar el selector deja
 las mascotas corriendo; la app sigue viviendo en la bandeja. Solo hay una copia
 de la app activa a la vez; si la abrís de nuevo mientras ya está corriendo, le
 pide a esa copia que muestre el selector.
@@ -271,6 +284,11 @@ Hacé clic en el ícono de la bandeja (con el botón derecho o izquierdo) para
 abrir su menú:
 
 - **Elegir mascotas…** — abre la ventana del selector de mascotas
+- **Actualizar a vX.Y.Z** — aparece solamente cuando hay una versión nueva en
+  GitHub: descarga el `.exe` de la release, verifica su SHA-256 y reinicia la
+  app en la misma ruta conservando tus mascotas
+- **Buscar actualizaciones** — vuelve a consultar GitHub ahora mismo y avisa si
+  ya tenés la última versión o si hay una nueva
 - **Iniciar con Windows** — activa o desactiva el inicio automático al
   iniciar sesión; muestra un tilde cuando está activo (también está disponible
   como casilla en el pie del selector)
@@ -316,9 +334,12 @@ powershell -ExecutionPolicy Bypass -File scripts/package.ps1
 ```
 
 El script compila en modo release, crea `dist/mascota-virtual/` con
-`mascota-virtual.exe` y `LEEME.txt`, y lo comprime en
-`dist/mascota-virtual.zip` (imprime la ruta y el tamaño del zip). Es idempotente:
-en cada ejecución limpia la salida anterior de `dist/`.
+`mascota-virtual.exe` y `LEEME.txt`, lo comprime en
+`dist/mascota-virtual.zip`, y además deja `dist/mascota-virtual.exe` y
+`dist/mascota-virtual.exe.sha256` (la suma SHA-256 del `.exe`) sueltos junto al
+zip. Imprime las rutas de los tres archivos para subir a la Release (zip, exe y
+sha256), el tamaño del zip y el hash. Es idempotente: en cada ejecución limpia
+la salida anterior de `dist/`.
 
 1. Copiá `dist/mascota-virtual.zip` a una memoria USB o a la otra PC.
 2. En la otra computadora descomprimí el zip en una carpeta fija (por ejemplo,
@@ -334,6 +355,36 @@ una selección en el selector. Si activás **Iniciar con Windows** en la otra PC
 se registra la ruta donde hayas copiado el .exe en esa computadora.
 
 ## Actualizar
+
+La app se actualiza sola desde las Releases de
+[github.com/AdrianZarate/desktop-pets](https://github.com/AdrianZarate/desktop-pets/releases):
+
+- Al arrancar (unos 30 segundos después) y cada 24 horas consulta la última
+  Release publicada. Si la etiqueta `vX.Y.Z` es más nueva que la versión de la
+  app, avisa con una notificación en la bandeja, agrega la opción
+  **Actualizar a vX.Y.Z** en el menú y muestra el aviso **Hay una nueva versión** con el
+  botón **Actualizar** en el selector. Nunca actualiza sin que hagas clic.
+- Al hacer clic descarga el asset `mascota-virtual.exe` de la Release,
+  verifica su SHA-256 contra el asset `mascota-virtual.exe.sha256` y que sea
+  un ejecutable de Windows válido (empieza con `MZ`), reemplaza el `.exe` en la
+  misma carpeta y se reinicia conservando tus mascotas y la entrada de
+  **Iniciar con Windows**. Si la descarga, la verificación o el arranque
+  fallan, borra el archivo nuevo y restaura la versión anterior.
+- Solo descarga por HTTPS desde `github.com`, `api.github.com`,
+  `objects.githubusercontent.com` y `release-assets.githubusercontent.com`,
+  con un tope de 64 MiB y siguiendo únicamente redirecciones a esos hosts.
+  Si no hay conexión o la API falla, la app sigue funcionando normal y no
+  muestra errores (salvo cuando pedís **Buscar actualizaciones** a mano, que
+  avisa "No se pudo buscar actualizaciones").
+- **Buscar actualizaciones** en el menú de la bandeja consulta en el momento y
+  avisa "Ya tenés la última versión (vX.Y.Z)" si estás al día.
+
+Para que una Release se pueda instalar automáticamente tiene que tener los
+assets `mascota-virtual.exe` y `mascota-virtual.exe.sha256` (los genera
+`scripts/package.ps1`). Si faltan, la app avisa que hay una versión nueva pero
+no ofrece el botón de actualizar e indica la página de la Release.
+
+También se puede actualizar a mano:
 
 1. En el menú de la bandeja elegí **Salir** para cerrar la app y todas las
    mascotas.

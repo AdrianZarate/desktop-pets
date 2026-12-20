@@ -14,6 +14,25 @@ pub const APPLY_LABEL: &str = "Soltar mascotas";
 pub const SELECTOR_HEADING: &str = "Elegí tus mascotas";
 pub const FOOTER_HINT: &str = "Podés arrastrar a tus mascotas con el mouse";
 pub const AUTOSTART_LABEL: &str = crate::tray::MENU_LABEL_AUTOSTART;
+pub const UPDATE_BANNER_PREFIX: &str = "Hay una nueva versión: ";
+pub const UPDATE_BUTTON_LABEL: &str = "Actualizar";
+pub const UPDATE_REQUEST_FAILED: &str = "No se pudo avisar a la app para actualizar";
+
+pub fn update_banner_text(version: &str) -> String {
+    format!("{UPDATE_BANNER_PREFIX}{version}")
+}
+
+pub fn selector_version_label() -> String {
+    format!("v{}", env!("CARGO_PKG_VERSION"))
+}
+
+#[derive(Default)]
+struct SelectorUpdateState {
+    available_version: Option<String>,
+    update_requested: bool,
+    message: Option<String>,
+}
+
 const AUTOSTART_REFRESH_INTERVAL: f64 = 2.0;
 const HEADER_SUBTITLE: &str = "Elegí cuántas mascotas querés soltar en tu pantalla";
 const WINDOW_WIDTH: f32 = 880.0;
@@ -138,6 +157,8 @@ struct SelectorApp {
     autostart_provider: Box<dyn AutostartProvider>,
     autostart: AutostartView,
     autostart_last_refresh: f64,
+    update_state: SelectorUpdateState,
+    update_check: Option<std::sync::mpsc::Receiver<Result<crate::update::CheckOutcome, String>>>,
 }
 
 impl SelectorApp {
@@ -164,12 +185,18 @@ impl SelectorApp {
         }
         let autostart_provider: Box<dyn AutostartProvider> = Box::new(SystemAutostart);
         let autostart = AutostartView::load(autostart_provider.as_ref());
+        let (update_tx, update_rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = update_tx.send(crate::update::check_latest_release());
+        });
         Self {
             selection,
             preview_frames: preview_textures,
             autostart_provider,
             autostart,
             autostart_last_refresh: 0.0,
+            update_state: SelectorUpdateState::default(),
+            update_check: Some(update_rx),
         }
     }
 
@@ -262,6 +289,7 @@ fn render_selector(
     preview_frames: &[Vec<egui::TextureHandle>],
     autostart_provider: &dyn AutostartProvider,
     autostart: &mut AutostartView,
+    update: &mut SelectorUpdateState,
 ) -> bool {
     let time = ctx.input(|input| input.time);
     let mut apply = false;
@@ -282,11 +310,45 @@ fn render_selector(
                         .color(TEXT_DARK),
                 );
                 ui.add_space(2.0);
-                ui.label(
-                    egui::RichText::new(HEADER_SUBTITLE)
-                        .size(13.0)
-                        .color(TEXT_MUTED),
-                );
+                if let Some(version) = update.available_version.clone() {
+                    ui.horizontal_centered(|ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(10.0, 0.0);
+                        ui.label(
+                            egui::RichText::new(update_banner_text(&version))
+                                .strong()
+                                .size(14.0)
+                                .color(ACCENT_ACTIVE),
+                        );
+                        let button = egui::Button::new(
+                            egui::RichText::new(UPDATE_BUTTON_LABEL)
+                                .strong()
+                                .size(14.0)
+                                .color(Color32::WHITE),
+                        )
+                        .min_size(egui::vec2(96.0, 28.0))
+                        .rounding(Rounding::same(14.0));
+                        let response = ui.scope(|ui| {
+                            let widgets = &mut ui.visuals_mut().widgets;
+                            widgets.inactive.weak_bg_fill = ACCENT;
+                            widgets.inactive.bg_stroke = Stroke::new(1.0_f32, ACCENT_ACTIVE);
+                            widgets.hovered.weak_bg_fill = ACCENT_HOVER;
+                            widgets.hovered.bg_stroke =
+                                Stroke::new(1.5_f32, Color32::from_rgb(255, 224, 208));
+                            widgets.active.weak_bg_fill = ACCENT_ACTIVE;
+                            widgets.active.bg_stroke = Stroke::new(1.5_f32, ACCENT_ACTIVE);
+                            ui.add(button)
+                        });
+                        if response.inner.clicked() {
+                            update.update_requested = true;
+                        }
+                    });
+                } else {
+                    ui.label(
+                        egui::RichText::new(HEADER_SUBTITLE)
+                            .size(13.0)
+                            .color(TEXT_MUTED),
+                    );
+                }
             });
         });
 
@@ -305,6 +367,12 @@ fn render_selector(
                         .strong()
                         .size(16.0)
                         .color(TEXT_DARK),
+                );
+                ui.add_space(10.0);
+                ui.label(
+                    egui::RichText::new(selector_version_label())
+                        .size(11.0)
+                        .color(TEXT_MUTED),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let button = egui::Button::new(
@@ -342,6 +410,9 @@ fn render_selector(
                 );
                 if let Some(error) = &autostart.error {
                     ui.label(egui::RichText::new(error).size(12.0).color(ERROR_TEXT));
+                }
+                if let Some(message) = &update.message {
+                    ui.label(egui::RichText::new(message).size(12.0).color(ERROR_TEXT));
                 }
             });
         });
@@ -404,6 +475,25 @@ impl eframe::App for SelectorApp {
                     .any(|event| matches!(event, egui::Event::WindowFocused(true))),
             )
         });
+        if let Some(receiver) = &self.update_check {
+            match receiver.try_recv() {
+                Ok(result) => {
+                    self.update_state.available_version = match result {
+                        Ok(crate::update::CheckOutcome::Available {
+                            installable: Some(_),
+                            version,
+                            ..
+                        }) => Some(version.tag()),
+                        _ => None,
+                    };
+                    self.update_check = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.update_check = None;
+                }
+            }
+        }
         refresh_autostart_if_due(
             self.autostart_provider.as_ref(),
             &mut self.autostart,
@@ -417,9 +507,18 @@ impl eframe::App for SelectorApp {
             &self.preview_frames,
             self.autostart_provider.as_ref(),
             &mut self.autostart,
+            &mut self.update_state,
         );
         if apply {
             self.apply();
+        }
+        if self.update_state.update_requested {
+            self.update_state.update_requested = false;
+            if ipc::send_to_tray(&BridgeMessage::InstallUpdate) {
+                self.update_state.message = None;
+            } else {
+                self.update_state.message = Some(UPDATE_REQUEST_FAILED.to_string());
+            }
         }
         ctx.request_repaint_after(Duration::from_millis(REPAINT_INTERVAL_MS));
     }
@@ -670,6 +769,71 @@ mod tests {
     use super::*;
 
     #[test]
+    fn selector_shows_update_banner_and_requests_update_without_apply() {
+        let mut harness = HeadlessSelector::new();
+        harness.update.available_version = Some("v0.2.0".to_string());
+        let mut selection = Selection::default();
+        let (apply, output) = harness.frame(&mut selection, Vec::new());
+        assert!(!apply);
+        let texts = text_rects(&output);
+        assert!(texts
+            .iter()
+            .any(|(text, _)| text == "Hay una nueva versión: v0.2.0"));
+        assert!(texts.iter().any(|(text, _)| text == UPDATE_BUTTON_LABEL));
+        assert!(texts.iter().any(|(text, _)| text == "v0.1.0"));
+        let window = egui::Rect::from_min_size(
+            egui::pos2(0.0, 0.0),
+            egui::vec2(WINDOW_WIDTH, WINDOW_HEIGHT),
+        );
+        for (text, rect) in &texts {
+            assert!(
+                window.contains_rect(*rect),
+                "banner layout text {text} outside window: {rect:?}"
+            );
+        }
+        let mut rects = Vec::new();
+        for clipped in &output.shapes {
+            collect_rect_fills(&clipped.shape, &mut rects);
+        }
+        let cards: Vec<egui::Rect> = rects
+            .iter()
+            .filter(|(rect, fill)| {
+                *fill == CARD_SURFACE && rect.width() > 100.0 && rect.height() > 100.0
+            })
+            .map(|(rect, _)| *rect)
+            .collect();
+        assert_eq!(cards.len(), 13);
+        for card in &cards {
+            assert!(
+                window.contains_rect(*card),
+                "banner layout card outside window: {card:?}"
+            );
+        }
+        let center = text_center_in(&output, UPDATE_BUTTON_LABEL);
+        assert!(!harness.click_at(&mut selection, center));
+        assert!(harness.update.update_requested);
+        assert_eq!(selection, Selection::default());
+    }
+
+    #[test]
+    fn selector_footer_shows_current_version_without_banner_when_current() {
+        let mut harness = HeadlessSelector::new();
+        let mut selection = Selection::default();
+        let (_, output) = harness.frame(&mut selection, Vec::new());
+        let texts = text_rects(&output);
+        assert!(texts.iter().any(|(text, _)| text == "v0.1.0"));
+        assert!(!texts
+            .iter()
+            .any(|(text, _)| text.starts_with(UPDATE_BANNER_PREFIX)));
+        assert_eq!(selector_version_label(), "v0.1.0");
+        assert_eq!(
+            update_banner_text("v0.2.0"),
+            "Hay una nueva versión: v0.2.0"
+        );
+        assert!(!harness.update.update_requested);
+    }
+
+    #[test]
     fn spanish_ui_strings_match_spec() {
         assert_eq!(SELECTOR_TITLE, "Mascota virtual — Elegí tus mascotas");
         assert_eq!(APPLY_LABEL, "Soltar mascotas");
@@ -907,6 +1071,7 @@ mod tests {
         time: f64,
         provider: FakeAutostart,
         autostart: AutostartView,
+        update: SelectorUpdateState,
     }
 
     impl HeadlessSelector {
@@ -930,6 +1095,7 @@ mod tests {
                 time: 0.0,
                 provider,
                 autostart,
+                update: SelectorUpdateState::default(),
             }
         }
 
@@ -952,9 +1118,10 @@ mod tests {
             let frames = &self.frames;
             let provider = &self.provider;
             let autostart = &mut self.autostart;
+            let update = &mut self.update;
             let mut apply = false;
             let output = ctx.run(input, |ctx| {
-                apply = render_selector(ctx, selection, frames, provider, autostart);
+                apply = render_selector(ctx, selection, frames, provider, autostart, update);
             });
             (apply, output)
         }

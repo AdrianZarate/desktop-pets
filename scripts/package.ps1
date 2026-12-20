@@ -19,11 +19,19 @@ try {
     $dist = Join-Path $root "dist"
     $packageDir = Join-Path $dist "mascota-virtual"
     $zipPath = Join-Path $dist "mascota-virtual.zip"
+    $exeRelease = Join-Path $dist "mascota-virtual.exe"
+    $shaPath = Join-Path $dist "mascota-virtual.exe.sha256"
     if (Test-Path -LiteralPath $packageDir) {
         Remove-Item -LiteralPath $packageDir -Recurse -Force
     }
     if (Test-Path -LiteralPath $zipPath) {
         Remove-Item -LiteralPath $zipPath -Force
+    }
+    if (Test-Path -LiteralPath $exeRelease) {
+        Remove-Item -LiteralPath $exeRelease -Force
+    }
+    if (Test-Path -LiteralPath $shaPath) {
+        Remove-Item -LiteralPath $shaPath -Force
     }
     New-Item -ItemType Directory -Force -Path $packageDir | Out-Null
 
@@ -34,6 +42,14 @@ try {
     $exeDest = Join-Path $packageDir "mascota-virtual.exe"
     $leemeDest = Join-Path $packageDir "LEEME.txt"
     Copy-Item -LiteralPath $exeSource -Destination $exeDest
+    Copy-Item -LiteralPath $exeSource -Destination $exeRelease
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $exeRelease).Hash.ToLowerInvariant()
+    [System.IO.File]::WriteAllText(
+        $shaPath,
+        "$hash  mascota-virtual.exe`n",
+        $utf8NoBom
+    )
 
     $leeme = @'
 Mascota Virtual
@@ -54,6 +70,7 @@ Cómo usarla
    - Elegir mascotas…: abre el selector para sumar o quitar mascotas.
    - Iniciar con Windows: activa o desactiva el inicio automático al iniciar
      sesión en Windows; se muestra con un tilde cuando está activo.
+   - Buscar actualizaciones: busca si hay una versión nueva en GitHub.
    - Salir: cierra la app y todas las mascotas.
 
 Iniciar con Windows
@@ -65,6 +82,15 @@ vez en "Iniciar con Windows" para actualizar la ruta.
 
 Actualizar
 ----------
+La app busca actualizaciones en GitHub al iniciar y cada 24 horas. Cuando
+hay una versión nueva, avisa con una notificación y agrega en el menú de la
+bandeja la opción "Actualizar a vX.Y.Z" (también podés buscarla a mano con
+"Buscar actualizaciones" o desde el selector). Al actualizar, descarga el
+.exe nuevo, verifica su SHA-256, reemplaza este archivo en la misma carpeta
+y se reinicia conservando tus mascotas y "Iniciar con Windows". Si algo
+falla, se queda la versión anterior.
+
+También podés actualizar a mano:
 1. En el menú de la bandeja elegí "Salir" para cerrar la app.
 2. Reemplazá mascota-virtual.exe en la misma carpeta por la versión nueva.
 3. Volvé a abrirla. Tu selección guardada se conserva y "Iniciar con
@@ -75,7 +101,6 @@ Dónde se guarda la configuración
 Tu selección de mascotas se guarda en:
    %APPDATA%\mascota-virtual\config.json
 '@
-    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     [System.IO.File]::WriteAllText($leemeDest, $leeme, $utf8NoBom)
 
     Add-Type -AssemblyName System.IO.Compression
@@ -97,8 +122,14 @@ Tu selección de mascotas se guarda en:
     }
 
     $zipItem = Get-Item -LiteralPath $zipPath
+    $exeItem = Get-Item -LiteralPath $exeRelease
+    $shaItem = Get-Item -LiteralPath $shaPath
+    Write-Output "Archivos para subir a la Release:"
     Write-Output "Zip: $($zipItem.FullName)"
+    Write-Output "Exe: $($exeItem.FullName)"
+    Write-Output "Sha256: $($shaItem.FullName)"
     Write-Output "Tamaño: $($zipItem.Length) bytes"
+    Write-Output "SHA-256 del exe: $hash"
 } finally {
     Pop-Location
 }

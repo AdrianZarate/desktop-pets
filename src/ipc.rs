@@ -31,6 +31,7 @@ const SELECTOR_FOCUS_RETRY_DELAY_MS: u64 = 50;
 pub enum BridgeMessage {
     Apply { selection: Selection },
     OpenSelector,
+    InstallUpdate,
 }
 
 pub fn encode_message(message: &BridgeMessage) -> Vec<u8> {
@@ -320,6 +321,14 @@ mod tests {
     fn open_selector_message_encodes_and_decodes() {
         let bytes = encode_message(&BridgeMessage::OpenSelector);
         assert_eq!(decode_message(&bytes), Some(BridgeMessage::OpenSelector));
+    }
+
+    #[test]
+    fn install_update_message_encodes_and_decodes() {
+        let bytes = encode_message(&BridgeMessage::InstallUpdate);
+        let json = std::str::from_utf8(&bytes).unwrap();
+        assert!(json.contains("\"install_update\""), "json: {json}");
+        assert_eq!(decode_message(&bytes), Some(BridgeMessage::InstallUpdate));
     }
 
     #[test]

@@ -135,6 +135,32 @@ impl Selection {
         true
     }
 
+    pub fn from_species<I>(species: I) -> Self
+    where
+        I: IntoIterator<Item = Species>,
+    {
+        let mut selection = Selection {
+            cat: 0,
+            dog: 0,
+            cow: 0,
+            horse: 0,
+            chicken: 0,
+            luffy: 0,
+            zoro: 0,
+            sanji: 0,
+            tomoe: 0,
+            law: 0,
+            messi: 0,
+            cristiano: 0,
+            leclerc: 0,
+        };
+        for species in species {
+            let count = selection.count(species) + 1;
+            selection.set_count(species, count);
+        }
+        selection
+    }
+
     pub fn sanitized(mut self) -> Self {
         for species in Species::ALL {
             let count = self.count(species).min(MAX_PER_SPECIES);
@@ -283,6 +309,18 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn from_species_counts_every_species_exactly() {
+        let selection =
+            Selection::from_species([Species::Cat, Species::Cat, Species::Dog, Species::Leclerc]);
+        assert_eq!(selection.cat, 2);
+        assert_eq!(selection.dog, 1);
+        assert_eq!(selection.leclerc, 1);
+        assert_eq!(selection.cow, 0);
+        assert_eq!(selection.total(), 4);
+        assert_eq!(Selection::from_species([]).total(), 0);
     }
 
     #[test]

@@ -11,8 +11,10 @@ mod pet;
 mod selector;
 mod sprite;
 mod tray;
+mod update;
 mod window;
 
+use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use behavior::{BehaviorState, Xorshift64};
@@ -124,17 +126,33 @@ fn main() {
             }
         }
         CliAction::Autostart => {
-            if let Err(message) = run(None, None, false) {
+            if let Err(message) = run(None, None, false, None) {
                 write_output(&format!("error: {message}\n"), true);
                 std::process::exit(1);
             }
         }
         CliAction::Run { count, pets } => {
-            if let Err(message) = run(count, pets, true) {
+            if let Err(message) = run(count, pets, true, None) {
                 write_output(&format!("error: {message}\n"), true);
                 std::process::exit(1);
             }
         }
+        CliAction::Updated { from_pid } => {
+            if let Err(message) = run(None, None, false, Some(from_pid)) {
+                write_output(&format!("error: {message}\n"), true);
+                std::process::exit(1);
+            }
+        }
+        CliAction::CheckUpdate => match update::check_latest_release() {
+            Ok(outcome) => write_output(&update::format_check_update(&outcome), false),
+            Err(detail) => {
+                write_output(
+                    &format!("No se pudo buscar actualizaciones: {detail}\n"),
+                    true,
+                );
+                std::process::exit(1);
+            }
+        },
     }
 }
 
@@ -202,8 +220,12 @@ fn run(
     count: Option<usize>,
     pets: Option<Vec<Species>>,
     allow_selector: bool,
+    updated_from: Option<u32>,
 ) -> Result<(), String> {
     enable_dpi_awareness();
+    if let Some(pid) = updated_from {
+        update::wait_for_process_exit(pid, update::UPDATED_FROM_WAIT_MS);
+    }
     let _main_instance = match ipc::acquire_instance_mutex(ipc::main_mutex_name())? {
         Some(guard) => guard,
         None => {
@@ -214,6 +236,10 @@ fn run(
             return Ok(());
         }
     };
+    let current_exe = std::env::current_exe().ok();
+    if let Some(exe) = &current_exe {
+        update::cleanup_stale_old(exe);
+    }
     window::register_window_class()?;
 
     let mut available = available_monitors();
@@ -237,7 +263,12 @@ fn run(
     }
 
     let tray_sprite = icon::app_icon_sprite();
-    let _tray = tray::TrayIcon::new(&tray_sprite)?;
+    let tray = tray::TrayIcon::new(&tray_sprite)?;
+
+    if updated_from.is_some() {
+        tray.balloon(&update::updated_balloon(env!("CARGO_PKG_VERSION")), false);
+    }
+    update::spawn_periodic_checker();
 
     if show_selector_on_start {
         open_pet_selector();
@@ -257,12 +288,52 @@ fn run(
 
     let mut monitor_recheck_ticks: u32 = 0;
     let mut topmost_ticks_since: u32 = 0;
+    let mut update_state = MainUpdateState::default();
     window::run_message_loop(|| {
         let refresh_requested = tray::take_monitor_refresh_request();
         monitor_recheck_ticks = monitor_recheck_ticks.saturating_add(1);
         if refresh_requested || monitor_recheck_ticks >= MONITOR_RECHECK_INTERVAL_TICKS {
             monitor_recheck_ticks = 0;
             refresh_monitors(&mut available, &mut pets);
+        }
+        for event in update::take_events() {
+            match event {
+                update::UpdateEvent::CheckFinished {
+                    on_demand,
+                    auto_install,
+                    result,
+                } => match result {
+                    Ok(outcome) => {
+                        let installable =
+                            handle_check_outcome(&mut update_state, outcome, on_demand, &tray);
+                        if auto_install {
+                            if let Some(installable) = installable {
+                                request_install(
+                                    &mut update_state,
+                                    &pets,
+                                    &tray,
+                                    current_exe.as_deref(),
+                                    installable,
+                                );
+                            }
+                        }
+                    }
+                    Err(detail) => {
+                        debug_log(&format!("update check failed: {detail}"));
+                        if on_demand {
+                            tray.balloon(update::SEARCH_FAILED_BALLOON, true);
+                        }
+                    }
+                },
+                update::UpdateEvent::InstallFinished(result) => match result {
+                    Ok(()) => return Ok(false),
+                    Err(detail) => {
+                        debug_log(&format!("update install failed: {detail}"));
+                        update_state.installing = false;
+                        tray.balloon(&update::install_error_balloon(&detail), true);
+                    }
+                },
+            }
         }
         for message in tray::take_bridge_messages() {
             match message {
@@ -275,6 +346,9 @@ fn run(
                         ));
                     }
                 }
+                ipc::BridgeMessage::InstallUpdate => {
+                    trigger_install(&mut update_state, &pets, &tray, current_exe.as_deref());
+                }
             }
         }
         for command in tray::take_commands() {
@@ -286,6 +360,10 @@ fn run(
                             "No se pudo cambiar «Iniciar con Windows»: {error}"
                         ));
                     }
+                }
+                tray::TrayCommand::SearchUpdates => update::spawn_check(true, false),
+                tray::TrayCommand::InstallUpdate => {
+                    trigger_install(&mut update_state, &pets, &tray, current_exe.as_deref());
                 }
                 tray::TrayCommand::Exit => return Ok(false),
             }
@@ -523,6 +601,118 @@ fn open_pet_selector() {
                 }
             }
         }
+    }
+}
+
+fn debug_log(message: &str) {
+    #[cfg(debug_assertions)]
+    eprintln!("{message}");
+    #[cfg(not(debug_assertions))]
+    let _ = message;
+}
+
+#[derive(Default)]
+struct MainUpdateState {
+    outcome: Option<update::CheckOutcome>,
+    notified_version: Option<update::Version>,
+    installing: bool,
+}
+
+fn installable_from_state(state: &MainUpdateState) -> Option<update::InstallableUpdate> {
+    match &state.outcome {
+        Some(update::CheckOutcome::Available {
+            installable: Some(installable),
+            ..
+        }) => Some(installable.clone()),
+        _ => None,
+    }
+}
+
+fn handle_check_outcome(
+    state: &mut MainUpdateState,
+    outcome: update::CheckOutcome,
+    on_demand: bool,
+    tray: &tray::TrayIcon,
+) -> Option<update::InstallableUpdate> {
+    match outcome {
+        update::CheckOutcome::UpToDate { latest } => {
+            tray::set_available_update(None);
+            if on_demand {
+                tray.balloon(&update::up_to_date_balloon(&latest), false);
+            }
+            state.outcome = Some(update::CheckOutcome::UpToDate { latest });
+            None
+        }
+        update::CheckOutcome::Available {
+            version,
+            release_page,
+            installable,
+        } => {
+            let installable_for_result = installable.clone();
+            tray::set_available_update(installable.as_ref().map(|_| version.tag()));
+            let already_notified = state.notified_version == Some(version);
+            if !already_notified || on_demand {
+                state.notified_version = Some(version);
+                match &installable {
+                    Some(_) => tray.balloon(&update::newer_balloon(&version), false),
+                    None => tray.balloon(
+                        &update::newer_without_assets_balloon(&version, &release_page),
+                        false,
+                    ),
+                }
+            }
+            state.outcome = Some(update::CheckOutcome::Available {
+                version,
+                release_page,
+                installable,
+            });
+            installable_for_result
+        }
+    }
+}
+
+fn request_install(
+    state: &mut MainUpdateState,
+    pets: &[PetInstance],
+    tray: &tray::TrayIcon,
+    current_exe: Option<&Path>,
+    installable: update::InstallableUpdate,
+) {
+    if state.installing {
+        return;
+    }
+    let selection =
+        config::Selection::from_species(pets.iter().map(|instance| instance.pet.species));
+    if let Err(error) = config::save_selection(&selection) {
+        tray.balloon(
+            &update::install_error_balloon(&format!(
+                "no se pudo guardar la configuración: {error}"
+            )),
+            true,
+        );
+        return;
+    }
+    let Some(exe) = current_exe else {
+        tray.balloon(
+            &update::install_error_balloon("no se pudo determinar la ruta de la aplicación"),
+            true,
+        );
+        return;
+    };
+    state.installing = true;
+    tray.balloon(update::DOWNLOADING_BALLOON, false);
+    update::spawn_install(installable, exe.to_path_buf(), std::process::id());
+}
+
+fn trigger_install(
+    state: &mut MainUpdateState,
+    pets: &[PetInstance],
+    tray: &tray::TrayIcon,
+    current_exe: Option<&Path>,
+) {
+    match installable_from_state(state) {
+        Some(installable) => request_install(state, pets, tray, current_exe, installable),
+        None => update::spawn_check(true, true),
     }
 }
 

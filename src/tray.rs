@@ -10,7 +10,8 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{
-    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
+    Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIIF_WARNING, NIM_ADD,
+    NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
@@ -28,10 +29,77 @@ pub const TRAY_TOOLTIP: &str = "Mascota virtual";
 pub const MENU_LABEL_CHOOSE_PETS: &str = "Elegir mascotas…";
 pub const MENU_LABEL_AUTOSTART: &str = "Iniciar con Windows";
 pub const MENU_LABEL_EXIT: &str = "Salir";
+pub const MENU_LABEL_SEARCH_UPDATES: &str = "Buscar actualizaciones";
 pub const MENU_ID_CHOOSE_PETS: u32 = 1;
 pub const MENU_ID_EXIT: u32 = 2;
 pub const MENU_ID_AUTOSTART: u32 = 3;
+pub const MENU_ID_SEARCH_UPDATES: u32 = 4;
+pub const MENU_ID_INSTALL_UPDATE: u32 = 5;
 pub const ICON_SIZE: u32 = 32;
+
+pub fn install_update_label(version: &str) -> String {
+    format!("Actualizar a {version}")
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MenuEntry {
+    pub id: u32,
+    pub label: String,
+    pub checked: bool,
+    pub separator: bool,
+}
+
+pub fn menu_entries(autostart_enabled: bool, update_version: Option<&str>) -> Vec<MenuEntry> {
+    let mut entries = vec![MenuEntry {
+        id: MENU_ID_CHOOSE_PETS,
+        label: MENU_LABEL_CHOOSE_PETS.to_string(),
+        checked: false,
+        separator: false,
+    }];
+    if let Some(version) = update_version {
+        entries.push(MenuEntry {
+            id: MENU_ID_INSTALL_UPDATE,
+            label: install_update_label(version),
+            checked: false,
+            separator: false,
+        });
+    }
+    entries.push(MenuEntry {
+        id: MENU_ID_SEARCH_UPDATES,
+        label: MENU_LABEL_SEARCH_UPDATES.to_string(),
+        checked: false,
+        separator: false,
+    });
+    entries.push(MenuEntry {
+        id: MENU_ID_AUTOSTART,
+        label: MENU_LABEL_AUTOSTART.to_string(),
+        checked: autostart_enabled,
+        separator: false,
+    });
+    entries.push(MenuEntry {
+        id: 0,
+        label: String::new(),
+        checked: false,
+        separator: true,
+    });
+    entries.push(MenuEntry {
+        id: MENU_ID_EXIT,
+        label: MENU_LABEL_EXIT.to_string(),
+        checked: false,
+        separator: false,
+    });
+    entries
+}
+
+pub fn fill_wide(buffer: &mut [u16], text: &str) {
+    for slot in buffer.iter_mut() {
+        *slot = 0;
+    }
+    let capacity = buffer.len().saturating_sub(1);
+    for (slot, value) in buffer.iter_mut().zip(text.encode_utf16().take(capacity)) {
+        *slot = value;
+    }
+}
 
 const TRAY_ICON_ID: u32 = 1;
 const WM_TRAY_CALLBACK: u32 = WM_APP + 1;
@@ -40,6 +108,8 @@ const WM_TRAY_CALLBACK: u32 = WM_APP + 1;
 pub enum TrayCommand {
     ChoosePets,
     ToggleAutostart,
+    SearchUpdates,
+    InstallUpdate,
     Exit,
 }
 
@@ -57,6 +127,8 @@ pub fn command_for_menu_id(id: u32) -> Option<TrayCommand> {
     match id {
         MENU_ID_CHOOSE_PETS => Some(TrayCommand::ChoosePets),
         MENU_ID_AUTOSTART => Some(TrayCommand::ToggleAutostart),
+        MENU_ID_SEARCH_UPDATES => Some(TrayCommand::SearchUpdates),
+        MENU_ID_INSTALL_UPDATE => Some(TrayCommand::InstallUpdate),
         MENU_ID_EXIT => Some(TrayCommand::Exit),
         _ => None,
     }
@@ -108,6 +180,17 @@ thread_local! {
     static TASKBAR_CREATED_MESSAGE: Cell<u32> = const { Cell::new(0) };
     static MENU_OPEN: Cell<bool> = const { Cell::new(false) };
     static MONITOR_REFRESH_REQUESTED: Cell<bool> = const { Cell::new(false) };
+    static AVAILABLE_UPDATE: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// Remembers which update version (for example `v0.2.0`) the tray menu should
+/// offer as "Actualizar a …", or `None` when there is no installable update.
+pub fn set_available_update(version: Option<String>) {
+    AVAILABLE_UPDATE.with(|slot| *slot.borrow_mut() = version);
+}
+
+fn available_update() -> Option<String> {
+    AVAILABLE_UPDATE.with(|slot| slot.borrow().clone())
 }
 
 /// True while the tray popup menu is being tracked; pet windows must not
@@ -210,34 +293,22 @@ unsafe fn show_menu(hwnd: HWND) {
     let Ok(menu) = CreatePopupMenu() else {
         return;
     };
-    let choose_label = wide_null(MENU_LABEL_CHOOSE_PETS);
-    let autostart_label = wide_null(MENU_LABEL_AUTOSTART);
-    let exit_label = wide_null(MENU_LABEL_EXIT);
-    let _ = AppendMenuW(
-        menu,
-        MF_STRING,
-        MENU_ID_CHOOSE_PETS as usize,
-        PCWSTR(choose_label.as_ptr()),
-    );
-    let autostart_flags =
-        if crate::autostart::current_state() == crate::autostart::AutostartState::Enabled {
-            MF_STRING | MF_CHECKED
+    let autostart_enabled =
+        crate::autostart::current_state() == crate::autostart::AutostartState::Enabled;
+    let update_version = available_update();
+    for entry in menu_entries(autostart_enabled, update_version.as_deref()) {
+        if entry.separator {
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         } else {
-            MF_STRING
-        };
-    let _ = AppendMenuW(
-        menu,
-        autostart_flags,
-        MENU_ID_AUTOSTART as usize,
-        PCWSTR(autostart_label.as_ptr()),
-    );
-    let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-    let _ = AppendMenuW(
-        menu,
-        MF_STRING,
-        MENU_ID_EXIT as usize,
-        PCWSTR(exit_label.as_ptr()),
-    );
+            let flags = if entry.checked {
+                MF_STRING | MF_CHECKED
+            } else {
+                MF_STRING
+            };
+            let label = wide_null(&entry.label);
+            let _ = AppendMenuW(menu, flags, entry.id as usize, PCWSTR(label.as_ptr()));
+        }
+    }
 
     let mut point = POINT::default();
     let _ = GetCursorPos(&mut point);
@@ -354,6 +425,17 @@ pub struct TrayIcon {
 }
 
 impl TrayIcon {
+    pub fn balloon(&self, message: &str, warning: bool) {
+        unsafe {
+            let mut nid = notify_data(self.hwnd, self.icon);
+            nid.uFlags = NIF_INFO;
+            nid.dwInfoFlags = if warning { NIIF_WARNING } else { NIIF_INFO };
+            fill_wide(&mut nid.szInfoTitle, TRAY_TOOLTIP);
+            fill_wide(&mut nid.szInfo, message);
+            let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
+        }
+    }
+
     pub fn new(sprite: &Sprite) -> Result<Self, String> {
         unsafe {
             register_tray_class()?;
@@ -439,9 +521,17 @@ mod tests {
             command_for_menu_id(MENU_ID_AUTOSTART),
             Some(TrayCommand::ToggleAutostart)
         );
+        assert_eq!(
+            command_for_menu_id(MENU_ID_SEARCH_UPDATES),
+            Some(TrayCommand::SearchUpdates)
+        );
+        assert_eq!(
+            command_for_menu_id(MENU_ID_INSTALL_UPDATE),
+            Some(TrayCommand::InstallUpdate)
+        );
         assert_eq!(command_for_menu_id(MENU_ID_EXIT), Some(TrayCommand::Exit));
         assert_eq!(command_for_menu_id(0), None);
-        assert_eq!(command_for_menu_id(4), None);
+        assert_eq!(command_for_menu_id(99), None);
         assert_eq!(command_for_menu_id(u32::MAX), None);
     }
 
@@ -451,6 +541,68 @@ mod tests {
         assert_eq!(MENU_LABEL_CHOOSE_PETS, "Elegir mascotas…");
         assert_eq!(MENU_LABEL_AUTOSTART, "Iniciar con Windows");
         assert_eq!(MENU_LABEL_EXIT, "Salir");
+        assert_eq!(MENU_LABEL_SEARCH_UPDATES, "Buscar actualizaciones");
+        assert_eq!(install_update_label("v0.2.0"), "Actualizar a v0.2.0");
+    }
+
+    #[test]
+    fn menu_entries_include_update_items_in_order() {
+        let entries = menu_entries(false, None);
+        let ids: Vec<u32> = entries.iter().map(|entry| entry.id).collect();
+        assert_eq!(
+            ids,
+            vec![
+                MENU_ID_CHOOSE_PETS,
+                MENU_ID_SEARCH_UPDATES,
+                MENU_ID_AUTOSTART,
+                0,
+                MENU_ID_EXIT
+            ]
+        );
+        let by_id = |id: u32| entries.iter().find(|entry| entry.id == id).unwrap();
+        assert_eq!(by_id(MENU_ID_CHOOSE_PETS).label, MENU_LABEL_CHOOSE_PETS);
+        assert_eq!(
+            by_id(MENU_ID_SEARCH_UPDATES).label,
+            MENU_LABEL_SEARCH_UPDATES
+        );
+        assert_eq!(by_id(MENU_ID_AUTOSTART).label, MENU_LABEL_AUTOSTART);
+        assert!(!by_id(MENU_ID_AUTOSTART).checked);
+        assert_eq!(by_id(MENU_ID_EXIT).label, MENU_LABEL_EXIT);
+        assert!(entries.iter().any(|entry| entry.separator));
+
+        let with_update = menu_entries(true, Some("v0.2.0"));
+        let ids: Vec<u32> = with_update.iter().map(|entry| entry.id).collect();
+        assert_eq!(
+            ids,
+            vec![
+                MENU_ID_CHOOSE_PETS,
+                MENU_ID_INSTALL_UPDATE,
+                MENU_ID_SEARCH_UPDATES,
+                MENU_ID_AUTOSTART,
+                0,
+                MENU_ID_EXIT
+            ]
+        );
+        let update = with_update
+            .iter()
+            .find(|entry| entry.id == MENU_ID_INSTALL_UPDATE)
+            .unwrap();
+        assert_eq!(update.label, "Actualizar a v0.2.0");
+        let autostart = with_update
+            .iter()
+            .find(|entry| entry.id == MENU_ID_AUTOSTART)
+            .unwrap();
+        assert!(autostart.checked);
+    }
+
+    #[test]
+    fn fill_wide_null_pads_and_truncates() {
+        let mut buffer = [7u16; 5];
+        fill_wide(&mut buffer, "abc");
+        assert_eq!(buffer, [b'a' as u16, b'b' as u16, b'c' as u16, 0, 0]);
+        let mut small = [0u16; 4];
+        fill_wide(&mut small, "abcdef");
+        assert_eq!(small, [b'a' as u16, b'b' as u16, b'c' as u16, 0]);
     }
 
     #[test]

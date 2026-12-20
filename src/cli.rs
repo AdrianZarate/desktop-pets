@@ -20,6 +20,12 @@ Opciones:
   --selector   Abre directamente la ventana para elegir mascotas
   --autostart  (interno) Inicia con Windows: restaura tu selección guardada
                sin abrir el selector
+  --updated-from PID
+               (interno) Espera a que termine el proceso PID (lo usa la
+               actualización automática) y restaura tus mascotas guardadas
+  --check-update
+               Busca actualizaciones en GitHub (como «Buscar actualizaciones»
+               de la bandeja), muestra la versión actual y la última y sale
   --help       Muestra esta ayuda y sale
 ";
 
@@ -34,6 +40,10 @@ pub enum CliAction {
     },
     Selector,
     Autostart,
+    CheckUpdate,
+    Updated {
+        from_pid: u32,
+    },
     Help,
 }
 
@@ -47,12 +57,21 @@ where
     let mut pets: Option<Vec<Species>> = None;
     let mut selector = false;
     let mut autostart = false;
+    let mut check_update = false;
+    let mut updated_from: Option<u32> = None;
 
     while let Some(arg) = iter.next() {
         match arg.as_str() {
             "--help" => return Ok(CliAction::Help),
             "--selector" => selector = true,
             "--autostart" => autostart = true,
+            "--check-update" => check_update = true,
+            "--updated-from" => {
+                let Some(raw) = iter.next() else {
+                    return Err("error: --updated-from necesita un valor".to_string());
+                };
+                updated_from = Some(parse_pid(&raw)?);
+            }
             "--count" => {
                 let Some(raw) = iter.next() else {
                     return Err("error: --count necesita un valor".to_string());
@@ -77,6 +96,31 @@ where
         return Err(format!(
             "error: --pet admite como máximo {MAX_COUNT} mascotas"
         ));
+    }
+
+    if check_update {
+        if selector || autostart || count.is_some() || pets.is_some() || updated_from.is_some() {
+            return Err(
+                "error: --check-update no se puede combinar con otras opciones".to_string(),
+            );
+        }
+        return Ok(CliAction::CheckUpdate);
+    }
+
+    if let Some(from_pid) = updated_from {
+        if selector {
+            return Err("error: --updated-from no se puede combinar con --selector".to_string());
+        }
+        if autostart {
+            return Err("error: --updated-from no se puede combinar con --autostart".to_string());
+        }
+        if count.is_some() {
+            return Err("error: --updated-from no se puede combinar con --count".to_string());
+        }
+        if pets.is_some() {
+            return Err("error: --updated-from no se puede combinar con --pet".to_string());
+        }
+        return Ok(CliAction::Updated { from_pid });
     }
 
     if autostart {
@@ -126,6 +170,22 @@ fn parse_pet_list(raw: &str) -> Result<Vec<Species>, String> {
         pets.push(species);
     }
     Ok(pets)
+}
+
+fn parse_pid(raw: &str) -> Result<u32, String> {
+    let invalid = || {
+        format!(
+            "error: valor inválido para --updated-from '{raw}': se esperaba un número de proceso"
+        )
+    };
+    if raw.is_empty() || !raw.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(invalid());
+    }
+    let value: u32 = raw.parse().map_err(|_| invalid())?;
+    if value == 0 {
+        return Err(invalid());
+    }
+    Ok(value)
 }
 
 fn parse_count(raw: &str) -> Result<usize, String> {
@@ -390,6 +450,59 @@ mod tests {
             USAGE.contains("ronaldo"),
             "usage must document the ronaldo alias"
         );
+    }
+
+    #[test]
+    fn parses_check_update_flag() {
+        assert_eq!(parse(&["--check-update"]), Ok(CliAction::CheckUpdate));
+        assert_eq!(
+            parse(&["--check-update", "--count", "2"]),
+            Err("error: --check-update no se puede combinar con otras opciones".to_string())
+        );
+    }
+
+    #[test]
+    fn parses_updated_from_pid() {
+        assert_eq!(
+            parse(&["--updated-from", "1234"]),
+            Ok(CliAction::Updated { from_pid: 1234 })
+        );
+        assert_eq!(
+            parse(&["--updated-from"]),
+            Err("error: --updated-from necesita un valor".to_string())
+        );
+        for bad in ["abc", "0", "-1", "+5", "4294967296", ""] {
+            assert_eq!(
+                parse(&["--updated-from", bad]),
+                Err(format!(
+                    "error: valor inválido para --updated-from '{bad}': se esperaba un número de proceso"
+                )),
+                "{bad}"
+            );
+        }
+        assert_eq!(
+            parse(&["--updated-from", "12", "--count", "2"]),
+            Err("error: --updated-from no se puede combinar con --count".to_string())
+        );
+        assert_eq!(
+            parse(&["--updated-from", "12", "--pet", "gato"]),
+            Err("error: --updated-from no se puede combinar con --pet".to_string())
+        );
+        assert_eq!(
+            parse(&["--updated-from", "12", "--selector"]),
+            Err("error: --updated-from no se puede combinar con --selector".to_string())
+        );
+        assert_eq!(
+            parse(&["--updated-from", "12", "--autostart"]),
+            Err("error: --updated-from no se puede combinar con --autostart".to_string())
+        );
+    }
+
+    #[test]
+    fn help_documents_update_options() {
+        assert!(USAGE.contains("--check-update"));
+        assert!(USAGE.contains("--updated-from"));
+        assert!(USAGE.contains("Buscar actualizaciones"));
     }
 
     #[test]
