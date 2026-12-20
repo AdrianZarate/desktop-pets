@@ -1001,12 +1001,12 @@ mod tests {
             (
                 Species::Dog,
                 BehaviorState::Dragged,
-                &[0xa625fa913beb3ace, 0xb4bb78455eaccbea],
+                &[0x4b5e526bc2c7d95b, 0x0d3867f979eb0b97],
             ),
             (
                 Species::Dog,
                 BehaviorState::Falling,
-                &[0x6a73d30f2325f60c, 0xd3b1ae8fd98e717e],
+                &[0x383ea23deaf8e1de, 0x6740e477bbb41047],
             ),
             (
                 Species::Cow,
@@ -1788,6 +1788,60 @@ mod tests {
                             seen[(y * width + x) as usize],
                             "chicken Sit frame {index}: solid pixel at ({x},{y}) is not connected to the head"
                         );
+                    }
+                }
+            }
+        }
+    }
+
+    /// S19: in the dog Dragged and Falling frames the tail and the hanging
+    /// back leg grow out of the body, so the whole silhouette stays a single
+    /// 4-connected non-outline component (no dark outline seam or gap between
+    /// tail, legs and body).
+    #[test]
+    fn dog_dragged_and_falling_frames_are_one_connected_silhouette() {
+        for state in [BehaviorState::Dragged, BehaviorState::Falling] {
+            let frames = frames_for(Species::Dog, state);
+            assert_eq!(frames.len(), 2, "dog {state:?} frames");
+            for (index, frame) in frames.iter().enumerate() {
+                let width = frame.width();
+                let height = frame.height();
+                let solid = |x: u32, y: u32| {
+                    let pixel = frame.pixel(x, y);
+                    pixel.a != 0 && pixel != OUTLINE
+                };
+                // The topmost solid pixel of the sprite belongs to the head,
+                // so flooding from it reaches the body first.
+                let (start_x, start_y) = (0..height)
+                    .find_map(|y| (0..width).find(|&x| solid(x, y)).map(|x| (x, y)))
+                    .expect("dog frame needs opaque pixels");
+                let mut seen = vec![false; (width * height) as usize];
+                seen[(start_y * width + start_x) as usize] = true;
+                let mut stack = vec![(start_x, start_y)];
+                while let Some((x, y)) = stack.pop() {
+                    for (dx, dy) in [(1i32, 0i32), (-1, 0), (0, 1), (0, -1)] {
+                        let nx = x as i32 + dx;
+                        let ny = y as i32 + dy;
+                        if nx < 0 || ny < 0 || nx >= width as i32 || ny >= height as i32 {
+                            continue;
+                        }
+                        let (nx, ny) = (nx as u32, ny as u32);
+                        let slot = &mut seen[(ny * width + nx) as usize];
+                        if *slot || !solid(nx, ny) {
+                            continue;
+                        }
+                        *slot = true;
+                        stack.push((nx, ny));
+                    }
+                }
+                for y in 0..height {
+                    for x in 0..width {
+                        if solid(x, y) {
+                            assert!(
+                                seen[(y * width + x) as usize],
+                                "dog {state:?} frame {index}: solid pixel at ({x},{y}) is not connected to the body"
+                            );
+                        }
                     }
                 }
             }

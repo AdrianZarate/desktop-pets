@@ -251,11 +251,15 @@ fn dragged(sway: bool) -> Sprite {
     let mut canvas = circle_canvas();
     let dx = if sway { 1 } else { -1 };
 
-    let tail_points = [(22, 18), (25, 21), (26, 25)];
-    for &(x, y) in &tail_points {
-        canvas.fill_ellipse(x + dx, y, 2, 2, FUR_DARK);
-    }
-    canvas.fill_ellipse(26 + dx, 25, 1, 1, FUR_LIGHT);
+    // The tail comes out of the rump: its base sits inside the body, so the
+    // body colours overwrite the joint and the outline only runs around the
+    // outer silhouette.
+    let tail_base = (20 + dx, 19);
+    let tail_bulge = (24 + dx, 22);
+    let tail_tip = (25 + dx, 26);
+    canvas.capsule(tail_base, tail_bulge, 2, FUR_DARK);
+    canvas.capsule(tail_bulge, tail_tip, 2, FUR_DARK);
+    canvas.fill_ellipse(tail_tip.0, tail_tip.1, 1, 1, FUR_LIGHT);
 
     draw_leg(&mut canvas, 12 + dx, 22, 28, FUR_DARK, CREAM_SHADOW);
     draw_leg(&mut canvas, 21 + dx, 22, 28, FUR_DARK, CREAM_SHADOW);
@@ -277,20 +281,24 @@ fn falling(phase: u32) -> Sprite {
     let mut canvas = circle_canvas();
     let flip = phase % 2 == 1;
 
-    let tail_points = if flip {
-        [(6, 17), (3, 15), (2, 12)]
+    // The raised tail starts inside the body and swings out from there, so it
+    // joins the body with body-coloured pixels and no outline seam.
+    let (tail_base, tail_mid, tail_tip) = if flip {
+        ((11, 19), (7, 17), (4, 15))
     } else {
-        [(6, 16), (4, 13), (3, 10)]
+        ((11, 17), (7, 14), (4, 11))
     };
-    for &(x, y) in &tail_points {
-        canvas.fill_ellipse(x, y, 2, 2, FUR_DARK);
-    }
-    canvas.fill_ellipse(tail_points[2].0, tail_points[2].1, 1, 1, FUR_LIGHT);
+    canvas.capsule(tail_base, tail_mid, 2, FUR_DARK);
+    canvas.capsule(tail_mid, tail_tip, 2, FUR_DARK);
+    canvas.fill_ellipse(tail_tip.0, tail_tip.1, 1, 1, FUR_LIGHT);
 
+    // The dangling legs start high enough to overlap the body (the dark legs
+    // are drawn before it, the light ones after), so nothing hangs detached
+    // from the body while falling.
     let (back_a, back_b, front_a, front_b) = if flip {
-        ((7, 24), (10, 27), (17, 28), (20, 26))
+        ((7, 23), (10, 27), (17, 28), (20, 24))
     } else {
-        ((8, 26), (11, 28), (18, 27), (21, 24))
+        ((8, 23), (11, 28), (18, 27), (21, 24))
     };
     draw_leg(&mut canvas, back_a.0, back_a.1, 28, FUR_DARK, CREAM_SHADOW);
     draw_leg(
