@@ -583,7 +583,11 @@ mod tests {
     #[test]
     fn pet_starts_idle_and_keeps_position_until_walking() {
         let monitors = [monitor(0, 1920, 1040)];
-        let mut pet = Pet::new(10, 992, Species::Cat, 42, false);
+        let blink_ticks = BLINK_INTERVAL_TICKS - BLINK_DURATION_TICKS + 1;
+        let seed = (1..1000u64)
+            .find(|&seed| Behavior::new(Species::Cat, seed).ticks_remaining() > blink_ticks)
+            .expect("seed with a long enough initial pause");
+        let mut pet = Pet::new(10, 992, Species::Cat, seed, false);
         assert_eq!(
             (pet.x, pet.y, pet.species, pet.frame),
             (10, 992, Species::Cat, 0)
@@ -593,6 +597,7 @@ mod tests {
             pet.advance(&monitors, 48, 48);
             pet.update_frame(2);
         }
+        assert_eq!(pet.state(), BehaviorState::Idle);
         assert_eq!(pet.frame, 1);
         assert_eq!((pet.x, pet.y), (10, 992));
     }
@@ -601,12 +606,19 @@ mod tests {
     fn pet_walks_when_state_machine_enters_walk() {
         let monitors = [monitor(0, 1920, 1040)];
         let mut pet = Pet::new(500, 992, Species::Cat, 42, false);
-        for _ in 0..130 {
+        let mut saw_idle = false;
+        for _ in 0..400 {
+            if pet.state() == BehaviorState::Idle {
+                saw_idle = true;
+                assert_eq!(pet.x, 500, "resting pet stays in place");
+            }
             pet.advance(&monitors, 48, 48);
+            if pet.state() == BehaviorState::Walk {
+                break;
+            }
+            assert_eq!(pet.x, 500, "pet only moves once walking");
         }
-        assert_eq!(pet.state(), BehaviorState::Sit);
-        assert_eq!(pet.x, 500);
-        pet.advance(&monitors, 48, 48);
+        assert!(saw_idle, "pet starts with an Idle pause");
         assert_eq!(pet.state(), BehaviorState::Walk);
         assert_eq!((pet.x, pet.y), (502, 992));
     }
@@ -1184,11 +1196,17 @@ mod tests {
                 }
                 if state == BehaviorState::Celebrate && before_state != BehaviorState::Celebrate {
                     assert!(
-                        matches!(before_state, BehaviorState::Idle | BehaviorState::Walk),
-                        "Celebrate must follow idle or a leftward walk, came from {before_state:?}"
+                        matches!(
+                            before_state,
+                            BehaviorState::Idle | BehaviorState::Walk | BehaviorState::Drive
+                        ),
+                        "Celebrate must start from the walk/pause loop, came from {before_state:?}"
                     );
                     if before_state == BehaviorState::Walk {
                         assert!(pet.facing_left);
+                    }
+                    if before_state == BehaviorState::Drive {
+                        assert!(!pet.facing_left);
                     }
                     saw_celebrate = true;
                 }
@@ -1206,7 +1224,7 @@ mod tests {
         let scale = Species::Leclerc.scale();
         let pet_w = (base_w * scale) as i32;
         let pet_h = (base_h * scale) as i32;
-        let seed = seed_reaching(Species::Leclerc, BehaviorState::Drive);
+        let seed = 42;
         let mut pet = Pet::new(240, 1040 - pet_h, Species::Leclerc, seed, false);
         let mut turned_right = None;
         let mut entered_drive = false;

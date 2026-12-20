@@ -1,5 +1,15 @@
 use crate::sprite::Species;
 
+/// Milliseconds between simulation ticks (~30 FPS), shared with the frame loop.
+pub const FRAME_INTERVAL_MS: u32 = 33;
+/// Simulation ticks per real second, derived from the frame interval.
+pub const TICKS_PER_SECOND: u32 = 1000 / FRAME_INTERVAL_MS;
+/// Walk (and Leclerc Drive) segment length in seconds.
+pub const WALK_DURATION_SECONDS: (u32, u32) = (8, 20);
+/// Idle/Sit pause length in seconds.
+pub const PAUSE_DURATION_SECONDS: (u32, u32) = (2, 5);
+/// Per-pet gesture timer interval in seconds.
+pub const GESTURE_TIMER_SECONDS: (u32, u32) = (25, 40);
 /// Number of Shambles animation frames: cast flash, fade-out, vanish,
 /// fade-in, and the final normal Idle pose.
 pub const SHAMBLES_FRAME_COUNT: usize = 5;
@@ -257,11 +267,17 @@ impl BehaviorState {
     }
 
     pub fn duration_range(self) -> (u32, u32) {
+        let tps = TICKS_PER_SECOND;
         match self {
-            BehaviorState::Idle => (30, 90),
-            BehaviorState::Walk => (60, 180),
-            BehaviorState::Sit => (45, 120),
-            BehaviorState::Sleep => (120, 300),
+            BehaviorState::Idle | BehaviorState::Sit => (
+                PAUSE_DURATION_SECONDS.0 * tps,
+                PAUSE_DURATION_SECONDS.1 * tps,
+            ),
+            BehaviorState::Walk | BehaviorState::Drive => {
+                (WALK_DURATION_SECONDS.0 * tps, WALK_DURATION_SECONDS.1 * tps)
+            }
+            // Calm gestures keep their longer durations.
+            BehaviorState::Sleep => (4 * tps, 10 * tps),
             BehaviorState::Dragged | BehaviorState::Falling => (0, 0),
             BehaviorState::EatMeat => (70, 110),
             // 10 frames x 8 ticks: wind-up, long stretch, hold at full
@@ -273,10 +289,9 @@ impl BehaviorState {
             BehaviorState::Lost => (64, 72),
             BehaviorState::Meditate => (96, 140),
             BehaviorState::DrinkSake => (56, 72),
-            // The three animal actions replace Sleep, so they keep its long
-            // duration range: the transition table stays identical to the
-            // cat's with Sleep swapped for the species action.
-            BehaviorState::Bark | BehaviorState::Graze | BehaviorState::PeckCorn => (120, 300),
+            BehaviorState::Bark | BehaviorState::Graze | BehaviorState::PeckCorn => {
+                (2 * tps, 4 * tps)
+            }
             BehaviorState::DiableJambe => (56, 72),
             BehaviorState::Cooking => (70, 110),
             BehaviorState::LoveStruck => (56, 72),
@@ -292,29 +307,15 @@ impl BehaviorState {
             // Short wind-up: FreeKickStance always leads into Shot.
             BehaviorState::FreeKickStance => (32, 40),
             BehaviorState::Siuuu => (56, 72),
-            BehaviorState::Drive => (60, 150),
         }
     }
 }
 
-/// Per-species duration range. Animals keep the original ranges; Luffy and
-/// Zoro linger a bit longer in Idle/Walk so their multi-frame animations play.
-pub fn duration_range_for(species: Species, state: BehaviorState) -> (u32, u32) {
-    match (species, state) {
-        (Species::Luffy | Species::Zoro, BehaviorState::Idle) => (70, 120),
-        (Species::Luffy | Species::Zoro, BehaviorState::Walk) => (60, 150),
-        (
-            Species::Sanji | Species::Tomoe | Species::Law | Species::Messi | Species::Cristiano,
-            BehaviorState::Idle,
-        ) => (50, 90),
-        (
-            Species::Sanji | Species::Tomoe | Species::Law | Species::Messi | Species::Cristiano,
-            BehaviorState::Walk,
-        ) => (60, 140),
-        (Species::Leclerc, BehaviorState::Idle) => (50, 90),
-        (Species::Leclerc, BehaviorState::Walk) => (60, 140),
-        _ => state.duration_range(),
-    }
+/// Per-species duration range. All species share the walk (8-20 s) and pause
+/// (2-5 s) loop ranges; gestures keep their own ranges, with the calm ones
+/// (cat Sleep, Zoro Meditate) longer.
+pub fn duration_range_for(_species: Species, state: BehaviorState) -> (u32, u32) {
+    state.duration_range()
 }
 
 #[derive(Clone, Debug)]
@@ -357,6 +358,8 @@ pub struct Behavior {
     state: BehaviorState,
     ticks_left: u32,
     rng: Xorshift64,
+    gesture_ticks_left: u32,
+    in_gesture: bool,
 }
 
 impl Behavior {
@@ -364,11 +367,14 @@ impl Behavior {
         let mut rng = Xorshift64::new(seed);
         let state = BehaviorState::Idle;
         let ticks_left = pick_duration(species, state, &mut rng);
+        let gesture_ticks_left = pick_gesture_timer(&mut rng);
         Self {
             species,
             state,
             ticks_left,
             rng,
+            gesture_ticks_left,
+            in_gesture: false,
         }
     }
 
@@ -381,20 +387,30 @@ impl Behavior {
         self.ticks_left
     }
 
-    /// Enters the mouse-drag state; the behavior countdown pauses until landing.
+    #[cfg(test)]
+    pub fn gesture_ticks_remaining(&self) -> u32 {
+        self.gesture_ticks_left
+    }
+
+    /// Enters the mouse-drag state; the behavior and gesture countdowns pause
+    /// until landing, which resumes the walk/pause loop with the same timer.
     pub fn enter_dragged(&mut self) {
         self.state = BehaviorState::Dragged;
+        self.in_gesture = false;
     }
 
-    /// Enters gravity-driven falling; the behavior countdown stays paused.
+    /// Enters gravity-driven falling; the countdowns stay paused.
     pub fn enter_falling(&mut self) {
         self.state = BehaviorState::Falling;
+        self.in_gesture = false;
     }
 
-    /// Lands from falling and starts a fresh Idle duration.
+    /// Lands from falling and starts a fresh Idle pause without resetting the
+    /// gesture timer.
     pub fn land(&mut self) {
         self.state = BehaviorState::Idle;
         self.ticks_left = pick_duration(self.species, BehaviorState::Idle, &mut self.rng);
+        self.in_gesture = false;
     }
 
     /// Forces a state change with a fresh duration, used by direction-driven
@@ -415,14 +431,52 @@ impl Behavior {
         if matches!(self.state, BehaviorState::Dragged | BehaviorState::Falling) {
             return None;
         }
-        self.ticks_left -= 1;
-        if self.ticks_left > 0 {
-            return None;
+
+        if self.in_gesture {
+            self.ticks_left = self.ticks_left.saturating_sub(1);
+            if self.ticks_left > 0 {
+                return None;
+            }
+            if self.species == Species::Cristiano && self.state == BehaviorState::FreeKickStance {
+                // The free-kick stance is the wind-up of the same gesture.
+                self.state = BehaviorState::Shot;
+                self.ticks_left = pick_duration(self.species, self.state, &mut self.rng);
+                return Some(self.state);
+            }
+            self.in_gesture = false;
+            self.state = BehaviorState::Walk;
+            self.ticks_left = pick_duration(self.species, self.state, &mut self.rng);
+            return Some(self.state);
         }
-        let next = choose_next(self.species, self.state, &mut self.rng);
-        self.state = next;
-        self.ticks_left = pick_duration(self.species, next, &mut self.rng);
-        Some(next)
+
+        let state_finished = if self.ticks_left > 0 {
+            self.ticks_left -= 1;
+            self.ticks_left == 0
+        } else {
+            true
+        };
+        if self.gesture_ticks_left > 0 {
+            self.gesture_ticks_left -= 1;
+        }
+        if self.gesture_ticks_left == 0 {
+            let gesture = choose_gesture(self.species, &mut self.rng);
+            self.state = gesture;
+            self.in_gesture = true;
+            self.ticks_left = pick_duration(self.species, gesture, &mut self.rng);
+            self.gesture_ticks_left = pick_gesture_timer(&mut self.rng);
+            return Some(gesture);
+        }
+        if state_finished {
+            let next = if matches!(self.state, BehaviorState::Walk | BehaviorState::Drive) {
+                choose_pause(self.species, &mut self.rng)
+            } else {
+                BehaviorState::Walk
+            };
+            self.state = next;
+            self.ticks_left = pick_duration(self.species, next, &mut self.rng);
+            return Some(next);
+        }
+        None
     }
 }
 
@@ -431,137 +485,40 @@ fn pick_duration(species: Species, state: BehaviorState, rng: &mut Xorshift64) -
     rng.gen_range(min, max)
 }
 
-fn choose_next(species: Species, from: BehaviorState, rng: &mut Xorshift64) -> BehaviorState {
-    let table = transition_table(species, from);
-    let total: u32 = table.iter().map(|(_, weight)| weight).sum();
-    let mut roll = rng.gen_range(0, total - 1);
-    for &(state, weight) in table {
-        if roll < weight {
-            return state;
-        }
-        roll -= weight;
-    }
-    table[table.len() - 1].0
+fn pick_gesture_timer(rng: &mut Xorshift64) -> u32 {
+    let tps = TICKS_PER_SECOND;
+    rng.gen_range(GESTURE_TIMER_SECONDS.0 * tps, GESTURE_TIMER_SECONDS.1 * tps)
 }
 
-/// Transition weights for one species. Animals keep the exact original table
-/// with Sleep replaced by their own action (so the cat's sequence is unchanged
-/// and the others only swap that one state); Luffy and Zoro only list their own
-/// characteristic states, so Sit/Sleep are unreachable for them.
-fn transition_table(species: Species, from: BehaviorState) -> &'static [(BehaviorState, u32)] {
+fn gesture_states(species: Species) -> &'static [BehaviorState] {
     use BehaviorState::*;
-    macro_rules! animal_rest_table {
-        ($action:ident) => {
-            match from {
-                Idle => &[(Walk, 55), (Sit, 25), ($action, 20)],
-                Walk => &[(Idle, 55), (Sit, 45)],
-                Sit => &[(Walk, 50), (Idle, 20), ($action, 30)],
-                Dragged | Falling => &[(Idle, 100)],
-                _ => &[(Idle, 100)],
-            }
-        };
-    }
     match species {
-        Species::Luffy => match from {
-            Idle => &[
-                (Walk, 24),
-                (GomuPistol, 45),
-                (EatMeat, 9),
-                (Laugh, 11),
-                (JumpForJoy, 11),
-            ],
-            Walk => &[(Idle, 32), (GomuPistol, 42), (EatMeat, 8), (JumpForJoy, 18)],
-            EatMeat => &[(Idle, 50), (GomuPistol, 30), (Laugh, 20)],
-            GomuPistol => &[(Idle, 40), (Laugh, 30), (JumpForJoy, 30)],
-            Laugh => &[(Idle, 60), (Walk, 40)],
-            JumpForJoy => &[(Idle, 50), (Walk, 50)],
-            Dragged | Falling => &[(Idle, 100)],
-            _ => &[(Idle, 100)],
-        },
-        Species::Zoro => match from {
-            Idle => &[
-                (Walk, 45),
-                (SwordTraining, 20),
-                (Lost, 15),
-                (Meditate, 10),
-                (DrinkSake, 10),
-            ],
-            Walk => &[(Idle, 55), (SwordTraining, 25), (Lost, 20)],
-            SwordTraining => &[(Idle, 60), (DrinkSake, 40)],
-            Lost => &[(Walk, 100)],
-            Meditate => &[(Idle, 70), (DrinkSake, 30)],
-            DrinkSake => &[(Idle, 60), (Walk, 40)],
-            Dragged | Falling => &[(Idle, 100)],
-            _ => &[(Idle, 100)],
-        },
-        Species::Sanji => match from {
-            Idle => &[
-                (Walk, 38),
-                (DiableJambe, 22),
-                (Cooking, 20),
-                (LoveStruck, 20),
-            ],
-            Walk => &[
-                (Idle, 50),
-                (DiableJambe, 22),
-                (Cooking, 16),
-                (LoveStruck, 12),
-            ],
-            DiableJambe => &[(Idle, 55), (Walk, 45)],
-            Cooking => &[(Idle, 55), (LoveStruck, 45)],
-            LoveStruck => &[(Idle, 60), (Cooking, 40)],
-            Dragged | Falling => &[(Idle, 100)],
-            _ => &[(Idle, 100)],
-        },
-        Species::Tomoe => match from {
-            Idle => &[(Walk, 40), (FoxFire, 22), (SweepShrine, 20), (Pout, 18)],
-            Walk => &[(Idle, 52), (FoxFire, 22), (SweepShrine, 14), (Pout, 12)],
-            FoxFire => &[(Idle, 58), (Pout, 42)],
-            SweepShrine => &[(Idle, 60), (Walk, 40)],
-            Pout => &[(Idle, 50), (Walk, 50)],
-            Dragged | Falling => &[(Idle, 100)],
-            _ => &[(Idle, 100)],
-        },
-        Species::Law => match from {
-            Idle => &[(Walk, 38), (Room, 22), (Shambles, 22), (LeanOnSword, 18)],
-            Walk => &[(Idle, 45), (Room, 18), (Shambles, 37)],
-            Room => &[(Idle, 45), (Shambles, 40), (LeanOnSword, 15)],
-            Shambles => &[(Idle, 55), (Room, 45)],
-            LeanOnSword => &[(Idle, 60), (Walk, 40)],
-            Dragged | Falling => &[(Idle, 100)],
-            _ => &[(Idle, 100)],
-        },
-        Species::Messi => match from {
-            Idle => &[(Walk, 40), (Shot, 40), (Celebrate, 20)],
-            Walk => &[(Idle, 45), (Shot, 40), (Celebrate, 15)],
-            Shot => &[(Idle, 30), (Celebrate, 45), (Walk, 25)],
-            Celebrate => &[(Idle, 60), (Walk, 40)],
-            Dragged | Falling => &[(Idle, 100)],
-            _ => &[(Idle, 100)],
-        },
-        Species::Cristiano => match from {
-            Idle => &[(Walk, 30), (FreeKickStance, 40), (Siuuu, 30)],
-            Walk => &[(Idle, 45), (FreeKickStance, 35), (Siuuu, 20)],
-            // The stance always leads into the shot.
-            FreeKickStance => &[(Shot, 100)],
-            Shot => &[(Idle, 40), (Siuuu, 40), (FreeKickStance, 20)],
-            Siuuu => &[(Idle, 60), (Walk, 40)],
-            Dragged | Falling => &[(Idle, 100)],
-            _ => &[(Idle, 100)],
-        },
-        Species::Leclerc => match from {
-            Idle => &[(Walk, 35), (Drive, 35), (Celebrate, 30)],
-            Walk => &[(Idle, 45), (Celebrate, 55)],
-            Drive => &[(Idle, 100)],
-            // Celebrate only follows walking left or idling.
-            Celebrate => &[(Idle, 70), (Walk, 30)],
-            Dragged | Falling => &[(Idle, 100)],
-            _ => &[(Idle, 100)],
-        },
-        Species::Cat => animal_rest_table!(Sleep),
-        Species::Dog => animal_rest_table!(Bark),
-        Species::Cow | Species::Horse => animal_rest_table!(Graze),
-        Species::Chicken => animal_rest_table!(PeckCorn),
+        Species::Cat => &[Sleep],
+        Species::Dog => &[Bark],
+        Species::Cow | Species::Horse => &[Graze],
+        Species::Chicken => &[PeckCorn],
+        Species::Luffy => &[EatMeat, GomuPistol, Laugh, JumpForJoy],
+        Species::Zoro => &[SwordTraining, Lost, Meditate, DrinkSake],
+        Species::Sanji => &[DiableJambe, Cooking, LoveStruck],
+        Species::Tomoe => &[FoxFire, SweepShrine, Pout],
+        Species::Law => &[Room, Shambles, LeanOnSword],
+        Species::Messi => &[Shot, Celebrate],
+        // FreeKickStance always chains into Shot as one gesture.
+        Species::Cristiano => &[FreeKickStance, Siuuu],
+        Species::Leclerc => &[Celebrate],
+    }
+}
+
+fn choose_gesture(species: Species, rng: &mut Xorshift64) -> BehaviorState {
+    let states = gesture_states(species);
+    states[rng.gen_range(0, states.len() as u32 - 1) as usize]
+}
+
+fn choose_pause(species: Species, rng: &mut Xorshift64) -> BehaviorState {
+    if species.states().contains(&BehaviorState::Sit) && rng.gen_range(0, 1) == 1 {
+        BehaviorState::Sit
+    } else {
+        BehaviorState::Idle
     }
 }
 
@@ -584,7 +541,7 @@ mod tests {
     fn initial_state_is_idle_with_deterministic_duration() {
         let behavior = Behavior::new(Species::Cat, 42);
         assert_eq!(behavior.state(), BehaviorState::Idle);
-        assert_eq!(behavior.ticks_remaining(), 76);
+        assert_eq!(behavior.ticks_remaining(), 65);
     }
 
     #[test]
@@ -605,20 +562,15 @@ mod tests {
         assert_eq!(
             transitions,
             vec![
-                (76, BehaviorState::Sit, 55),
-                (131, BehaviorState::Walk, 175),
-                (306, BehaviorState::Idle, 56),
-                (362, BehaviorState::Walk, 101),
-                (463, BehaviorState::Sit, 76),
-                (539, BehaviorState::Sleep, 187),
-                (726, BehaviorState::Idle, 54),
-                (780, BehaviorState::Walk, 175),
+                (65, BehaviorState::Walk, 573),
+                (638, BehaviorState::Idle, 99),
+                (737, BehaviorState::Walk, 599),
             ]
         );
     }
 
     #[test]
-    fn animals_replace_only_sleep_with_their_own_action() {
+    fn animals_share_the_loop_until_their_own_gesture() {
         let replacement = |species: Species| match species {
             Species::Cat => BehaviorState::Sleep,
             Species::Dog => BehaviorState::Bark,
@@ -630,7 +582,7 @@ mod tests {
             let action = replacement(species);
             let mut animal = Behavior::new(species, 42);
             let mut cat = Behavior::new(Species::Cat, 42);
-            assert_eq!(animal.ticks_remaining(), cat.ticks_remaining());
+            let mut saw_gesture = false;
             for step in 0..5000 {
                 let animal_tick = animal.tick();
                 let cat_tick = cat.tick();
@@ -642,8 +594,12 @@ mod tests {
                     }
                 });
                 assert_eq!(animal_tick, expected, "{species:?} step {step}");
-                assert_eq!(animal.ticks_remaining(), cat.ticks_remaining());
+                if animal_tick == Some(action) {
+                    saw_gesture = true;
+                    break;
+                }
             }
+            assert!(saw_gesture, "{species:?} must reach {action:?}");
         }
     }
 
@@ -710,7 +666,7 @@ mod tests {
     }
 
     #[test]
-    fn durations_stay_in_range_and_sleep_only_follows_idle_or_sit() {
+    fn durations_stay_in_range_and_sleep_only_follows_the_loop() {
         let mut behavior = Behavior::new(Species::Cat, 7);
         let mut previous = behavior.state();
         let mut elapsed = 0;
@@ -720,13 +676,26 @@ mod tests {
         for _ in 0..100_000 {
             elapsed += 1;
             if let Some(next) = behavior.tick() {
-                let (min, max) = BehaviorState::duration_range(previous);
-                assert!(
-                    (min..=max).contains(&elapsed),
-                    "{previous:?} lasted {elapsed} ticks, expected {min}..={max}"
-                );
+                let previous_is_loop = is_loop_state(previous);
+                let next_is_gesture = gesture_states(Species::Cat).contains(&next);
+                if previous_is_loop && next_is_gesture {
+                    let (_, max) = BehaviorState::duration_range(previous);
+                    assert!(
+                        elapsed >= 1 && elapsed <= max,
+                        "{previous:?} interrupted after {elapsed}, expected <= {max}"
+                    );
+                } else {
+                    let (min, max) = BehaviorState::duration_range(previous);
+                    assert!(
+                        (min..=max).contains(&elapsed),
+                        "{previous:?} lasted {elapsed} ticks, expected {min}..={max}"
+                    );
+                }
                 if next == BehaviorState::Sleep {
-                    assert!(matches!(previous, BehaviorState::Idle | BehaviorState::Sit));
+                    assert!(
+                        previous_is_loop,
+                        "Sleep must only follow a loop state, came from {previous:?}"
+                    );
                 }
                 let (next_min, next_max) = BehaviorState::duration_range(next);
                 assert!(
@@ -804,7 +773,7 @@ mod tests {
     }
 
     #[test]
-    fn character_transitions_respect_durations_and_species_tables() {
+    fn character_transitions_respect_durations_and_gesture_loop() {
         for species in [Species::Luffy, Species::Zoro] {
             let allowed = species.states();
             let mut behavior = Behavior::new(species, 99);
@@ -825,10 +794,17 @@ mod tests {
                         "{species:?} must never sleep like an animal"
                     );
                     let (min, max) = duration_range_for(species, previous);
-                    assert!(
-                        (min..=max).contains(&elapsed),
-                        "{species:?} {previous:?} lasted {elapsed}, expected {min}..={max}"
-                    );
+                    if is_loop_state(previous) && gesture_states(species).contains(&next) {
+                        assert!(
+                            elapsed >= 1 && elapsed <= max,
+                            "{species:?} {previous:?} interrupted after {elapsed}, expected <= {max}"
+                        );
+                    } else {
+                        assert!(
+                            (min..=max).contains(&elapsed),
+                            "{species:?} {previous:?} lasted {elapsed}, expected {min}..={max}"
+                        );
+                    }
                     let (next_min, next_max) = duration_range_for(species, next);
                     assert!(
                         (next_min..=next_max).contains(&behavior.ticks_remaining()),
@@ -843,56 +819,10 @@ mod tests {
     }
 
     #[test]
-    fn luffy_gomu_pistol_is_frequent_and_reachable_from_idle_and_walk() {
-        let mut total = 0u64;
-        let mut pistol = 0u64;
-        let mut from_idle = 0u32;
-        let mut from_walk = 0u32;
-        let mut counts = vec![0u64; BehaviorState::ALL.len()];
-        for seed in 1..=40u64 {
-            let mut behavior =
-                Behavior::new(Species::Luffy, seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
-            let mut previous = behavior.state();
-            for _ in 0..20_000 {
-                if let Some(next) = behavior.tick() {
-                    if next == BehaviorState::GomuPistol {
-                        match previous {
-                            BehaviorState::Idle => from_idle += 1,
-                            BehaviorState::Walk => from_walk += 1,
-                            _ => {}
-                        }
-                    }
-                    previous = next;
-                }
-                total += 1;
-                counts[behavior.state().index()] += 1;
-                if behavior.state() == BehaviorState::GomuPistol {
-                    pistol += 1;
-                }
-            }
-        }
-        let share = pistol as f64 / total as f64;
-        assert!(
-            share >= 0.20,
-            "GomuPistol must be one of Luffy's most frequent actions: share {share:.3}, counts {counts:?}"
-        );
-        for other in [
-            BehaviorState::EatMeat,
-            BehaviorState::Laugh,
-            BehaviorState::JumpForJoy,
-        ] {
-            assert!(
-                counts[BehaviorState::GomuPistol.index()] >= counts[other.index()],
-                "GomuPistol should not be rarer than {other:?}: {counts:?}"
-            );
-        }
-        assert!(from_idle > 0, "GomuPistol must be reachable from Idle");
-        assert!(from_walk > 0, "GomuPistol must be reachable from Walk");
+    fn luffy_gomu_pistol_keeps_its_characteristic_duration() {
         let (min, max) = duration_range_for(Species::Luffy, BehaviorState::GomuPistol);
-        assert!(
-            min >= 64,
-            "GomuPistol must last longer than the old 48 ticks ({min}..={max})"
-        );
+        assert_eq!((min, max), (80, 80));
+        assert!(min >= 64, "GomuPistol must stay dramatic: {min}..={max}");
     }
 
     #[test]
@@ -987,10 +917,17 @@ mod tests {
                             "{species:?} seed {seed} step {step} entered {next:?}"
                         );
                         let (min, max) = duration_range_for(species, previous);
-                        assert!(
-                            (min..=max).contains(&elapsed),
-                            "{species:?} {previous:?} lasted {elapsed}, expected {min}..={max}"
-                        );
+                        if is_loop_state(previous) && gesture_states(species).contains(&next) {
+                            assert!(
+                                elapsed >= 1 && elapsed <= max,
+                                "{species:?} {previous:?} interrupted after {elapsed}, expected <= {max}"
+                            );
+                        } else {
+                            assert!(
+                                (min..=max).contains(&elapsed),
+                                "{species:?} {previous:?} lasted {elapsed}, expected {min}..={max}"
+                            );
+                        }
                         let (next_min, next_max) = duration_range_for(species, next);
                         assert!(
                             (next_min..=next_max).contains(&behavior.ticks_remaining()),
@@ -1009,16 +946,14 @@ mod tests {
     }
 
     #[test]
-    fn new_characters_reach_every_state_frequently() {
+    fn new_characters_reach_every_characteristic_state() {
         for species in new_character_species() {
             let mut counts = vec![0u64; BehaviorState::ALL.len()];
-            let mut total = 0u64;
-            for seed in 1..=40u64 {
+            for seed in 1..=10u64 {
                 let mut behavior = Behavior::new(species, seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
-                for _ in 0..20_000 {
+                for _ in 0..30_000 {
                     behavior.tick();
                     counts[behavior.state().index()] += 1;
-                    total += 1;
                 }
             }
             for state in species.states() {
@@ -1026,31 +961,16 @@ mod tests {
                     assert_eq!(counts[state.index()], 0, "{species:?} {state:?}");
                     continue;
                 }
-                let share = counts[state.index()] as f64 / total as f64;
+                if species == Species::Leclerc && *state == BehaviorState::Drive {
+                    // Drive is produced by the pet's direction sync, not the
+                    // species-agnostic behavior loop.
+                    continue;
+                }
                 assert!(
-                    share >= 0.05,
-                    "{species:?} {state:?} is too rare to be noticed: share {share:.3} ({counts:?})"
+                    counts[state.index()] > 0,
+                    "{species:?} never reached {state:?}: {counts:?}"
                 );
             }
-            let action_share: f64 = species
-                .states()
-                .iter()
-                .filter(|state| {
-                    !matches!(
-                        state,
-                        BehaviorState::Idle
-                            | BehaviorState::Walk
-                            | BehaviorState::Dragged
-                            | BehaviorState::Falling
-                    )
-                })
-                .map(|state| counts[state.index()] as f64)
-                .sum::<f64>()
-                / total as f64;
-            assert!(
-                action_share >= 0.25,
-                "{species:?} characteristic actions must be frequent: share {action_share:.3}"
-            );
         }
     }
 
@@ -1074,7 +994,7 @@ mod tests {
     }
 
     #[test]
-    fn leclerc_celebrates_only_after_idle_or_walk() {
+    fn leclerc_celebrates_from_the_loop_only() {
         let mut saw_celebrate = false;
         for seed in 1..=20u64 {
             let mut behavior = Behavior::new(Species::Leclerc, seed * 104_729);
@@ -1082,10 +1002,7 @@ mod tests {
             for _ in 0..30_000 {
                 if let Some(next) = behavior.tick() {
                     if next == BehaviorState::Celebrate {
-                        assert!(
-                            matches!(previous, BehaviorState::Idle | BehaviorState::Walk),
-                            "Celebrate came from {previous:?}"
-                        );
+                        assert!(is_loop_state(previous), "Celebrate came from {previous:?}");
                         saw_celebrate = true;
                     }
                     previous = next;
@@ -1110,6 +1027,7 @@ mod tests {
                 behavior.tick();
             }
             let remaining = behavior.ticks_remaining();
+            let gesture_remaining = behavior.gesture_ticks_remaining();
 
             behavior.enter_dragged();
             assert_eq!(behavior.state(), BehaviorState::Dragged);
@@ -1118,20 +1036,342 @@ mod tests {
             }
             assert_eq!(behavior.state(), BehaviorState::Dragged);
             assert_eq!(behavior.ticks_remaining(), remaining);
+            assert_eq!(behavior.gesture_ticks_remaining(), gesture_remaining);
 
             behavior.enter_falling();
             assert_eq!(behavior.state(), BehaviorState::Falling);
             assert_eq!(behavior.tick(), None);
             assert_eq!(behavior.state(), BehaviorState::Falling);
             assert_eq!(behavior.ticks_remaining(), remaining);
+            assert_eq!(behavior.gesture_ticks_remaining(), gesture_remaining);
 
             behavior.land();
             assert_eq!(behavior.state(), BehaviorState::Idle);
+            assert_eq!(behavior.gesture_ticks_remaining(), gesture_remaining);
             let (min, max) = duration_range_for(species, BehaviorState::Idle);
             assert!((min..=max).contains(&behavior.ticks_remaining()));
             let fresh = behavior.ticks_remaining();
             assert_eq!(behavior.tick(), None);
             assert_eq!(behavior.ticks_remaining(), fresh - 1);
         }
+    }
+
+    fn all_species() -> [Species; 13] {
+        [
+            Species::Cat,
+            Species::Dog,
+            Species::Cow,
+            Species::Horse,
+            Species::Chicken,
+            Species::Luffy,
+            Species::Zoro,
+            Species::Sanji,
+            Species::Tomoe,
+            Species::Law,
+            Species::Messi,
+            Species::Cristiano,
+            Species::Leclerc,
+        ]
+    }
+
+    fn is_loop_state(state: BehaviorState) -> bool {
+        matches!(
+            state,
+            BehaviorState::Idle | BehaviorState::Sit | BehaviorState::Walk | BehaviorState::Drive
+        )
+    }
+
+    fn expected_gesture_states(species: Species) -> &'static [BehaviorState] {
+        use BehaviorState::*;
+        match species {
+            Species::Cat => &[Sleep],
+            Species::Dog => &[Bark],
+            Species::Cow | Species::Horse => &[Graze],
+            Species::Chicken => &[PeckCorn],
+            Species::Luffy => &[EatMeat, GomuPistol, Laugh, JumpForJoy],
+            Species::Zoro => &[SwordTraining, Lost, Meditate, DrinkSake],
+            Species::Sanji => &[DiableJambe, Cooking, LoveStruck],
+            Species::Tomoe => &[FoxFire, SweepShrine, Pout],
+            Species::Law => &[Room, Shambles, LeanOnSword],
+            Species::Messi => &[Shot, Celebrate],
+            Species::Cristiano => &[FreeKickStance, Shot, Siuuu],
+            Species::Leclerc => &[Celebrate],
+        }
+    }
+
+    fn expected_gesture_starts(species: Species) -> &'static [BehaviorState] {
+        use BehaviorState::*;
+        match species {
+            Species::Cristiano => &[FreeKickStance, Siuuu],
+            other => expected_gesture_states(other),
+        }
+    }
+
+    #[test]
+    fn gestures_start_only_on_the_25_to_40_second_timer() {
+        let tps = TICKS_PER_SECOND;
+        let min_timer = GESTURE_TIMER_SECONDS.0 * tps;
+        let max_timer = GESTURE_TIMER_SECONDS.1 * tps;
+        for (index, species) in all_species().into_iter().enumerate() {
+            let max_gesture_ticks = if species == Species::Cristiano {
+                duration_range_for(species, BehaviorState::FreeKickStance).1
+                    + duration_range_for(species, BehaviorState::Shot).1
+            } else {
+                expected_gesture_states(species)
+                    .iter()
+                    .map(|&state| duration_range_for(species, state).1)
+                    .max()
+                    .unwrap()
+            };
+            let seed = 101 + (index as u64 + 1) * 7919;
+            let mut behavior = Behavior::new(species, seed);
+            let mut previous = behavior.state();
+            let mut starts = Vec::new();
+            for tick in 1..=600 * tps {
+                if let Some(next) = behavior.tick() {
+                    if is_loop_state(previous) && expected_gesture_starts(species).contains(&next) {
+                        starts.push(tick);
+                    }
+                    previous = next;
+                }
+            }
+            assert!(
+                starts.len() >= 10,
+                "{species:?} should gesture every ~30 s over 10 min: {starts:?}"
+            );
+            let mut last = 0u32;
+            for start in starts {
+                let interval = start - last;
+                assert!(
+                    interval >= min_timer,
+                    "{species:?} gesture interval {interval} ticks < {min_timer}"
+                );
+                assert!(
+                    interval <= max_timer + max_gesture_ticks + 1,
+                    "{species:?} gesture interval {interval} ticks > {} (gesture duration up to {max_gesture_ticks})",
+                    max_timer + max_gesture_ticks + 1
+                );
+                last = start;
+            }
+        }
+    }
+
+    #[test]
+    fn walk_and_pause_segments_keep_the_new_durations() {
+        let tps = TICKS_PER_SECOND;
+        let walk_low = WALK_DURATION_SECONDS.0 * tps;
+        let walk_high = WALK_DURATION_SECONDS.1 * tps;
+        let pause_low = PAUSE_DURATION_SECONDS.0 * tps;
+        let pause_high = PAUSE_DURATION_SECONDS.1 * tps;
+        for (index, species) in all_species().into_iter().enumerate() {
+            let seed = 211 + (index as u64 + 1) * 7919;
+            let mut behavior = Behavior::new(species, seed);
+            let mut previous = behavior.state();
+            let mut entered_tick = 0u32;
+            let mut saw_walk_segment = false;
+            let mut saw_pause_segment = false;
+            for tick in 1..=600 * tps {
+                if let Some(next) = behavior.tick() {
+                    let elapsed = tick - entered_tick;
+                    let next_is_gesture = expected_gesture_states(species).contains(&next);
+                    if matches!(previous, BehaviorState::Walk | BehaviorState::Drive) {
+                        if matches!(next, BehaviorState::Idle | BehaviorState::Sit) {
+                            assert!(
+                                (walk_low..=walk_high).contains(&elapsed),
+                                "{species:?} walk lasted {elapsed} ticks, expected {walk_low}..={walk_high}"
+                            );
+                            saw_walk_segment = true;
+                        } else if next_is_gesture {
+                            assert!(
+                                elapsed <= walk_high,
+                                "{species:?} walk interrupted after {elapsed} ticks > {walk_high}"
+                            );
+                        }
+                    }
+                    if matches!(previous, BehaviorState::Idle | BehaviorState::Sit) {
+                        if matches!(next, BehaviorState::Walk | BehaviorState::Drive) {
+                            assert!(
+                                (pause_low..=pause_high).contains(&elapsed),
+                                "{species:?} pause lasted {elapsed} ticks, expected {pause_low}..={pause_high}"
+                            );
+                            saw_pause_segment = true;
+                        } else if next_is_gesture {
+                            assert!(
+                                elapsed <= pause_high,
+                                "{species:?} pause interrupted after {elapsed} ticks > {pause_high}"
+                            );
+                        }
+                    }
+                    previous = next;
+                    entered_tick = tick;
+                }
+            }
+            assert!(
+                saw_walk_segment,
+                "{species:?} must finish at least one full walk segment"
+            );
+            assert!(
+                saw_pause_segment,
+                "{species:?} must finish at least one full pause segment"
+            );
+        }
+    }
+
+    #[test]
+    fn gesture_states_only_start_when_the_timer_fires() {
+        let tps = TICKS_PER_SECOND;
+        let min_timer = GESTURE_TIMER_SECONDS.0 * tps;
+        let max_timer = GESTURE_TIMER_SECONDS.1 * tps;
+        for (index, species) in all_species().into_iter().enumerate() {
+            let seed = 331 + (index as u64 + 1) * 7919;
+            let mut behavior = Behavior::new(species, seed);
+            let mut previous = behavior.state();
+            let mut first_gesture_tick = None;
+            for tick in 1..=180 * tps {
+                if let Some(next) = behavior.tick() {
+                    let next_is_gesture = expected_gesture_states(species).contains(&next);
+                    if next_is_gesture {
+                        if species == Species::Cristiano
+                            && next == BehaviorState::Shot
+                            && previous == BehaviorState::FreeKickStance
+                        {
+                            // Continuation of the same free-kick gesture.
+                        } else if is_loop_state(previous) {
+                            assert!(
+                                expected_gesture_starts(species).contains(&next),
+                                "{species:?} entered {next:?} from loop"
+                            );
+                            first_gesture_tick.get_or_insert(tick);
+                        } else {
+                            panic!(
+                                "{species:?} gesture {next:?} started from non-loop {previous:?}"
+                            );
+                        }
+                    } else if !is_loop_state(previous) && is_loop_state(next) {
+                        assert_eq!(
+                            next,
+                            BehaviorState::Walk,
+                            "{species:?} gesture {previous:?} must return to the walk loop"
+                        );
+                    }
+                    previous = next;
+                }
+            }
+            let first = first_gesture_tick.expect("must gesture");
+            assert!(
+                first >= min_timer,
+                "{species:?} first gesture at tick {first} before {min_timer}"
+            );
+            assert!(
+                first <= max_timer + 2,
+                "{species:?} first gesture at tick {first} after {max_timer}"
+            );
+        }
+    }
+
+    #[test]
+    fn each_species_gesture_set_is_exactly_as_specified() {
+        let tps = TICKS_PER_SECOND;
+        for (index, species) in all_species().into_iter().enumerate() {
+            let mut observed: Vec<BehaviorState> = Vec::new();
+            for attempt in 0..4u64 {
+                let seed = 443 + (index as u64 + 1) * 1009 + attempt * 7919;
+                let mut behavior = Behavior::new(species, seed);
+                let mut previous = behavior.state();
+                for _ in 0..600 * tps {
+                    if let Some(next) = behavior.tick() {
+                        if species == Species::Cristiano && next == BehaviorState::Shot {
+                            assert_eq!(
+                                previous,
+                                BehaviorState::FreeKickStance,
+                                "Cristiano Shot must only follow FreeKickStance"
+                            );
+                        }
+                        previous = next;
+                    }
+                    let state = behavior.state();
+                    let allowed = is_loop_state(state)
+                        || (state == BehaviorState::Sit
+                            && species.states().contains(&BehaviorState::Sit))
+                        || expected_gesture_states(species).contains(&state);
+                    assert!(allowed, "{species:?} entered unexpected state {state:?}");
+                    if expected_gesture_states(species).contains(&state)
+                        && !observed.contains(&state)
+                    {
+                        observed.push(state);
+                    }
+                }
+            }
+            for &expected in expected_gesture_states(species) {
+                assert!(
+                    observed.contains(&expected),
+                    "{species:?} never performed {expected:?}; observed {observed:?}"
+                );
+            }
+            for &seen in &observed {
+                assert!(
+                    expected_gesture_states(species).contains(&seen),
+                    "{species:?} performed unexpected gesture {seen:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn pets_with_different_seeds_do_not_sync_their_gestures() {
+        let tps = TICKS_PER_SECOND;
+        for (index, species) in all_species().into_iter().enumerate() {
+            let base = 557 + (index as u64 + 1) * 7919;
+            let mut starts = [Vec::new(), Vec::new()];
+            for (pet_index, seed) in [base, base + 1].into_iter().enumerate() {
+                let mut behavior = Behavior::new(species, seed);
+                let mut previous = behavior.state();
+                for tick in 1..=180 * tps {
+                    if let Some(next) = behavior.tick() {
+                        if is_loop_state(previous)
+                            && expected_gesture_starts(species).contains(&next)
+                        {
+                            starts[pet_index].push(tick);
+                        }
+                        previous = next;
+                    }
+                }
+            }
+            assert!(!starts[0].is_empty() && !starts[1].is_empty());
+            for &tick in &starts[0] {
+                assert!(
+                    !starts[1].contains(&tick),
+                    "{species:?} pets with different seeds synced a gesture at tick {tick}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn gesture_durations_stay_short_except_calm_gestures() {
+        let tps = TICKS_PER_SECOND;
+        for species in all_species() {
+            for &state in expected_gesture_states(species) {
+                let (_, max) = duration_range_for(species, state);
+                if matches!(state, BehaviorState::Sleep | BehaviorState::Meditate) {
+                    continue;
+                }
+                assert!(
+                    max <= 4 * tps,
+                    "{species:?} {state:?} max duration {max} > 4 s ({})",
+                    4 * tps
+                );
+            }
+        }
+        assert_eq!(
+            duration_range_for(Species::Cat, BehaviorState::Sleep),
+            (4 * tps, 10 * tps),
+            "cat Sleep keeps its long calm duration"
+        );
+        assert_eq!(
+            duration_range_for(Species::Zoro, BehaviorState::Meditate),
+            (96, 140),
+            "Zoro Meditate keeps its long calm duration"
+        );
     }
 }

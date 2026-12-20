@@ -18,7 +18,7 @@ mod window;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use behavior::{BehaviorState, Xorshift64};
+use behavior::{BehaviorState, Xorshift64, FRAME_INTERVAL_MS};
 use cli::CliAction;
 use monitors::{MonitorInfo, Rect};
 use pet::Pet;
@@ -30,7 +30,6 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{SetProcessDPIAware, SetTimer};
 
-const FRAME_INTERVAL_MS: u32 = 33; // ~30 FPS
 const MONITOR_RECHECK_INTERVAL_TICKS: u32 = 60; // ~2 s safety re-check
 const SELECTOR_LAUNCH_RETRIES: usize = 20;
 const SELECTOR_LAUNCH_RETRY_DELAY_MS: u64 = 50;
