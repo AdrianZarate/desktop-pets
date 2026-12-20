@@ -13,10 +13,12 @@
 //! - Canvas: 64x64 logical px at scale 2; Room frames are 64x80 for the
 //!   bubble headroom and `frame_origin` bottom-anchors taller frames.
 //! - Anchoring: feet on the bottom row for Idle, Walk, Room and LeanOnSword.
-//!   Shambles is the teleport: the pet is relocated at `pet::SHAMBLES_REAPPEAR_TICK`
-//!   (16 ticks = two animation frames after entering the state), so frames 0-1
-//!   should read as vanish/flash and frames 2+ as the reappear (with blue
-//!   sparkles). Dragged/Falling are free poses.
+//!   Shambles is the teleport: the pet is relocated only while fully invisible
+//!   at `pet::SHAMBLES_REAPPEAR_TICK` (16 ticks = two animation frames after
+//!   entering the state, on frame 2), so frames read: 0 solid cast flash with
+//!   the blue ring, 1 fading ghost, 2 invisible vanish with only sparkles and
+//!   ring, 3 fading in inside a flash, 4 the exact normal Idle pose.
+//!   Dragged/Falling are free poses.
 //! - Layers: use `finish_layered`. Room's "ROOM" speech bubble MUST live on
 //!   the overlay canvas (`Some(bubble)`) so facing left never mirrors it.
 //!   Asymmetric details (hat spots, tattoo) go on the details canvas with the
@@ -127,10 +129,6 @@ impl Face {
             hat_dx: 0,
             hat_dy: 0,
         }
-    }
-
-    fn look(self, look: i32) -> Self {
-        Self { look, ..self }
     }
 
     fn head(self, dx: i32, dy: i32) -> Self {
@@ -703,17 +701,33 @@ fn draw_sparkles(canvas: &mut Canvas, cx: i32, cy: i32, spread: i32, phase: usiz
     }
 }
 
-fn draw_flash_beams(canvas: &mut Canvas, cx: i32, phase: usize) {
-    let phase = phase as i32;
-    for (side, offset) in [(-1, 18), (1, 15)] {
-        let x = cx + side * offset + if phase == 0 { 0 } else { 2 };
-        canvas.fill_rect(x, 10 + phase * 3, x + 2, 50 - phase * 4, FLASH);
-        canvas.fill_rect(x + 1, 6 + phase * 2, x + 1, 54, FLASH_SOFT);
+/// Blue flash streaks radiating around Law, kept well inside the canvas so
+/// nothing gets clipped by the frame edges.
+fn draw_flash_rays(canvas: &mut Canvas, cx: i32, cy: i32, inner: i32, outer: i32, color: Rgba) {
+    for ray in 0..8 {
+        let angle = ray as f64 * std::f64::consts::TAU / 8.0 + 0.39;
+        let (cos, sin) = (angle.cos(), angle.sin());
+        for step in inner..=outer {
+            let x = cx + (cos * step as f64).round() as i32;
+            let y = cy + (sin * step as f64).round() as i32;
+            set_over_empty(canvas, x, y, color);
+        }
     }
 }
 
+fn fade_canvas(mut canvas: Canvas, fade: u32) -> Canvas {
+    for pixel in &mut canvas.pixels {
+        if pixel.a != 0 {
+            pixel.a = (pixel.a as u32 * fade / 255) as u8;
+        }
+    }
+    canvas
+}
+
 /// Ghost silhouette of the full body: the finished, outlined sprite blitted
-/// with every alpha scaled down so he fades out before teleporting.
+/// with every alpha scaled down so he fades out before teleporting. The
+/// details layer (hat spots) is faded separately by `fade_canvas` so it never
+/// stays fully opaque over a ghost body.
 fn blit_ghost(canvas: &mut Canvas, body: Canvas, fade: u32) {
     let sprite = finish(body);
     for y in 0..sprite.height() {
@@ -734,68 +748,87 @@ fn blit_ghost(canvas: &mut Canvas, body: Canvas, fade: u32) {
     }
 }
 
-fn shambles(index: usize) -> Sprite {
-    let cx = 32;
-    let feet_y = BASE_FEET_Y;
-    let phase = index % 5;
-    if phase < 2 {
-        // Vanish: only the blue light beams are solid; the body is a ghost
-        // that fades out before the reappear frames.
-        let mut canvas = character_canvas();
-        let mut details = character_canvas();
-        let fade = if phase == 0 { 120 } else { 46 };
-        let mut body = character_canvas();
-        let face = Face::new(
-            if phase == 0 { Eyes::Tired } else { Eyes::Wide },
-            Mouth::Open,
-        );
-        draw_core(
-            &mut body,
-            &mut details,
-            cx,
-            feet_y,
-            0,
-            [Leg::stand(), Leg::stand()],
-            &face,
-        );
-        let oy = oy_of(feet_y, 0);
-        gripping_arms(&mut body, cx, oy, 0, 0);
-        draw_shoulder_kikoku(&mut body, cx, oy, phase as i32);
-        draw_flash_beams(&mut canvas, cx, phase);
-        return finish_layered(canvas, None, Some((details, cx)), move |canvas| {
-            blit_ghost(canvas, body, fade);
-            draw_ring(canvas, cx, 44, 12 + phase as i32 * 8, ROOM_EDGE);
-            draw_sparkles(canvas, cx, 34, 14, phase);
-        });
-    }
-    // Reappear: solid body with an expanding blue ring and sparkles.
-    let mut canvas = character_canvas();
+fn shambles_body(cx: i32, feet_y: i32, sway: i32) -> (Canvas, Canvas, i32) {
+    let mut body = character_canvas();
     let mut details = character_canvas();
-    let bob = [0, -1, 0][(phase - 2) % 3];
-    let face = Face::new(Eyes::Wide, Mouth::Smirk).look(1);
+    let face = Face::new(Eyes::Wide, Mouth::Open);
     draw_core(
-        &mut canvas,
+        &mut body,
         &mut details,
         cx,
         feet_y,
-        bob,
+        0,
         [Leg::stand(), Leg::stand()],
         &face,
     );
-    let oy = oy_of(feet_y, bob);
-    gripping_arms(&mut canvas, cx, oy, 0, 0);
-    draw_shoulder_kikoku(&mut canvas, cx, oy, 0);
-    finish_layered(
-        canvas,
-        None,
-        Some((details, 32 + face.head_dx)),
-        move |canvas| {
-            let step = phase - 2;
-            draw_ring(canvas, cx, 44, 12 + step as i32 * 7, ROOM_EDGE);
-            draw_ring(canvas, cx, 44, 8 + step as i32 * 6, ROOM);
-            draw_sparkles(canvas, cx, 32, 15 - step as i32 * 2, phase);
-        },
-    )
+    let oy = oy_of(feet_y, 0);
+    gripping_arms(&mut body, cx, oy, 0, 0);
+    draw_shoulder_kikoku(&mut body, cx, oy, sway);
+    (body, details, cx + face.head_dx)
+}
+
+fn shambles(index: usize) -> Sprite {
+    let cx = 32;
+    let feet_y = BASE_FEET_Y;
+    match index % 5 {
+        // Cast: he is still solid where he stands, inside a blue flash ring.
+        0 => {
+            let (canvas, details, anchor) = shambles_body(cx, feet_y, 0);
+            finish_layered(canvas, None, Some((details, anchor)), |canvas| {
+                draw_ring(canvas, cx, 36, 24, ROOM_EDGE);
+                draw_ring(canvas, cx, 36, 20, FLASH);
+                draw_flash_rays(canvas, cx, 36, 21, 25, FLASH);
+                draw_sparkles(canvas, cx, 34, 16, 0);
+            })
+        }
+        // Fade out: translucent ghost; the hat-spot details fade with him.
+        1 => {
+            let fade = 110;
+            let (body, details, anchor) = shambles_body(cx, feet_y, 1);
+            let details = fade_canvas(details, fade);
+            finish_layered(
+                character_canvas(),
+                None,
+                Some((details, anchor)),
+                move |canvas| {
+                    blit_ghost(canvas, body, fade);
+                    draw_ring(canvas, cx, 36, 27, FLASH);
+                    draw_ring(canvas, cx, 36, 24, FLASH);
+                    draw_ring(canvas, cx, 36, 20, ROOM);
+                    draw_flash_rays(canvas, cx, 36, 22, 25, FLASH);
+                    draw_sparkles(canvas, cx, 34, 16, 1);
+                },
+            )
+        }
+        // Vanish: no body at all, only the collapsing blue ring and sparkles.
+        // The pet relocates its window while this frame is on screen.
+        2 => finish_layered(character_canvas(), None, None, |canvas| {
+            draw_ring(canvas, cx, 36, 18, FLASH);
+            draw_ring(canvas, cx, 36, 14, ROOM);
+            draw_sparkles(canvas, cx, 36, 12, 2);
+        }),
+        // Fade in at the new spot: translucent ghost inside a bright ring.
+        3 => {
+            let fade = 170;
+            let (body, details, anchor) = shambles_body(cx, feet_y, 0);
+            let details = fade_canvas(details, fade);
+            finish_layered(
+                character_canvas(),
+                None,
+                Some((details, anchor)),
+                move |canvas| {
+                    blit_ghost(canvas, body, fade);
+                    draw_ring(canvas, cx, 36, 25, FLASH);
+                    draw_ring(canvas, cx, 36, 22, FLASH);
+                    draw_ring(canvas, cx, 36, 19, ROOM_EDGE);
+                    draw_flash_rays(canvas, cx, 36, 20, 24, FLASH);
+                    draw_sparkles(canvas, cx, 34, 14, 3);
+                },
+            )
+        }
+        // Back to his exact normal Idle pose so the state handoff is seamless.
+        _ => idle(0),
+    }
 }
 
 fn lean_on_sword(index: usize) -> Sprite {
@@ -935,6 +968,7 @@ mod tests {
     const BODY: [Rgba; 7] = [SKIN, HAIR, HOODIE, HAT, JEANS, JEANS_LIGHT, HILT];
     const KIKOKU: [Rgba; 6] = [SWORD_DARK, SHEATH_LIGHT, HILT, HILT_SHADE, HILT_RED, GUARD];
     const DOME: [Rgba; 3] = [ROOM, ROOM_GLOW, ROOM_EDGE];
+    const SHAMBLES_EFFECTS: [Rgba; 5] = [ROOM, ROOM_GLOW, ROOM_EDGE, FLASH, FLASH_SOFT];
 
     fn count_colors(frame: &Sprite, colors: &[Rgba]) -> usize {
         frame
@@ -1148,44 +1182,103 @@ mod tests {
     }
 
     #[test]
-    fn shambles_vanishes_then_reappears() {
+    fn shambles_reads_as_a_clean_vanish_and_reappear() {
         let shambles = frames(BehaviorState::Shambles);
-        assert_eq!(shambles.len(), 5);
-        for (index, frame) in shambles.iter().enumerate().take(2) {
+        assert_eq!(shambles.len(), 5, "flash, fade-out, vanish, fade-in, idle");
+        let opaque = |frame: &Sprite| frame.pixels.iter().filter(|p| p.a == 255).count();
+        let ghost = |frame: &Sprite| frame.pixels.iter().filter(|p| p.a > 0 && p.a < 255).count();
+
+        // Frame 0: still solid, with the blue cast flash around him.
+        assert!(
+            count_colors(&shambles[0], &BODY) >= 250,
+            "cast frame must show him solid"
+        );
+        assert!(
+            position_of(&shambles[0], &[FLASH, FLASH_SOFT]).len() >= 20,
+            "cast frame needs the blue flash"
+        );
+
+        // Frames 1 and 3: fading ghosts, never solid body colors.
+        for index in [1usize, 3] {
             assert_eq!(
-                count_colors(frame, &BODY),
+                count_colors(&shambles[index], &BODY),
                 0,
                 "shambles frame {index} must be a faded ghost, not solid body"
             );
-            let ghost = frame.pixels.iter().filter(|p| p.a > 0 && p.a < 255).count();
-            assert!(ghost >= 150, "shambles frame {index} ghost pixels: {ghost}");
-        }
-        for (index, frame) in shambles.iter().enumerate().skip(2) {
-            let body = count_colors(frame, &BODY);
             assert!(
-                body >= 250,
-                "shambles frame {index} must show him solid again, body pixels: {body}"
+                ghost(&shambles[index]) >= 150,
+                "shambles frame {index} ghost pixels: {}",
+                ghost(&shambles[index])
+            );
+            let detail_alpha = (0..shambles[index].height())
+                .flat_map(|y| (0..shambles[index].width()).map(move |x| (x, y)))
+                .map(|(x, y)| shambles[index].detail_pixel(x, y).a)
+                .max()
+                .unwrap_or(0);
+            assert!(
+                detail_alpha > 0 && detail_alpha < 255,
+                "shambles frame {index} hat spots must fade with the ghost, max alpha {detail_alpha}"
             );
         }
-        let opaque = |frame: &Sprite| frame.pixels.iter().filter(|p| p.a == 255).count();
-        assert!(opaque(&shambles[0]) < opaque(&shambles[2]));
-        assert!(opaque(&shambles[1]) < opaque(&shambles[2]));
+
+        // Frame 2 is the vanish moment the relocation happens on: no body or
+        // sword pixels, only translucent/blue effect pixels.
+        let vanish = &shambles[2];
+        let body_pixels = vanish
+            .pixels
+            .iter()
+            .filter(|p| p.a > 0 && !SHAMBLES_EFFECTS.contains(p))
+            .count();
+        assert_eq!(
+            body_pixels, 0,
+            "vanish frame must have no body pixels, got {body_pixels}"
+        );
+        assert!(
+            opaque(vanish) >= 100,
+            "vanish frame still needs visible sparkles, opaque: {}",
+            opaque(vanish)
+        );
+
+        // The last frame is the exact normal Idle pose so the handoff is clean.
+        assert_eq!(shambles[4], frames(BehaviorState::Idle)[0]);
+
+        // Opaque pixels fade out (0 > 1 > 2) and then fade back in (2 < 3 < 4).
+        let counts: Vec<usize> = shambles.iter().map(opaque).collect();
+        assert!(
+            counts[0] > counts[1] && counts[1] > counts[2],
+            "fade out must decrease opaque pixels: {counts:?}"
+        );
+        assert!(
+            counts[2] < counts[3] && counts[3] < counts[4],
+            "fade in must increase opaque pixels: {counts:?}"
+        );
     }
 
     #[test]
     fn hat_spots_live_on_the_details_layer_and_keep_their_side() {
         for (state, _, _) in STATES {
             for (index, frame) in frames(state).iter().enumerate() {
-                let anchor = frame
-                    .detail_anchor()
-                    .unwrap_or_else(|| panic!("{state:?} frame {index} needs a details layer"));
+                let anchor = match frame.detail_anchor() {
+                    Some(anchor) => anchor,
+                    None => {
+                        assert_eq!(
+                            (state, index),
+                            (BehaviorState::Shambles, 2),
+                            "{state:?} frame {index} needs a details layer"
+                        );
+                        continue;
+                    }
+                };
                 assert!(
                     (20..=44).contains(&anchor),
                     "{state:?} frame {index} anchor {anchor} follows the face centre"
                 );
                 let spots = (0..frame.height())
                     .flat_map(|y| (0..frame.width()).map(move |x| (x, y)))
-                    .filter(|&(x, y)| frame.detail_pixel(x, y) == SPOT)
+                    .filter(|&(x, y)| {
+                        let pixel = frame.detail_pixel(x, y);
+                        pixel.a > 0 && (pixel.r, pixel.g, pixel.b) == (SPOT.r, SPOT.g, SPOT.b)
+                    })
                     .count();
                 assert!(
                     spots >= 6,

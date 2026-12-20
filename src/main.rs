@@ -20,7 +20,7 @@ use cli::CliAction;
 use monitors::{MonitorInfo, Rect};
 use pet::Pet;
 use sprite::{Image, Species};
-use window::{should_reassert_topmost, PetWindow, TopmostTrigger};
+use window::{should_reassert_topmost, LayeredFrame, PetWindow, TopmostTrigger};
 
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
@@ -98,20 +98,11 @@ impl PetImages {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct RenderKey {
-    x: i32,
-    y: i32,
-    state: BehaviorState,
-    facing_left: bool,
-    frame: usize,
-}
-
 struct PetInstance {
     pet: Pet,
     window: PetWindow,
     images: PetImages,
-    rendered: RenderKey,
+    rendered: LayeredFrame,
 }
 
 fn main() {
@@ -362,16 +353,10 @@ fn run(
                 instance
                     .images
                     .origin(instance.pet.x, instance.pet.y, state, facing_left, frame);
-            let key = RenderKey {
-                x,
-                y,
-                state,
-                facing_left,
-                frame,
-            };
-            if key != instance.rendered {
-                let image = instance.images.image(state, facing_left, frame);
-                instance.window.update(key.x, key.y, image)?;
+            let image = instance.images.image(state, facing_left, frame);
+            let key = LayeredFrame::new(x, y, state, facing_left, frame, image);
+            if key.needs_update(&instance.rendered) {
+                instance.window.update(key, image)?;
                 instance.rendered = key;
             }
             if just_landed
@@ -461,14 +446,8 @@ fn spawn_pet(
     let image = images.image(state, pet.facing_left, frame);
     let mut pet_window = PetWindow::new(x, y, images.width, images.height)?;
     let (ox, oy) = images.origin(x, y, state, pet.facing_left, frame);
-    pet_window.update(ox, oy, image)?;
-    let rendered = RenderKey {
-        x: ox,
-        y: oy,
-        state,
-        facing_left: pet.facing_left,
-        frame,
-    };
+    let rendered = LayeredFrame::new(ox, oy, state, pet.facing_left, frame, image);
+    pet_window.update(rendered, image)?;
     Ok(PetInstance {
         pet,
         window: pet_window,

@@ -9,8 +9,8 @@ pub const SLEEP_ANIMATION_INTERVAL_TICKS: u32 = 24;
 pub const WALK_SPEED_PX_PER_TICK: i32 = 2;
 /// Leclerc's F1 car is 2.5x faster than walking while driving rightwards.
 pub const DRIVE_SPEED_PX_PER_TICK: i32 = 5;
-/// Ticks after entering Shambles at which Law reappears at the new spot
-/// (two 8-tick animation frames: vanish, then reappear).
+/// Ticks after entering Shambles at which Law relocates to the new spot:
+/// two 8-tick frames in (flash, fade-out), on the fully invisible vanish frame.
 pub const SHAMBLES_REAPPEAR_TICK: u32 = 16;
 pub const GRAVITY_ACCEL: i32 = 2;
 pub const TERMINAL_VELOCITY: i32 = 30;
@@ -448,8 +448,24 @@ impl Pet {
     }
 
     pub fn update_frame(&mut self, frame_count: usize) {
-        self.frame = animation_frame(self.behavior.state(), self.tick, frame_count);
+        let state = self.behavior.state();
+        self.frame = if state == BehaviorState::Shambles {
+            shambles_frame(self.state_ticks, frame_count)
+        } else {
+            animation_frame(state, self.tick, frame_count)
+        };
     }
+}
+
+/// Frame index for Law's Shambles from the ticks spent in the state. Shambles
+/// plays its one-shot teleport sequence from the state clock (never the global
+/// animation tick) and holds the final normal-Idle frame instead of looping,
+/// so the relocation tick always shows the invisible vanish frame.
+pub fn shambles_frame(state_ticks: u32, frame_count: usize) -> usize {
+    if frame_count == 0 {
+        return 0;
+    }
+    ((state_ticks / ANIMATION_INTERVAL_TICKS) as usize).min(frame_count - 1)
 }
 
 /// Picks the animation frame for a tick. Blinking states mostly show frame 0
@@ -1249,6 +1265,87 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn law_shambles_relocates_on_the_vanish_frame_only() {
+        let monitors = [monitor(0, 1600, 1040)];
+        let (base_w, base_h) = Species::Law.canvas_size();
+        let scale = Species::Law.scale();
+        let pet_w = (base_w * scale) as i32;
+        let pet_h = (base_h * scale) as i32;
+        let seed = seed_reaching(Species::Law, BehaviorState::Shambles);
+        let mut pet = Pet::new(600, 1040 - pet_h, Species::Law, seed, false);
+        let frames = crate::sprite::frames_for(Species::Law, BehaviorState::Shambles);
+        let frame_count = frames.len();
+        let opaque = |index: usize| {
+            let frame = &frames[index];
+            let mut count = 0usize;
+            for y in 0..frame.height() {
+                for x in 0..frame.width() {
+                    if frame.pixel(x, y).a == 255 {
+                        count += 1;
+                    }
+                }
+            }
+            count
+        };
+        let mut saw_shambles = false;
+        let mut old_x = 0i32;
+        let mut new_x = 0i32;
+        let mut relocation_tick = None;
+        let mut relocation_frame = None;
+        let mut records: Vec<(u32, usize, i32)> = Vec::new();
+        for _ in 0..20_000 {
+            let before_state = pet.state();
+            pet.advance(&monitors, pet_w, pet_h);
+            if pet.state() == BehaviorState::Shambles {
+                pet.update_frame(frame_count);
+                if before_state != BehaviorState::Shambles {
+                    saw_shambles = true;
+                    old_x = pet.x;
+                }
+                let tick_in_state = pet.state_ticks;
+                records.push((tick_in_state, pet.frame, pet.x));
+                if pet.x != old_x && relocation_tick.is_none() {
+                    relocation_tick = Some(tick_in_state);
+                    relocation_frame = Some(pet.frame);
+                    new_x = pet.x;
+                }
+            } else if saw_shambles {
+                break;
+            }
+        }
+        assert!(saw_shambles, "Law must enter Shambles");
+        let tick = relocation_tick.expect("Shambles must relocate");
+        let frame = relocation_frame.expect("relocation frame");
+        assert_eq!(tick, SHAMBLES_REAPPEAR_TICK);
+        assert_eq!(frame, 2, "relocation must show the vanish frame");
+        assert!(
+            opaque(frame) < opaque(0) && opaque(frame) < opaque(4),
+            "vanish frame must be much emptier than the visible frames"
+        );
+        assert_ne!(new_x, old_x);
+        for &(state_tick, shown_frame, x) in &records {
+            if state_tick < tick {
+                assert_eq!(x, old_x, "tick {state_tick} must stay at the old spot");
+                assert!(shown_frame < 2, "tick {state_tick} is a fade-out frame");
+            } else if state_tick > tick {
+                assert_eq!(x, new_x, "tick {state_tick} must stay at the new spot");
+            }
+        }
+        let first_tick = records[0].0;
+        assert_eq!(first_tick, 0, "state clock starts at zero on entry");
+        assert_eq!(records[0].1, 0, "Shambles always starts on the cast flash");
+        let visible_frames: Vec<usize> = records
+            .iter()
+            .filter(|&&(state_tick, _, _)| state_tick < tick)
+            .map(|&(_, shown_frame, _)| shown_frame)
+            .collect();
+        assert!(
+            visible_frames.windows(2).all(|pair| pair[0] <= pair[1]),
+            "fade-out frames must only advance with the state clock: {visible_frames:?}"
+        );
     }
 
     #[test]

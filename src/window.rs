@@ -19,7 +19,48 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
+use crate::behavior::BehaviorState;
 use crate::sprite::Image;
+
+/// Everything that must be applied to a pet window in one step: screen
+/// position plus the frame/bitmap identity shown there. `PetWindow::update`
+/// applies both in a single `UpdateLayeredWindow` call, never a separate
+/// position-only move with the previous bitmap.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LayeredFrame {
+    pub x: i32,
+    pub y: i32,
+    pub state: BehaviorState,
+    pub facing_left: bool,
+    pub frame: usize,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl LayeredFrame {
+    pub fn new(
+        x: i32,
+        y: i32,
+        state: BehaviorState,
+        facing_left: bool,
+        frame: usize,
+        image: &Image,
+    ) -> Self {
+        Self {
+            x,
+            y,
+            state,
+            facing_left,
+            frame,
+            width: image.width,
+            height: image.height,
+        }
+    }
+
+    pub fn needs_update(&self, rendered: &Self) -> bool {
+        self != rendered
+    }
+}
 
 /// Re-assert interval for pet window topmost z-order (~1.5 s at 33 ms/tick).
 pub const TOPMOST_REASSERT_INTERVAL_TICKS: u32 = 45;
@@ -302,7 +343,10 @@ impl PetWindow {
         }
     }
 
-    pub fn update(&mut self, x: i32, y: i32, image: &Image) -> Result<(), String> {
+    pub fn update(&mut self, frame: LayeredFrame, image: &Image) -> Result<(), String> {
+        if image.width != frame.width || image.height != frame.height {
+            return Err("layered frame does not match its bitmap".to_string());
+        }
         if image.width != self.width || image.height != self.height {
             self.resize(image.width, image.height)?;
         }
@@ -312,7 +356,10 @@ impl PetWindow {
         }
         unsafe {
             std::ptr::copy_nonoverlapping(image.bgra.as_ptr(), self.bits, expected);
-            let pt_dst = POINT { x, y };
+            let pt_dst = POINT {
+                x: frame.x,
+                y: frame.y,
+            };
             let size = SIZE {
                 cx: self.width as i32,
                 cy: self.height as i32,
@@ -375,6 +422,26 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn layered_frame_keeps_position_and_bitmap_in_one_update_key() {
+        let image = Image {
+            width: 128,
+            height: 128,
+            bgra: vec![0; 128 * 128 * 4],
+        };
+        let old = LayeredFrame::new(100, 200, BehaviorState::Shambles, false, 1, &image);
+        let relocated = LayeredFrame::new(260, 200, BehaviorState::Shambles, false, 2, &image);
+        assert!(relocated.needs_update(&old));
+        assert!(!relocated.needs_update(&relocated));
+        assert_eq!((relocated.x, relocated.y), (260, 200));
+        assert_eq!((relocated.width, relocated.height), (128, 128));
+        assert_eq!(relocated.frame, 2);
+        let next_frame = LayeredFrame::new(260, 200, BehaviorState::Shambles, false, 3, &image);
+        assert!(next_frame.needs_update(&relocated));
+        let moved_only = LayeredFrame::new(261, 200, BehaviorState::Shambles, false, 2, &image);
+        assert!(moved_only.needs_update(&relocated));
+    }
 
     #[test]
     fn topmost_reassert_scheduling_triggers_on_drag_and_land_immediately() {
