@@ -808,23 +808,73 @@ fn lost(index: usize) -> Sprite {
     )
 }
 
+fn draw_seated_legs(canvas: &mut Canvas, cx: i32) {
+    // Cross-legged pose folded in front of the seated torso: hips sit on the
+    // floor, thighs angle out to the knees at his sides, shins cross over
+    // each other and the boots tuck at the bottom front. Normal limb
+    // thickness (no blob), with the green haramaki kept visible above.
+    canvas.fill_ellipse(cx, 78, 6, 2, PANTS);
+    for side in [-1, 1] {
+        // Thigh from the seat up and out to the knee at his side.
+        canvas.capsule_shaded(
+            (cx + side * 4, 79),
+            (cx + side * 11, 75),
+            3,
+            PANTS,
+            PANTS_LIGHT,
+            PANTS_DARK,
+        );
+    }
+    // Back shin (left leg folds across to the right), then front shin over it.
+    canvas.capsule_shaded(
+        (cx - 8, 77),
+        (cx + 5, 79),
+        2,
+        PANTS,
+        PANTS_LIGHT,
+        PANTS_DARK,
+    );
+    canvas.capsule_shaded(
+        (cx + 8, 77),
+        (cx - 5, 79),
+        2,
+        PANTS,
+        PANTS_LIGHT,
+        PANTS_DARK,
+    );
+    // Dark seam where the front shin crosses the back one.
+    canvas.capsule((cx - 3, 78), (cx + 2, 78), 0, PANTS_DARK);
+    // Boots tucked at the bottom front, toes towards the centre.
+    for (x, dir) in [(cx + 5, -1), (cx - 5, 1)] {
+        let x0 = if dir > 0 { x - 2 } else { x - 1 };
+        canvas.fill_rect(x0, 77, x0 + 3, 77, BOOT_LIGHT);
+        canvas.fill_rect(x0, 78, x0 + 3, 78, BOOT);
+        canvas.fill_rect(x0, 79, x0 + 3, 79, BOOT_DARK);
+        let toe_x = if dir > 0 { x0 + 4 } else { x0 - 1 };
+        canvas.fill_rect(toe_x, 78, toe_x, 79, BOOT);
+        canvas.set(toe_x, 79, BOOT_DARK);
+    }
+}
+
 fn meditate(index: usize) -> Sprite {
     let mut canvas = Canvas::new(64, 80);
     let mut details = Canvas::new(64, 80);
     let cx = 32;
     let sit_bob = [0, -1, 0, -1, 0][index % 5];
     let dots = [1, 2, 3, 3, 2][index % 5];
-    // The three slim katanas rest on the ground beside him.
+    // Three slim katanas lying fanned on the floor at his right side, hilts
+    // touching his hip/knee so they stay attached to the body (S13).
     let hilts = [
         (HILT_WHITE, HILT_WHITE_SHADE),
         (HILT_BLACK_LIGHT, HILT_BLACK),
         (HILT_RED_LIGHT, HILT_RED),
     ];
-    for (offset, (hilt_edge, hilt_body)) in hilts.iter().enumerate() {
-        let y = 72 + offset as i32 * 3;
-        let tsuba = (50, y);
-        let pommel = (44, y + 1);
-        let tip = (62, y - 3);
+    let swords = [
+        ((43, 69), (47, 71), (60, 78)),
+        ((42, 72), (46, 74), (61, 79)),
+        ((41, 75), (45, 77), (58, 79)),
+    ];
+    for ((pommel, tsuba, tip), (hilt_edge, hilt_body)) in swords.iter().zip(hilts.iter()) {
         band(
             &mut canvas,
             (tsuba.0 as f64, tsuba.1 as f64),
@@ -840,30 +890,21 @@ fn meditate(index: usize) -> Sprite {
             *hilt_body,
         );
         canvas.set(pommel.0, pommel.1, GOLD_DARK);
-        draw_tsuba(&mut canvas, tsuba);
+        draw_tsuba(&mut canvas, *tsuba);
     }
-    // Crossed legs on the floor (sitting, never lying down).
-    canvas.fill_ellipse(cx, 75, 15, 5, PANTS);
-    canvas.fill_ellipse(cx - 3, 73, 9, 2, PANTS_LIGHT);
-    canvas.fill_ellipse(cx + 4, 77, 8, 2, PANTS_DARK);
-    canvas.capsule((cx - 12, 74), (cx + 8, 78), 2, PANTS);
-    canvas.capsule((cx + 12, 74), (cx - 8, 78), 2, PANTS);
-    canvas.fill_ellipse(cx - 9, 78, 3, 2, BOOT);
-    canvas.fill_ellipse(cx + 9, 78, 3, 2, BOOT);
-    canvas.set(cx - 10, 79, BOOT_DARK);
-    canvas.set(cx + 10, 79, BOOT_DARK);
-    // Sitting torso and calm head.
-    let top = 54 + sit_bob;
+    // Sitting torso and calm head, lowered clearly versus standing Idle.
+    let top = 62 + sit_bob;
     draw_torso(&mut canvas, cx, top);
     let face = Face::new(ZoroEyes::Closed, ZoroMouth::Smirk);
     draw_head(&mut canvas, &mut details, cx, top - 11, &face);
+    draw_seated_legs(&mut canvas, cx);
     // Arms resting on the knees.
     let l_sh = (cx - 7, top + 1);
     let r_sh = (cx + 7, top + 1);
-    let l_hand = (cx - 12, top + 16);
-    let r_hand = (cx + 12, top + 16);
-    draw_arm(&mut canvas, l_sh, (cx - 14, top + 9), l_hand, true);
-    draw_arm(&mut canvas, r_sh, (cx + 14, top + 9), r_hand, true);
+    let l_hand = (cx - 8, top + 11);
+    let r_hand = (cx + 8, top + 11);
+    draw_arm(&mut canvas, l_sh, (cx - 12, top + 7), l_hand, true);
+    draw_arm(&mut canvas, r_sh, (cx + 12, top + 7), r_hand, true);
     draw_fist(&mut canvas, l_hand);
     draw_fist(&mut canvas, r_hand);
     // "..." bubble on its own unmirrored layer.
@@ -1020,4 +1061,160 @@ fn falling(index: usize) -> Sprite {
     crossed_arms(&mut canvas, cx, oy);
     draw_hip_katanas(&mut canvas, cx, oy, sword_dy);
     finish_layered(canvas, None, Some((details, cx + face.head_dx)), |_| {})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fnv1a(sprite: &Sprite) -> u64 {
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for y in 0..sprite.height() {
+            for x in 0..sprite.width() {
+                let p = sprite.pixel(x, y);
+                for byte in [p.r, p.g, p.b, p.a] {
+                    hash ^= byte as u64;
+                    hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+                }
+            }
+        }
+        hash
+    }
+
+    fn topmost_base_row(sprite: &Sprite) -> u32 {
+        for y in 0..sprite.height() {
+            for x in 0..sprite.width() {
+                if sprite.base_pixel(x, y).a != 0 || sprite.detail_pixel(x, y).a != 0 {
+                    return y;
+                }
+            }
+        }
+        panic!("sprite has no opaque pixels");
+    }
+
+    fn height_above_floor(sprite: &Sprite) -> u32 {
+        sprite.height() - 1 - topmost_base_row(sprite)
+    }
+
+    /// S24: Zoro's Meditate is a real seated cross-legged pose: his head and
+    /// torso sit clearly lower than in standing Idle (at least 8px measured
+    /// from the floor, since Meditate has bubble headroom), and the folded
+    /// legs keep normal proportions instead of a wide dark blob.
+    #[test]
+    fn meditate_frames_sit_lower_with_normal_proportions() {
+        let idle = frames(BehaviorState::Idle);
+        let meditate = frames(BehaviorState::Meditate);
+        assert_eq!(meditate.len(), 5, "Meditate keeps its 5 frames");
+        let idle_height = idle
+            .iter()
+            .map(height_above_floor)
+            .max()
+            .expect("idle frames");
+        for (index, frame) in meditate.iter().enumerate() {
+            let seated_height = height_above_floor(frame);
+            assert!(
+                idle_height >= seated_height + 8,
+                "Meditate frame {index} must sit at least 8px lower than Idle: idle {idle_height}px, meditate {seated_height}px"
+            );
+            let bottom = frame.height() - 1;
+            let leg_colors = [PANTS, PANTS_DARK, PANTS_LIGHT, BOOT, BOOT_DARK, BOOT_LIGHT];
+            let mut min_x = frame.width();
+            let mut max_x = 0u32;
+            let mut found = 0;
+            for y in (bottom - 9)..=bottom {
+                for x in 0..frame.width() {
+                    if leg_colors.contains(&frame.base_pixel(x, y)) {
+                        min_x = min_x.min(x);
+                        max_x = max_x.max(x);
+                        found += 1;
+                    }
+                }
+            }
+            assert!(found > 0, "Meditate frame {index} must draw legs");
+            let leg_width = max_x - min_x + 1;
+            assert!(
+                leg_width <= 30,
+                "Meditate frame {index} legs are a {leg_width}px-wide blob (bound 30)"
+            );
+            assert_eq!(
+                frame.base_pixel(32, bottom).a,
+                255,
+                "Meditate frame {index} must rest on the bottom row"
+            );
+        }
+    }
+
+    /// Every other Zoro state stays pixel-identical to the pre-T26 art.
+    #[test]
+    fn non_meditate_states_match_base_hashes() {
+        let expected: &[(BehaviorState, &[u64])] = &[
+            (
+                BehaviorState::Idle,
+                &[
+                    0xf32eb3edd38d4d7b,
+                    0x4448b42b0f5d6b4e,
+                    0x3c778fb15374dc50,
+                    0xdd55beb7bad0da4b,
+                ],
+            ),
+            (
+                BehaviorState::Walk,
+                &[
+                    0xe0fd70f976fcdd26,
+                    0x3b4e1a4b569d0bf3,
+                    0x4ff8a2ee67df0859,
+                    0xbcd23e26a9568268,
+                ],
+            ),
+            (
+                BehaviorState::SwordTraining,
+                &[
+                    0x1c9f6ba2f3359eb1,
+                    0x4a311538081a3fa7,
+                    0xf9d530481c022d46,
+                    0xb96333f71a1c09f9,
+                    0xa754538cbc333d31,
+                ],
+            ),
+            (
+                BehaviorState::Lost,
+                &[
+                    0x18f31ffa93f73512,
+                    0x91762bb851f86130,
+                    0xfeaf3cfd4320e679,
+                    0xcc5ac825aef0e953,
+                    0xdb3b07e3e20b5717,
+                ],
+            ),
+            (
+                BehaviorState::DrinkSake,
+                &[
+                    0x28d5de91a91a8b0d,
+                    0x89b4f9e4e253d43f,
+                    0xb957b52589206574,
+                    0x2ff65d6284624e45,
+                    0x27573a1c0234633b,
+                ],
+            ),
+            (
+                BehaviorState::Dragged,
+                &[0xb32288ad4aced31f, 0xced028c59d177d15, 0xd14e4e8cf55bbca9],
+            ),
+            (
+                BehaviorState::Falling,
+                &[0xc64a5d17cdf2b853, 0xf8e6973831979b67, 0xfea5821559347dc4],
+            ),
+        ];
+        for (state, hashes) in expected {
+            let actual = frames(*state);
+            assert_eq!(actual.len(), hashes.len(), "{state:?} frame count");
+            for (index, (frame, expected_hash)) in actual.iter().zip(hashes.iter()).enumerate() {
+                assert_eq!(
+                    fnv1a(frame),
+                    *expected_hash,
+                    "Zoro {state:?} frame {index} must stay unchanged"
+                );
+            }
+        }
+    }
 }
