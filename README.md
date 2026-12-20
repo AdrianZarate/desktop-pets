@@ -368,8 +368,10 @@ La app se actualiza sola desde las Releases de
   verifica su SHA-256 contra el asset `mascota-virtual.exe.sha256` y que sea
   un ejecutable de Windows válido (empieza con `MZ`), reemplaza el `.exe` en la
   misma carpeta y se reinicia conservando tus mascotas y la entrada de
-  **Iniciar con Windows**. Si la descarga, la verificación o el arranque
-  fallan, borra el archivo nuevo y restaura la versión anterior.
+  **Iniciar con Windows**. El proceso anterior espera que el nuevo avise que
+  arrancó bien: si se cierra o no avisa a tiempo, lo termina, restaura la
+  versión anterior y sigue funcionando. Si el nuevo falla después de arrancar,
+  restaura la versión anterior y la vuelve a abrir.
 - Solo descarga por HTTPS desde `github.com`, `api.github.com`,
   `objects.githubusercontent.com` y `release-assets.githubusercontent.com`,
   con un tope de 64 MiB y siguiendo únicamente redirecciones a esos hosts.

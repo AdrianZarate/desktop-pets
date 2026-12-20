@@ -14,7 +14,7 @@ mod tray;
 mod update;
 mod window;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use behavior::{BehaviorState, Xorshift64};
@@ -223,7 +223,11 @@ fn run(
     updated_from: Option<u32>,
 ) -> Result<(), String> {
     enable_dpi_awareness();
+    window::register_window_class()?;
     if let Some(pid) = updated_from {
+        let _ = config::load_selection();
+        Species::ALL.iter().for_each(|species| drop(PetImages::build(*species)));
+        update::signal_update_ready(pid);
         update::wait_for_process_exit(pid, update::UPDATED_FROM_WAIT_MS);
     }
     let _main_instance = match ipc::acquire_instance_mutex(ipc::main_mutex_name())? {
@@ -237,10 +241,9 @@ fn run(
         }
     };
     let current_exe = std::env::current_exe().ok();
-    if let Some(exe) = &current_exe {
-        update::cleanup_stale_old(exe);
-    }
-    window::register_window_class()?;
+    let mut startup = StartupRollback(
+        if updated_from.is_some() { current_exe.clone() } else { None },
+        Some(_main_instance), updated_from.is_some());
 
     let mut available = available_monitors();
 
@@ -284,6 +287,10 @@ fn run(
         if timer_id == 0 {
             return Err("SetTimer failed".to_string());
         }
+    }
+    startup.2 = false;
+    if let Some(exe) = &current_exe {
+        update::cleanup_stale_old(exe);
     }
 
     let mut monitor_recheck_ticks: u32 = 0;
@@ -600,6 +607,19 @@ fn open_pet_selector() {
                     ));
                 }
             }
+        }
+    }
+}
+
+struct StartupRollback(Option<PathBuf>, Option<ipc::InstanceGuard>, bool);
+
+impl Drop for StartupRollback {
+    fn drop(&mut self) {
+        if !self.2 { return; }
+        self.1 = None;
+        if let Some(exe) = &self.0 {
+            let _ = update::restore_old_exe_with(exe, |path| std::process::Command::new(path)
+                .spawn().map(|_| ()).map_err(|e| e.to_string()));
         }
     }
 }

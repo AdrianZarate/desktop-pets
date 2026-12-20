@@ -1,12 +1,13 @@
 use std::ffi::c_void;
 use std::io::{Read, Write};
+use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
 use serde::Deserialize;
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows::Win32::Networking::WinHttp::{
     WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders,
     WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption,
@@ -19,7 +20,10 @@ use windows::Win32::Security::Cryptography::{
     BCryptCloseAlgorithmProvider, BCryptHash, BCryptOpenAlgorithmProvider, BCRYPT_ALG_HANDLE,
     BCRYPT_OPEN_ALGORITHM_PROVIDER_FLAGS, BCRYPT_SHA256_ALGORITHM,
 };
-use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
+use windows::Win32::System::Threading::{
+    CreateEventW, OpenEventW, OpenProcess, SetEvent, WaitForMultipleObjects, WaitForSingleObject,
+    EVENT_MODIFY_STATE, PROCESS_SYNCHRONIZE,
+};
 
 pub const EXE_ASSET: &str = "mascota-virtual.exe";
 pub const SHA_ASSET: &str = "mascota-virtual.exe.sha256";
@@ -42,6 +46,27 @@ const MAX_REDIRECTS: usize = 5;
 
 pub const DOWNLOADING_BALLOON: &str = "Descargando actualización…";
 pub const SEARCH_FAILED_BALLOON: &str = "No se pudo buscar actualizaciones";
+pub const UPDATE_ROLLED_BACK_BALLOON: &str =
+    "No se pudo completar la actualización; se mantuvo la versión anterior.";
+pub const UPDATE_READY_TIMEOUT_MS: u32 = 20_000;
+pub fn update_ready_event_name(old_pid: u32) -> String {
+    format!("Local\\MascotaVirtualUpdateReady-{old_pid}")
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpdateWait {
+    Ready,
+    ChildExited,
+    Timeout,
+}
+pub fn signal_update_ready(old_pid: u32) {
+    let name = wide(&update_ready_event_name(old_pid));
+    if let Ok(event) = unsafe { OpenEventW(EVENT_MODIFY_STATE, false, PCWSTR(name.as_ptr())) } {
+        unsafe {
+            let _ = SetEvent(event);
+            let _ = CloseHandle(event);
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Version {
@@ -324,6 +349,9 @@ pub fn updated_balloon(version: &str) -> String {
 }
 
 pub fn install_error_balloon(detail: &str) -> String {
+    if detail == UPDATE_ROLLED_BACK_BALLOON {
+        return detail.to_string();
+    }
     format!("No se pudo actualizar: {detail}")
 }
 
@@ -476,7 +504,7 @@ pub fn install_update_with<F>(
     spawn: F,
 ) -> Result<(), String>
 where
-    F: FnOnce(&Path, u32) -> Result<(), String>,
+    F: FnOnce(&Path, u32) -> Result<UpdateWait, String>,
 {
     let old_path = old_exe_path(exe);
     let result = (|| -> Result<(), String> {
@@ -487,17 +515,18 @@ where
             let _ = std::fs::rename(&old_path, exe);
             return Err(format!("no se pudo colocar la versión nueva: {error}"));
         }
-        if let Err(error) = spawn(exe, old_pid) {
-            let moved_aside = std::fs::rename(exe, new_path);
-            let restored = std::fs::rename(&old_path, exe);
-            if moved_aside.is_err() || restored.is_err() {
-                return Err(format!(
-                    "no se pudo iniciar la versión nueva ({error}) y falló la restauración"
-                ));
+        let wait = match spawn(exe, old_pid) {
+            Ok(wait) => wait,
+            Err(error) => {
+                restore_old_exe_with(exe, |_| Ok(()))?;
+                return Err(format!("no se pudo iniciar la versión nueva: {error}"));
             }
-            return Err(format!("no se pudo iniciar la versión nueva: {error}"));
+        };
+        if wait == UpdateWait::Ready {
+            return Ok(());
         }
-        Ok(())
+        restore_old_exe_with(exe, |_| Ok(()))?;
+        Err(UPDATE_ROLLED_BACK_BALLOON.to_string())
     })();
     if result.is_err() {
         let _ = std::fs::remove_file(new_path);
@@ -505,13 +534,47 @@ where
     result
 }
 
-fn spawn_updated_process(exe: &Path, old_pid: u32) -> Result<(), String> {
-    std::process::Command::new(exe)
-        .arg(UPDATE_FLAG)
-        .arg(old_pid.to_string())
-        .spawn()
-        .map(|_| ())
-        .map_err(|error| format!("no se pudo iniciar la aplicación actualizada: {error}"))
+pub fn restore_old_exe_with<F>(exe: &Path, relaunch: F) -> Result<(), String>
+where
+    F: FnOnce(&Path) -> Result<(), String>,
+{
+    let old_path = old_exe_path(exe);
+    let bad_path = new_exe_path(exe);
+    if !old_path.exists() {
+        return Err("no se encontró la versión anterior para restaurar".to_string());
+    }
+    let _ = std::fs::remove_file(&bad_path);
+    if std::fs::rename(exe, &bad_path).is_err() {
+        let _ = std::fs::remove_file(exe);
+    }
+    std::fs::rename(&old_path, exe).map_err(|error| format!("no se pudo restaurar la versión anterior: {error}"))?;
+    let _ = std::fs::remove_file(&bad_path);
+    relaunch(exe)
+}
+
+fn spawn_and_wait_updated_process(exe: &Path, old_pid: u32) -> Result<UpdateWait, String> {
+    let name = wide(&update_ready_event_name(old_pid));
+    let event = unsafe { CreateEventW(None, true, false, PCWSTR(name.as_ptr())) }
+        .map_err(|e| format!("no se pudo crear la señal de actualización: {e}"))?;
+    let spawned = std::process::Command::new(exe).arg(UPDATE_FLAG).arg(old_pid.to_string()).spawn();
+    let mut child = match spawned {
+        Ok(child) => child,
+        Err(e) => {
+            unsafe { let _ = CloseHandle(event); }
+            return Err(format!("no se pudo iniciar la aplicación actualizada: {e}"));
+        }
+    };
+    let handles = [event, HANDLE(child.as_raw_handle())];
+    let result = unsafe { WaitForMultipleObjects(&handles, false, UPDATE_READY_TIMEOUT_MS) };
+    unsafe { let _ = CloseHandle(event); }
+    let wait = if result == WAIT_OBJECT_0 { UpdateWait::Ready }
+        else if result == WAIT_TIMEOUT { UpdateWait::Timeout }
+        else { UpdateWait::ChildExited };
+    if wait != UpdateWait::Ready {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    Ok(wait)
 }
 
 fn user_agent() -> String {
@@ -767,7 +830,7 @@ pub fn install_from_release(
     let download_headers = format!("User-Agent: {}\r\n", user_agent());
     download_asset_to_file(&installable.exe_url, &download_headers, &new_path)?;
     verify_or_remove_new_file(&new_path, &expected)?;
-    install_update_with(exe, &new_path, old_pid, spawn_updated_process)
+    install_update_with(exe, &new_path, old_pid, spawn_and_wait_updated_process)
 }
 
 pub fn spawn_periodic_checker() {
@@ -1287,7 +1350,7 @@ mod tests {
         let seen = StdMutex::new(None);
         let result = install_update_with(&exe, &new_path, 4321, |path, pid| {
             *seen.lock().unwrap() = Some((path.to_path_buf(), pid));
-            Ok(())
+            Ok(UpdateWait::Ready)
         });
         assert!(result.is_ok(), "{result:?}");
         assert_eq!(fs::read(&exe).unwrap(), b"new-exe");
@@ -1307,7 +1370,7 @@ mod tests {
         fs::write(&exe, b"old-exe").unwrap();
         // new_path is missing, so the second rename fails after exe moved aside.
 
-        let result = install_update_with(&exe, &new_path, 99, |_, _| Ok(()));
+        let result = install_update_with(&exe, &new_path, 99, |_, _| Ok(UpdateWait::Ready));
         assert!(result.is_err(), "{result:?}");
         assert_eq!(fs::read(&exe).unwrap(), b"old-exe");
         assert!(!old_path.exists());
@@ -1324,7 +1387,7 @@ mod tests {
         fs::write(&new_path, b"new-exe").unwrap();
 
         let error = install_update_with(&exe, &new_path, 7, |_, _| {
-            Err("no se pudo iniciar el proceso".to_string())
+            Err::<UpdateWait, _>("no se pudo iniciar el proceso".to_string())
         })
         .expect_err("spawn failure must roll back");
         assert!(error.contains("no se pudo iniciar"), "{error}");
@@ -1428,6 +1491,43 @@ mod tests {
     }
 
     #[test]
+    fn update_handshake_ready_keeps_old_and_failures_roll_back() {
+        for outcome in [UpdateWait::Ready, UpdateWait::ChildExited, UpdateWait::Timeout] {
+            let temp = TempDir::new("handshake");
+            let exe = temp.path().join("mascota-virtual.exe");
+            let new_path = new_exe_path(&exe);
+            let old_path = old_exe_path(&exe);
+            fs::write(&exe, b"old-exe").unwrap();
+            fs::write(&new_path, b"new-exe").unwrap();
+            let result = install_update_with(&exe, &new_path, 42, |_, _| Ok(outcome));
+            if outcome == UpdateWait::Ready {
+                assert!(result.is_ok(), "{result:?}");
+                assert_eq!(fs::read(&exe).unwrap(), b"new-exe");
+                assert_eq!(fs::read(&old_path).unwrap(), b"old-exe");
+            } else {
+                assert_eq!(result, Err(UPDATE_ROLLED_BACK_BALLOON.to_string()));
+                assert_eq!(fs::read(&exe).unwrap(), b"old-exe", "{outcome:?}");
+                assert!(!old_path.exists() && !new_path.exists());
+            }
+        }
+        assert_eq!(install_error_balloon(UPDATE_ROLLED_BACK_BALLOON), UPDATE_ROLLED_BACK_BALLOON);
+    }
+
+    #[test]
+    fn post_mutex_failure_restores_old_exe_and_relaunches_it() {
+        let temp = TempDir::new("self-restore");
+        let exe = temp.path().join("mascota-virtual.exe");
+        fs::write(&exe, b"bad-new").unwrap();
+        fs::write(old_exe_path(&exe), b"good-old").unwrap();
+        let relaunched = StdMutex::new(None);
+        restore_old_exe_with(&exe, |path| { *relaunched.lock().unwrap() = Some(path.to_path_buf()); Ok(()) })
+            .expect("restores");
+        assert_eq!(fs::read(&exe).unwrap(), b"good-old");
+        assert!(!old_exe_path(&exe).exists() && !new_exe_path(&exe).exists());
+        assert_eq!(relaunched.into_inner().unwrap(), Some(exe));
+    }
+
+    #[test]
     fn spawn_updated_process_is_injected_without_executing_real_exe() {
         // File-operation tests use the injected spawner; this test documents
         // that the production spawner is only invoked through that injection point.
@@ -1437,7 +1537,7 @@ mod tests {
         let calls = std::sync::atomic::AtomicUsize::new(0);
         let result = install_update_with(&exe, &new_exe_path(&exe), 1, |_, _| {
             calls.fetch_add(1, Ordering::SeqCst);
-            Ok(())
+            Ok(UpdateWait::Ready)
         });
         assert!(result.is_err(), "missing .new must not spawn");
         assert_eq!(calls.load(Ordering::SeqCst), 0);
