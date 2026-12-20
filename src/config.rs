@@ -266,7 +266,14 @@ pub fn save_selection(selection: &Selection) -> Result<(), String> {
 }
 
 pub fn record_install_decline_in_dir(dir: &Path, exe_key: &str) -> Result<(), String> {
-    let mut selection = load_from_dir(dir);
+    let mut selection = match fs::read_to_string(dir.join(CONFIG_FILE_NAME)) {
+        Ok(text) => match serde_json::from_str::<Selection>(&text) {
+            Ok(parsed) => parsed.sanitized(),
+            Err(_) => return Ok(()),
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Selection::default(),
+        Err(_) => return Ok(()),
+    };
     selection.install_prompt_declined_for = Some(exe_key.to_string());
     save_to_dir(dir, &selection)
 }
@@ -278,6 +285,10 @@ pub fn record_install_decline(exe_key: &str) -> Result<(), String> {
 
 pub fn install_declined_for(selection: &Selection, normalized_exe: &str) -> bool {
     selection.install_prompt_declined_for.as_deref() == Some(normalized_exe)
+}
+
+pub fn update_decline_key(normalized_exe: &str, version: &str) -> String {
+    format!("{normalized_exe}\n{version}")
 }
 
 /// Selection to persist before a self-update restart, or `None` when saving
@@ -941,5 +952,35 @@ mod tests {
         );
         assert_eq!(loaded.count(Species::Cat), 1);
         assert_eq!(loaded.count(Species::Dog), 1);
+    }
+
+    #[test]
+    fn decline_does_not_overwrite_corrupt_or_unreadable_config() {
+        let temp = TempDir::new("corruptdecline");
+        let path = temp.path().join(CONFIG_FILE_NAME);
+        let key = "c:/x.exe";
+        fs::write(&path, "{not valid json").unwrap();
+        assert!(record_install_decline_in_dir(temp.path(), key).is_ok());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{not valid json");
+        fs::remove_file(&path)
+            .and_then(|_| fs::create_dir(&path))
+            .unwrap();
+        assert!(record_install_decline_in_dir(temp.path(), key).is_ok() && path.is_dir());
+        fs::remove_dir(&path).unwrap();
+        record_install_decline_in_dir(temp.path(), key).unwrap();
+        let loaded = load_from_dir(temp.path());
+        assert_eq!(loaded.install_prompt_declined_for.as_deref(), Some(key));
+    }
+
+    #[test]
+    fn update_decline_key_is_path_and_version_scoped_with_backward_compat() {
+        let p = r"c:\downloads\mascota-virtual.exe";
+        let mut s = Selection::from_species([Species::Cat]);
+        s.install_prompt_declined_for = Some(p.to_string());
+        assert!(install_declined_for(&s, p));
+        let k = update_decline_key(p, "v0.1.3");
+        s.install_prompt_declined_for = Some(k.clone());
+        assert!(install_declined_for(&s, &k));
+        assert!(!install_declined_for(&s, &update_decline_key(p, "v0.1.4")));
     }
 }

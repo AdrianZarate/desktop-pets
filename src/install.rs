@@ -37,9 +37,9 @@ pub const APP_TITLE: &str = "Mascota virtual";
 pub const INSTALL_PROMPT: &str = "¿Querés instalar Mascota virtual en esta computadora?\n\nSe copia a tu carpeta de programas y se crea un acceso directo en el escritorio y en el menú Inicio.";
 pub const UNINSTALL_PROMPT: &str = "¿Desinstalar Mascota virtual? Se borran el programa, los accesos directos y el inicio con Windows. Tus mascotas guardadas no se borran.";
 pub const CLOSE_INSTALLED_FIRST_MESSAGE: &str = "Mascota virtual está abierta. Cerrá la app desde la bandeja del sistema (Salir) y volvé a intentar.";
-const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
+const PROBE_TIMEOUT: Duration = Duration::from_millis(1500);
 const INSTALL_TEMP_SUFFIX: &str = ".installing";
-const UNINSTALL_CLEANUP_ATTEMPTS: usize = 8;
+const UNINSTALL_CLEANUP_ATTEMPTS: usize = 15;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FirstRunContext {
@@ -49,6 +49,7 @@ pub struct FirstRunContext {
     pub installed_version: Option<Version>,
     pub opened_version: Version,
     pub declined_for_here: bool,
+    pub update_declined_for_here: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -248,6 +249,9 @@ pub fn decide_first_run(ctx: &FirstRunContext) -> FirstRunAction {
         };
     }
     match ctx.installed_version {
+        Some(installed) if ctx.opened_version > installed && ctx.update_declined_for_here => {
+            FirstRunAction::Skip
+        }
         Some(installed) if ctx.opened_version > installed => {
             FirstRunAction::PromptUpdateInstalled {
                 installed,
@@ -534,17 +538,40 @@ fn rewrite_run_value_after_install(opened_exe: &Path, installed_exe: &Path) {
 pub fn install_from_source(source: &Path) -> Result<PathBuf, String> {
     let install_dir = install_dir()
         .ok_or_else(|| "no se pudo determinar la carpeta de instalación".to_string())?;
-    let installed = install_exe(source, &install_dir)?;
     let dirs = shortcut_dirs();
     if dirs.is_empty() {
         return Err("no se pudo determinar dónde crear los accesos directos".to_string());
     }
-    let spec = shortcut_spec(&installed, &install_dir);
-    for dir in &dirs {
-        create_shortcut(&shortcut_path(dir), &spec)?;
+    install_with_dirs(source, &install_dir, &dirs)
+}
+
+fn install_with_dirs(src: &Path, dir: &Path, dirs: &[PathBuf]) -> Result<PathBuf, String> {
+    let target = installed_exe_path(dir);
+    let existed_before = target.is_file();
+    let installed = install_exe(src, dir)?;
+    let spec = shortcut_spec(&installed, dir);
+    let mut created = Vec::new();
+    for dir in dirs {
+        let lnk = shortcut_path(dir);
+        let existed = lnk.is_file();
+        if let Err(error) = create_shortcut(&lnk, &spec) {
+            let _ = created.drain(..).map(fs::remove_file).count();
+            let _ = (!existed_before).then(|| fs::remove_file(&target));
+            return Err(error);
+        }
+        created.extend((!existed).then_some(lnk));
     }
-    rewrite_run_value_after_install(source, &installed);
+    rewrite_run_value_after_install(src, &installed);
     Ok(installed)
+}
+
+fn ensure_shortcuts(exe: &Path, dir: &Path, dirs: &[PathBuf]) {
+    for d in dirs {
+        let lnk = shortcut_path(d);
+        if !lnk.is_file() {
+            let _ = create_shortcut(&lnk, &shortcut_spec(exe, dir));
+        }
+    }
 }
 
 pub fn install_current() -> Result<PathBuf, String> {
@@ -554,6 +581,7 @@ pub fn install_current() -> Result<PathBuf, String> {
 }
 
 pub fn remove_shortcuts_targeting(dirs: &[PathBuf], installed_exe: &Path) -> Result<(), String> {
+    let mut errors = Vec::new();
     for dir in dirs {
         let lnk = shortcut_path(dir);
         if !lnk.is_file() {
@@ -563,15 +591,15 @@ pub fn remove_shortcuts_targeting(dirs: &[PathBuf], installed_exe: &Path) -> Res
             continue;
         };
         if same_path(&info.target, installed_exe) {
-            fs::remove_file(&lnk).map_err(|error| {
-                format!(
-                    "no se pudo borrar el acceso directo {}: {error}",
-                    lnk.display()
-                )
-            })?;
+            if let Err(error) = fs::remove_file(&lnk) {
+                errors.push(format!("no se pudo borrar {}: {error}", lnk.display()));
+            }
         }
     }
-    Ok(())
+    errors
+        .is_empty()
+        .then_some(())
+        .ok_or_else(|| errors.join("; "))
 }
 
 fn show_message_box(text: &str, style: MESSAGEBOX_STYLE) -> MESSAGEBOX_RESULT {
@@ -597,6 +625,16 @@ fn show_error(text: &str) {
 
 fn show_info(text: &str) {
     let _ = show_message_box(text, MB_OK | MB_ICONINFORMATION);
+}
+
+fn probe_installed_version_if_needed(
+    running_from_install: bool,
+    installed_exists: bool,
+    probe: impl FnOnce() -> Option<Version>,
+) -> Option<Version> {
+    (!running_from_install && installed_exists)
+        .then(probe)
+        .flatten()
 }
 
 fn probe_installed_version(exe: &Path) -> Option<Version> {
@@ -675,6 +713,7 @@ fn installed_instance_running(installed_exe: &Path) -> bool {
 }
 
 fn launch_installed(exe: &Path, install_dir: &Path) -> Result<(), String> {
+    ensure_shortcuts(exe, install_dir, &shortcut_dirs());
     Command::new(exe)
         .current_dir(install_dir)
         .stdin(Stdio::null())
@@ -693,21 +732,26 @@ pub fn run_first_run_flow() -> FirstRunOutcome {
         return FirstRunOutcome::ContinuePortable;
     };
     let installed_exe = installed_exe_path(&install_dir);
+    let running_from_install = is_installed_copy(&current_exe, &install_dir);
     let installed_exists = installed_exe.is_file();
-    let installed_version = if installed_exists {
-        probe_installed_version(&installed_exe)
-    } else {
-        None
-    };
+    let installed_version =
+        probe_installed_version_if_needed(running_from_install, installed_exists, || {
+            probe_installed_version(&installed_exe)
+        });
     let normalized_current = normalize_path(&current_exe);
-    let declined = config::install_declined_for(&config::load_selection(), &normalized_current);
+    let opened_version = update::current_version();
+    let selection = config::load_selection();
     let ctx = FirstRunContext {
         plain_interactive: true,
-        running_from_install: is_installed_copy(&current_exe, &install_dir),
+        running_from_install,
         installed_exists,
         installed_version,
-        opened_version: update::current_version(),
-        declined_for_here: declined,
+        opened_version,
+        declined_for_here: config::install_declined_for(&selection, &normalized_current),
+        update_declined_for_here: config::install_declined_for(
+            &selection,
+            &config::update_decline_key(&normalized_current, &opened_version.tag()),
+        ),
     };
     match decide_first_run(&ctx) {
         FirstRunAction::Skip => FirstRunOutcome::ContinuePortable,
@@ -739,6 +783,10 @@ pub fn run_first_run_flow() -> FirstRunOutcome {
                     show_error(&format!("No se pudo actualizar la instalación: {error}"));
                     return FirstRunOutcome::ContinuePortable;
                 }
+            } else {
+                let key = config::update_decline_key(&normalized_current, &opened.tag());
+                let _ = config::record_install_decline(&key);
+                return FirstRunOutcome::ContinuePortable;
             }
             match launch_installed(&installed_exe, &install_dir) {
                 Ok(()) => FirstRunOutcome::Exit,
@@ -758,20 +806,35 @@ pub fn run_first_run_flow() -> FirstRunOutcome {
     }
 }
 
-fn remove_run_value_for_uninstall(installed_exe: &Path) {
+fn remove_run_value_for_uninstall(_installed_exe: &Path) -> Result<(), String> {
+    #[cfg(test)]
+    return Ok(());
     #[cfg(not(test))]
     {
-        if let Ok(stored) = autostart::read_value(autostart::RUN_KEY_SUBKEY, autostart::VALUE_NAME)
-        {
-            if should_remove_run_value(stored.as_deref(), installed_exe) {
-                let _ = autostart::delete_value(autostart::RUN_KEY_SUBKEY, autostart::VALUE_NAME);
-            }
+        let stored = autostart::read_value(autostart::RUN_KEY_SUBKEY, autostart::VALUE_NAME)
+            .map_err(|error| format!("no se pudo leer el inicio con Windows: {error}"))?;
+        if should_remove_run_value(stored.as_deref(), _installed_exe) {
+            autostart::delete_value(autostart::RUN_KEY_SUBKEY, autostart::VALUE_NAME)
+                .map_err(|error| format!("no se pudo borrar el inicio con Windows: {error}"))?;
         }
+        Ok(())
     }
-    #[cfg(test)]
-    {
-        let _ = installed_exe;
-    }
+}
+
+fn uninstall_steps<S, R, C>(remove_shortcuts: S, remove_run: R, cleanup: C) -> Result<(), String>
+where
+    S: FnOnce() -> Result<(), String>,
+    R: FnOnce() -> Result<(), String>,
+    C: FnOnce() -> Result<(), String>,
+{
+    let results = [remove_shortcuts(), remove_run(), cleanup()];
+    let errors: Vec<String> = results.into_iter().filter_map(Result::err).collect();
+    errors.is_empty().then_some(()).ok_or_else(|| {
+        format!(
+            "No se pudieron quitar todos los componentes: {}",
+            errors.join("; ")
+        )
+    })
 }
 
 fn spawn_detached_cleanup(command: &str) -> Result<(), String> {
@@ -798,12 +861,16 @@ pub fn uninstall_current() -> Result<(), String> {
         return Err("la aplicación no se está ejecutando desde la instalación".to_string());
     }
     let installed_exe = installed_exe_path(&install_dir);
-    remove_run_value_for_uninstall(&installed_exe);
-    remove_shortcuts_targeting(&shortcut_dirs(), &installed_exe)?;
-    let command = build_uninstall_command(&install_dir)?;
-    let _ = crate::ipc::close_selector_window();
-    spawn_detached_cleanup(&command)?;
-    Ok(())
+    let dirs = shortcut_dirs();
+    uninstall_steps(
+        || remove_shortcuts_targeting(&dirs, &installed_exe),
+        || remove_run_value_for_uninstall(&installed_exe),
+        || {
+            let command = build_uninstall_command(&install_dir)?;
+            let _ = crate::ipc::close_selector_window();
+            spawn_detached_cleanup(&command)
+        },
+    )
 }
 
 pub fn run_uninstall_flow() -> bool {
@@ -814,7 +881,7 @@ pub fn run_uninstall_flow() -> bool {
         Ok(()) => true,
         Err(error) => {
             show_error(&format!("No se pudo desinstalar Mascota virtual: {error}"));
-            false
+            true
         }
     }
 }
@@ -972,6 +1039,15 @@ mod tests {
     }
 
     #[test]
+    fn installed_version_probe_is_skipped_when_running_from_install() {
+        assert_eq!(PROBE_TIMEOUT, std::time::Duration::from_millis(1500));
+        let skip = || -> Option<Version> { panic!("probe must not run") };
+        assert_eq!(probe_installed_version_if_needed(true, true, skip), None);
+        let called = || Some(version("0.1.2"));
+        assert!(probe_installed_version_if_needed(false, true, called).is_some());
+    }
+
+    #[test]
     fn parse_version_output_reads_cli_version_line() {
         assert_eq!(
             parse_version_output("mascota-virtual 0.1.2\n"),
@@ -995,6 +1071,7 @@ mod tests {
             installed_version: None,
             opened_version: version("0.1.3"),
             declined_for_here: false,
+            update_declined_for_here: false,
         };
         assert_eq!(decide_first_run(&base), FirstRunAction::PromptInstall);
 
@@ -1050,7 +1127,7 @@ mod tests {
         };
         assert_eq!(decide_first_run(&ctx), FirstRunAction::LaunchInstalled);
 
-        let ctx = FirstRunContext {
+        let mut ctx = FirstRunContext {
             installed_exists: true,
             installed_version: Some(version("0.1.2")),
             opened_version: version("0.1.3"),
@@ -1064,6 +1141,8 @@ mod tests {
                 opened: version("0.1.3"),
             }
         );
+        ctx.update_declined_for_here = true;
+        assert_eq!(decide_first_run(&ctx), FirstRunAction::Skip);
     }
 
     #[test]
@@ -1171,7 +1250,7 @@ mod tests {
             command
                 .matches(&format!("rmdir /s /q \"{LOCAL_DIR}\""))
                 .count(),
-            8
+            15
         );
         assert!(build_uninstall_command(Path::new(r"C:\Windows\System32")).is_err());
         assert!(
@@ -1184,8 +1263,11 @@ mod tests {
         let dir = Path::new(r"C:\Users\A\One & Two ^ Three\Programs\MascotaVirtual");
         let command = build_uninstall_command(dir).unwrap();
         let quoted = format!("\"{}\"", dir.display());
-        assert_eq!(command.matches(&format!("rmdir /s /q {quoted}")).count(), 8);
-        assert_eq!(command.matches(&format!("if exist {quoted}")).count(), 14);
+        assert_eq!(
+            command.matches(&format!("rmdir /s /q {quoted}")).count(),
+            15
+        );
+        assert_eq!(command.matches(&format!("if exist {quoted}")).count(), 28);
         assert!(!command.contains("\"\""));
     }
 
@@ -1302,6 +1384,43 @@ mod tests {
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
         assert_eq!(entries, vec![EXE_NAME.to_string()]);
+    }
+
+    #[test]
+    fn install_from_source_rolls_back_created_files_when_a_shortcut_fails() {
+        let temp = TempDir::new("rollback");
+        let root = temp.path();
+        let install_dir = root.join("Programs").join(INSTALL_DIR_NAME);
+        let blocked = root.join("blocked");
+        fs::write(&blocked, b"file").unwrap();
+        let source = root.join("download.exe");
+        fs::write(&source, b"MZ").unwrap();
+        let good = root.join("good");
+        let dirs = [good.clone(), blocked];
+        assert!(install_with_dirs(&source, &install_dir, &dirs).is_err());
+        assert!(!install_dir.join(EXE_NAME).exists() && !good.join(SHORTCUT_NAME).exists());
+    }
+
+    #[test]
+    fn ensure_shortcuts_recreates_missing_links() {
+        let temp = TempDir::new("repairshortcuts");
+        let installed = temp.path().join("app").join(EXE_NAME);
+        let missing = temp.path().join("missing");
+        ensure_shortcuts(&installed, temp.path(), std::slice::from_ref(&missing));
+        let created = read_shortcut(&missing.join(SHORTCUT_NAME)).unwrap();
+        assert!(same_path(&created.target, &installed));
+    }
+
+    #[test]
+    fn uninstall_removes_shortcuts_then_run_value_then_schedules_cleanup() {
+        let error = uninstall_steps(
+            || Err("1-accesos".to_string()),
+            || Err("2-inicio".to_string()),
+            || Err("3-limpieza".to_string()),
+        )
+        .unwrap_err();
+        assert!(error.starts_with("No se pudieron quitar todos los componentes"));
+        assert!(error.contains("1-accesos; 2-inicio; 3-limpieza"));
     }
 
     #[test]
