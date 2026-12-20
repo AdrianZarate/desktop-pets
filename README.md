@@ -234,6 +234,30 @@ píxeles lógicos escalados ×2, igual que los personajes.
   gestos en el lugar: inclina la cabeza como escuchando, asiente, se acicala
   las plumas, hace “¡Cuac!” o muestra una frase para pensar: “Contame…”,
   “¿Y eso por qué?”, “Paso a paso” o “Tomate un agua”.
+- **Recordatorios de salud**, siempre activos (no hay nada que prender ni
+  apagar) y solo mientras haya al menos un pato en pantalla:
+  - **Agua** cada 1 h: “TOMATE UN AGUA”.
+  - **Vista** cada 20 min (regla 20-20-20): “MIRÁ LEJOS 20 S”.
+  - **Postura** cada 30 min: “SENTATE BIEN”.
+  - **Estirarse** cada 2 h: “ESTIRATE”.
+  Los textos van en mayúsculas, como “¡Cuac!”, en un globo que queda en
+  pantalla con una animación de atención del pato **hasta que le hacés clic**.
+  Ese clic cuenta como acuse de recibo: el pato hace el aplastado con “¡Cuac!”
+  como confirmación y el plazo de ese recordatorio vuelve a empezar. Mientras
+  hay un recordatorio pendiente el pato no hace sus gestos ni frases de
+  siempre, pero se lo puede arrastrar igual. Si dos o más recordatorios
+  coinciden se juntan en un solo globo con etiquetas cortas (por ejemplo
+  “AGUA + VISTA”); si hay varios patos, solo uno muestra los globos. No suena
+  nada.
+  Los plazos se miden en tiempo real (reloj de pared), no en ticks: cada
+  recordatorio cuenta desde que arranca la app o desde la última vez que lo
+  aceptaste, así que un cuelgue del bucle o una suspensión no estiran los
+  plazos. Si la PC estuvo suspendida o el proceso quedó detenido un rato
+  largo, los recordatorios que ya vencieron aparecen juntos una sola vez en un
+  globo y los que estaban a mitad de camino reinician su cuenta desde ese
+  momento, así no te salta un aviso apenas volvés. Sin pato en pantalla no hay
+  recordatorios; si agregás un pato desde el selector, los plazos empiezan a
+  contar desde ese momento.
 
 ## Ícono de la aplicación
 
@@ -286,7 +310,10 @@ La selección se guarda en `%APPDATA%\mascota-virtual\config.json` cada vez que
 se aplica (se escribe de forma atómica con un archivo temporal). Ahí también se
 guarda la posición de los patos; si el archivo viene de una versión anterior y
 no tiene ese campo, se carga igual y el pato se ubica abajo a la derecha del
-área de trabajo principal. Si el archivo no existe o
+área de trabajo principal. La posición de los patos solo se actualiza cuando
+las mascotas vienen de la selección guardada o cuando aplicás el selector: una
+ejecución suelta con `--count` o `--pets` no pisa las posiciones guardadas. Si
+el archivo no existe o
 está corrupto, se usa un Gato por defecto. Para pruebas o ejecuciones de humo,
 la variable de entorno `MASCOTA_VIRTUAL_CONFIG_DIR` reemplaza el directorio de
 configuración.

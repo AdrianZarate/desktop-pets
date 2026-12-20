@@ -1181,6 +1181,10 @@ mod tests {
                 }
             }
             assert!(min_x <= max_x, "room frame {index} bubble box");
+            assert!(
+                min_x > 0 && max_x + 1 < width,
+                "room frame {index} bubble must stay inside the canvas after the wider M glyph: {min_x}..{max_x} of {width}"
+            );
             assert!(white > 80, "room frame {index} bubble fill pixels: {white}");
             assert!(glyph > 20, "room frame {index} ROOM glyph pixels: {glyph}");
             let flipped = frame.flip_horizontal();

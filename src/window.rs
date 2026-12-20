@@ -35,6 +35,10 @@ pub struct LayeredFrame {
     pub frame: usize,
     pub width: u32,
     pub height: u32,
+    /// Content revision of the frame's image: frames regenerated with the
+    /// same state, index and size (e.g. a new reminder bubble text) still
+    /// differ here, so the window repaints.
+    pub revision: u32,
 }
 
 impl LayeredFrame {
@@ -54,7 +58,13 @@ impl LayeredFrame {
             frame,
             width: image.width,
             height: image.height,
+            revision: 0,
         }
+    }
+
+    pub fn with_revision(mut self, revision: u32) -> Self {
+        self.revision = revision;
+        self
     }
 
     pub fn needs_update(&self, rendered: &Self) -> bool {

@@ -2,6 +2,8 @@
 
 #[path = "../src/behavior.rs"]
 mod behavior;
+#[path = "../src/reminder.rs"]
+mod reminder;
 #[path = "../src/sprite.rs"]
 mod sprite;
 
@@ -227,6 +229,23 @@ fn build_rows(options: &Options) -> Vec<Row> {
                 }
                 let frames = limit_frames(frames_for(species, state), options.limit);
                 groups.push((frames, pixel));
+            }
+            // Duck health reminder bubbles are runtime overlays, not behavior
+            // states: show each single reminder and the merged-bubble cases.
+            if species == Species::Duck {
+                for kind in reminder::ReminderKind::ALL {
+                    let frames =
+                        limit_frames(sprite::duck_reminder_frames(kind.text()), options.limit);
+                    groups.push((frames, pixel));
+                }
+                for pending in [
+                    &[reminder::ReminderKind::Water, reminder::ReminderKind::Eyes][..],
+                    &reminder::ReminderKind::ALL[..],
+                ] {
+                    let text = reminder::bubble_text(pending).expect("merged reminder text");
+                    let frames = limit_frames(sprite::duck_reminder_frames(&text), options.limit);
+                    groups.push((frames, pixel));
+                }
             }
         }
         for (frames, pixel) in groups {

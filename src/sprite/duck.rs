@@ -53,6 +53,11 @@ pub(super) fn frames(state: BehaviorState) -> Vec<Sprite> {
             .enumerate()
             .map(|(index, phrase)| duck_think(index, phrase))
             .collect(),
+        // Placeholder attention frames without a bubble: the app swaps in the
+        // bubble frames for the pending reminder text at runtime.
+        BehaviorState::DuckReminder => (0..4)
+            .map(|index| reminder_frame(64, index, None))
+            .collect(),
         _ => Vec::new(),
     }
 }
@@ -447,6 +452,53 @@ fn duck_think(index: usize, phrase: &str) -> Sprite {
     finish_with_bubble(canvas, phrase)
 }
 
+/// Duck health reminder frames: an attention animation under an unmirrored
+/// bubble wide enough for `text` (the frame grows sideways, never clipping
+/// the text; the duck stays on its base box anchor at the bottom).
+pub(super) fn reminder_frames(text: &str) -> Vec<Sprite> {
+    let width = 64u32.max(text::bubble_width(text) as u32 + 8);
+    (0..4)
+        .map(|index| reminder_frame(width, index, Some(text)))
+        .collect()
+}
+
+pub(super) fn reminder_frame(width: u32, index: usize, text: Option<&str>) -> Sprite {
+    let mut canvas = Canvas::new(width, 80);
+    let mut pose = DuckPose::new(32, 79);
+    pose.eye = Eye::Wide;
+    match index % 4 {
+        0 => {}
+        1 => {
+            pose.lift = 2;
+            pose.wing_lift = -4;
+            pose.wing_dx = 1;
+            pose.beak_open = 1;
+        }
+        2 => {
+            pose.lift = 3;
+            pose.wing_lift = -6;
+            pose.wing_dx = 2;
+            pose.beak_open = 3;
+        }
+        _ => {
+            pose.lift = 1;
+            pose.wing_lift = -2;
+            pose.head_dx = 1;
+        }
+    }
+    draw_duck(&mut canvas, &pose);
+    match text {
+        Some(text) => {
+            let height = canvas.height;
+            let mut bubble = Canvas::new(width, height);
+            let x0 = (width as i32 - text::bubble_width(text)) / 2;
+            text::draw_bubble(&mut bubble, x0, 8, text);
+            finish_layered(canvas, Some(bubble), None, |_| {})
+        }
+        None => finish(canvas),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -636,6 +688,92 @@ mod tests {
                 "DuckThink frame {index} must show {:?}",
                 THINK_PHRASES[index]
             );
+        }
+    }
+
+    #[test]
+    fn reminder_frames_fit_every_text_with_glyphs_and_animate_attention() {
+        use crate::reminder::{bubble_text, ReminderKind};
+        let mut texts: Vec<String> = ReminderKind::ALL
+            .iter()
+            .map(|kind| kind.text().to_string())
+            .collect();
+        for mask in 1u8..16 {
+            let pending: Vec<ReminderKind> = ReminderKind::ALL
+                .iter()
+                .copied()
+                .enumerate()
+                .filter(|(index, _)| mask & (1 << index) != 0)
+                .map(|(_, kind)| kind)
+                .collect();
+            texts.push(bubble_text(&pending).expect("merged bubble text"));
+        }
+        assert!(texts.iter().any(|text| text == "AGUA + VISTA"));
+        for text in &texts {
+            assert!(
+                text.chars().all(text::supports),
+                "missing glyph in reminder text {text:?}"
+            );
+            assert!(
+                text.chars().all(|ch| !ch.is_lowercase()),
+                "reminder text {text:?} must be uppercase"
+            );
+            let frames = reminder_frames(text);
+            assert_eq!(frames.len(), 4, "{text:?} needs 4 attention frames");
+            for (index, frame) in frames.iter().enumerate() {
+                assert_eq!(frame.height(), 80, "{text:?} frame {index}");
+                assert!(frame.has_overlay(), "{text:?} bubble overlay");
+                let bubble_w = text::bubble_width(text) as u32;
+                assert!(
+                    bubble_w + 2 <= frame.width(),
+                    "{text:?} bubble {bubble_w} must fit frame width {}",
+                    frame.width()
+                );
+                let (min_x, min_y, max_x, max_y) = overlay_box(frame);
+                assert!(
+                    min_x > 0
+                        && min_y > 0
+                        && max_x + 1 < frame.width()
+                        && max_y + 1 < frame.height(),
+                    "{text:?} frame {index} bubble must fit inside the frame with a margin"
+                );
+                assert_eq!(
+                    max_x - min_x + 1,
+                    bubble_w + 2,
+                    "{text:?} frame {index} shows the whole text"
+                );
+                assert!(
+                    (0..frame.width()).any(|x| frame.pixel(x, 79).a == 255),
+                    "{text:?} frame {index} must stay anchored on the floor"
+                );
+                // The bubble content is never mirrored when the duck faces left.
+                let flipped = frame.flip_horizontal();
+                let flipped_overlay = flipped.overlay.as_ref().expect("flipped overlay");
+                let target_min_x = frame.width() - 1 - max_x;
+                for y in min_y..=max_y {
+                    for x in min_x..=max_x {
+                        let pixel =
+                            frame.overlay.as_ref().unwrap()[(y * frame.width() + x) as usize];
+                        if pixel.a == 0 {
+                            continue;
+                        }
+                        let target_x = target_min_x + (x - min_x);
+                        assert_eq!(
+                            flipped_overlay[(y * frame.width() + target_x) as usize],
+                            pixel,
+                            "{text:?} frame {index} bubble pixel ({x},{y}) must not mirror"
+                        );
+                    }
+                }
+            }
+            for first in 0..frames.len() {
+                for second in (first + 1)..frames.len() {
+                    assert_ne!(
+                        frames[first], frames[second],
+                        "{text:?} attention frames {first}/{second} must differ"
+                    );
+                }
+            }
         }
     }
 

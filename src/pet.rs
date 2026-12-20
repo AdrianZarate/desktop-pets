@@ -346,15 +346,17 @@ impl Pet {
     /// Drops a dragged pet. Most species clamp to the nearest monitor span and
     /// enter Falling; the duck stays exactly where it was dropped (clamped to a
     /// monitor work area) or squashes in place when it was a click without drag.
-    pub fn release_drag(&mut self, monitors: &[MonitorInfo], pet_w: i32, pet_h: i32) {
+    /// Returns `true` when the release was a duck click (no drag), so the app
+    /// can acknowledge a pending health reminder on that click.
+    pub fn release_drag(&mut self, monitors: &[MonitorInfo], pet_w: i32, pet_h: i32) -> bool {
         if self.behavior.state() != BehaviorState::Dragged {
-            return;
+            return false;
         }
         if self.species == Species::Duck {
             self.vy = 0;
             if !self.drag_moved {
                 self.behavior.enter_squash();
-                return;
+                return true;
             }
             if let Some((x, y)) =
                 monitors::clamp_to_work_area(monitors, self.x, self.y, pet_w, pet_h)
@@ -363,13 +365,36 @@ impl Pet {
                 self.y = y;
             }
             self.behavior.land();
-            return;
+            return false;
         }
         if let Some((clamped_x, _floor)) = resolve_floor(monitors, self.x, pet_w) {
             self.x = clamped_x;
         }
         self.vy = 0;
         self.behavior.enter_falling();
+        false
+    }
+
+    /// Marks whether this duck is showing a pending health reminder: while it
+    /// is, the duck holds its attention animation and ordinary gestures and
+    /// phrases stay suppressed until the user acknowledges the reminder.
+    pub fn set_reminder_pending(&mut self, pending: bool) {
+        if self.species != Species::Duck {
+            return;
+        }
+        if pending {
+            // Dragging and the acknowledgement squash keep playing; the
+            // reminder comes back as soon as they finish.
+            if !matches!(
+                self.behavior.state(),
+                BehaviorState::Dragged | BehaviorState::Squash | BehaviorState::DuckReminder
+            ) {
+                self.behavior.enter_reminder();
+                self.state_ticks = 0;
+            }
+        } else {
+            self.behavior.leave_reminder();
+        }
     }
 
     /// Reconciles this pet after the monitor/work-area layout changed.
@@ -433,6 +458,12 @@ impl Pet {
         }
 
         if self.species == Species::Duck {
+            if self.behavior.state() == BehaviorState::DuckReminder {
+                // Pending health reminder: hold the attention animation and
+                // suppress ordinary gestures and phrases until acknowledged.
+                self.state_ticks = self.state_ticks.wrapping_add(1);
+                return;
+            }
             let previous_state = self.behavior.state();
             if let Some(next_state) = self.behavior.tick() {
                 if next_state == BehaviorState::DuckThink {
@@ -655,6 +686,7 @@ pub fn animation_frame(state: BehaviorState, tick: u32, frame_count: usize) -> u
         | BehaviorState::Preen
         | BehaviorState::Quack
         | BehaviorState::DuckThink
+        | BehaviorState::DuckReminder
         | BehaviorState::Squash => ((tick / ANIMATION_INTERVAL_TICKS) as usize) % frame_count,
     }
 }
@@ -1851,6 +1883,97 @@ mod tests {
             }
         }
         assert!(returned_to_idle, "squash animation must return to Idle");
+    }
+
+    #[test]
+    fn duck_pending_reminder_holds_attention_and_blocks_gestures_and_phrases() {
+        let monitors = [monitor(0, 1920, 1040)];
+        let mut pet = Pet::new(500, 500, Species::Duck, 42, false);
+        pet.set_reminder_pending(true);
+        for step in 0..6000 {
+            pet.advance(&monitors, 128, 128);
+            assert_eq!(
+                pet.state(),
+                BehaviorState::DuckReminder,
+                "step {step}: a pending reminder suppresses ordinary gestures"
+            );
+            pet.update_frame(4);
+            assert!(pet.frame < 4);
+        }
+        // Acknowledged: ordinary gestures come back.
+        pet.set_reminder_pending(false);
+        let mut saw_ordinary_gesture = false;
+        for _ in 0..4000 {
+            pet.advance(&monitors, 128, 128);
+            assert_ne!(pet.state(), BehaviorState::DuckReminder);
+            if matches!(
+                pet.state(),
+                BehaviorState::HeadTilt
+                    | BehaviorState::Nod
+                    | BehaviorState::Preen
+                    | BehaviorState::Quack
+                    | BehaviorState::DuckThink
+            ) {
+                saw_ordinary_gesture = true;
+                break;
+            }
+        }
+        assert!(
+            saw_ordinary_gesture,
+            "the duck must resume its ordinary gestures after the reminder is acknowledged"
+        );
+    }
+
+    #[test]
+    fn duck_pending_reminder_still_drags_and_returns_to_the_reminder_after_drop() {
+        let monitors = [monitor(0, 1920, 1040)];
+        let mut pet = Pet::new(500, 500, Species::Duck, 42, false);
+        pet.set_reminder_pending(true);
+        pet.advance(&monitors, 128, 128);
+        assert_eq!(pet.state(), BehaviorState::DuckReminder);
+        pet.begin_drag(500, 500);
+        assert_eq!(pet.state(), BehaviorState::Dragged, "dragging still works");
+        pet.drag_to(640, 360);
+        let clicked = pet.release_drag(&monitors, 128, 128);
+        assert!(!clicked, "a drag is not a click");
+        assert_eq!((pet.x, pet.y), (640, 360), "duck stays where dropped");
+        pet.set_reminder_pending(true);
+        pet.advance(&monitors, 128, 128);
+        assert_eq!(
+            pet.state(),
+            BehaviorState::DuckReminder,
+            "the reminder comes back after the drag"
+        );
+    }
+
+    #[test]
+    fn duck_click_while_a_reminder_is_pending_reports_the_click_and_squashes() {
+        let monitors = [monitor(0, 1920, 1040)];
+        let mut pet = Pet::new(500, 500, Species::Duck, 42, false);
+        pet.set_reminder_pending(true);
+        pet.advance(&monitors, 128, 128);
+        pet.begin_drag(510, 510);
+        let clicked = pet.release_drag(&monitors, 128, 128);
+        assert!(clicked, "a click without drag acknowledges the reminder");
+        assert_eq!(
+            pet.state(),
+            BehaviorState::Squash,
+            "a squash with ¡Cuac! plays as the acknowledgement confirmation"
+        );
+        pet.set_reminder_pending(false);
+        let mut returned_to_idle = false;
+        for _ in 0..600 {
+            pet.advance(&monitors, 128, 128);
+            assert_ne!(pet.state(), BehaviorState::DuckReminder);
+            if pet.state() == BehaviorState::Idle {
+                returned_to_idle = true;
+                break;
+            }
+        }
+        assert!(
+            returned_to_idle,
+            "the acknowledgement squash returns to Idle"
+        );
     }
 
     #[test]

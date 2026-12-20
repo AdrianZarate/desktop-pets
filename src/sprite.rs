@@ -785,6 +785,12 @@ pub fn frames_for(species: Species, state: BehaviorState) -> Vec<Sprite> {
     }
 }
 
+/// Frames for the duck's pending health reminder: an attention animation
+/// under an unmirrored bubble sized so `text` fits inside the frame.
+pub fn duck_reminder_frames(text: &str) -> Vec<Sprite> {
+    duck::reminder_frames(text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -905,6 +911,7 @@ mod tests {
             BehaviorState::Preen,
             BehaviorState::Quack,
             BehaviorState::DuckThink,
+            BehaviorState::DuckReminder,
         ] {
             assert!(Species::Duck.states().contains(&state), "{state:?}");
         }
@@ -916,7 +923,7 @@ mod tests {
         ] {
             assert!(!Species::Duck.states().contains(&state), "{state:?}");
         }
-        assert_eq!(Species::Duck.states().len(), 8);
+        assert_eq!(Species::Duck.states().len(), 9);
     }
 
     #[test]

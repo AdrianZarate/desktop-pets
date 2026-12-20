@@ -9,6 +9,7 @@ mod install;
 mod ipc;
 mod monitors;
 mod pet;
+mod reminder;
 mod selector;
 mod sprite;
 mod tray;
@@ -41,6 +42,12 @@ struct PetImages {
     width: u32,
     height: u32,
     species: Species,
+    /// Cache key of the reminder bubble text baked into the duck's
+    /// DuckReminder frames (`None` while no reminder text is set).
+    reminder_text: Option<String>,
+    /// Bumped whenever the reminder frames are rebuilt, so the same frame
+    /// index with new bubble text still repaints the window.
+    revision: u32,
 }
 
 impl PetImages {
@@ -66,7 +73,34 @@ impl PetImages {
             width: base_width * scale,
             height: base_height * scale,
             species,
+            reminder_text: None,
+            revision: 0,
         }
+    }
+
+    /// Rebuilds the duck's DuckReminder frames with the bubble text of the
+    /// pending health reminder (or the bubble-less placeholder frames).
+    fn set_reminder_text(&mut self, text: Option<&str>) {
+        if self.species != Species::Duck || self.reminder_text.as_deref() == text {
+            return;
+        }
+        self.reminder_text = text.map(str::to_string);
+        let frames = match text {
+            Some(text) => sprite::duck_reminder_frames(text),
+            None => sprite::frames_for(Species::Duck, BehaviorState::DuckReminder),
+        };
+        let scale = self.species.scale();
+        let flipped: Vec<sprite::Sprite> =
+            frames.iter().map(sprite::Sprite::flip_horizontal).collect();
+        self.right[BehaviorState::DuckReminder.index()] = frames
+            .iter()
+            .map(|frame| frame.render_premultiplied_bgra(scale))
+            .collect();
+        self.left[BehaviorState::DuckReminder.index()] = flipped
+            .iter()
+            .map(|frame| frame.render_premultiplied_bgra(scale))
+            .collect();
+        self.revision = self.revision.wrapping_add(1);
     }
 
     fn frame_count(&self, state: BehaviorState) -> usize {
@@ -273,6 +307,7 @@ fn run(
 
     let saved_selection = config::load_selection();
     let show_selector_on_start = allow_selector && count.is_none() && pets.is_none();
+    let persist_duck_moves = selection_comes_from_saved(count, pets.as_deref());
     let initial_species = match (count, pets) {
         (_, Some(pets)) => pets,
         (Some(count), None) => (0..count).map(|_| random_species(&mut rng)).collect(),
@@ -338,6 +373,8 @@ fn run(
     let mut monitor_recheck_ticks: u32 = 0;
     let mut topmost_ticks_since: u32 = 0;
     let mut update_state = MainUpdateState::default();
+    let reminders_start = SystemTime::now();
+    let mut reminders = reminder::Reminders::new();
     window::run_message_loop(|| {
         let refresh_requested = tray::take_monitor_refresh_request();
         monitor_recheck_ticks = monitor_recheck_ticks.saturating_add(1);
@@ -428,6 +465,7 @@ fn run(
             }
         }
         let mut raised_this_tick = false;
+        let mut duck_ack_click: Option<usize> = None;
         for event in window::take_input_events() {
             match event {
                 window::PetInputEvent::Start {
@@ -462,32 +500,61 @@ fn run(
                     cursor_y,
                 } => {
                     let mut duck_released = false;
-                    if let Some(instance) = pets.iter_mut().find(|i| i.window.id() == hwnd) {
+                    if let Some(index) = pets.iter().position(|i| i.window.id() == hwnd) {
+                        let instance = &mut pets[index];
                         instance.pet.drag_to(cursor_x, cursor_y);
                         let pet_width = instance.images.width as i32;
                         let pet_height = instance.images.height as i32;
-                        instance.pet.release_drag(&available, pet_width, pet_height);
+                        let clicked = instance.pet.release_drag(&available, pet_width, pet_height);
                         duck_released = instance.pet.species == Species::Duck;
+                        if clicked {
+                            duck_ack_click = Some(index);
+                        }
                     }
                     if duck_released {
-                        persist_duck_positions(&pets);
+                        persist_duck_positions(duck_positions_of(&pets), persist_duck_moves);
                     }
                 }
                 window::PetInputEvent::Cancel { hwnd } => {
                     let mut duck_released = false;
-                    if let Some(instance) = pets.iter_mut().find(|i| i.window.id() == hwnd) {
+                    if let Some(index) = pets.iter().position(|i| i.window.id() == hwnd) {
+                        let instance = &mut pets[index];
                         let pet_width = instance.images.width as i32;
                         let pet_height = instance.images.height as i32;
-                        instance.pet.release_drag(&available, pet_width, pet_height);
+                        let clicked = instance.pet.release_drag(&available, pet_width, pet_height);
                         duck_released = instance.pet.species == Species::Duck;
+                        if clicked {
+                            duck_ack_click = Some(index);
+                        }
                     }
                     if duck_released {
-                        persist_duck_positions(&pets);
+                        persist_duck_positions(duck_positions_of(&pets), persist_duck_moves);
                     }
                 }
             }
         }
-        for instance in pets.iter_mut() {
+        // Duck health reminders follow wall-clock time, always on, and only
+        // while at least one duck is on screen (the first duck shows them).
+        let now = elapsed_since(reminders_start);
+        let display_duck = reminder_display_duck(pets.iter().map(|i| &i.pet.species));
+        let mut pending = reminders.sync(now, display_duck.is_some());
+        if !pending.is_empty() && duck_ack_click.is_some() && duck_ack_click == display_duck {
+            reminders.acknowledge(now);
+            pending = reminders.pending(now);
+        }
+        let reminder_text = reminder::bubble_text(&pending);
+        for (index, instance) in pets.iter_mut().enumerate() {
+            if instance.pet.species == Species::Duck {
+                let shows = Some(index) == display_duck;
+                instance.images.set_reminder_text(if shows {
+                    reminder_text.as_deref()
+                } else {
+                    None
+                });
+                instance
+                    .pet
+                    .set_reminder_pending(shows && reminder_text.is_some());
+            }
             let was_falling = instance.pet.state() == BehaviorState::Falling;
             let pet_width = instance.images.width as i32;
             let pet_height = instance.images.height as i32;
@@ -509,7 +576,8 @@ fn run(
                 raw_x,
                 image.width as i32,
             );
-            let key = LayeredFrame::new(x, y, state, facing_left, frame, image);
+            let key = LayeredFrame::new(x, y, state, facing_left, frame, image)
+                .with_revision(instance.images.revision);
             if key.needs_update(&instance.rendered) {
                 instance.window.update(key, image)?;
                 instance.rendered = key;
@@ -592,12 +660,38 @@ fn duck_positions_of(pets: &[PetInstance]) -> Vec<config::DuckPosition> {
         .collect()
 }
 
-fn persist_duck_positions(pets: &[PetInstance]) {
+fn persist_duck_positions(positions: Vec<config::DuckPosition>, from_saved_selection: bool) {
+    if !from_saved_selection {
+        return;
+    }
     let mut selection = config::load_selection();
-    selection.duck_positions = duck_positions_of(pets);
+    selection.duck_positions = positions;
     if let Err(error) = config::save_selection(&selection) {
         report_error(&format!("No se pudo guardar la posición del pato: {error}"));
     }
+}
+
+/// Index of the duck that shows the health reminder bubble: only the first
+/// duck on screen shows them, even when several ducks are running.
+fn reminder_display_duck<'a>(species: impl IntoIterator<Item = &'a Species>) -> Option<usize> {
+    species
+        .into_iter()
+        .position(|species| *species == Species::Duck)
+}
+
+/// Whether the running pets come from the saved selection (no explicit
+/// `--count`/`--pets` CLI arguments). An ad-hoc CLI run must never overwrite
+/// the user's saved duck positions.
+fn selection_comes_from_saved(count: Option<usize>, pets: Option<&[Species]>) -> bool {
+    count.is_none() && pets.is_none()
+}
+
+/// Wall-clock time elapsed since `start`; a clock that jumped backwards reads
+/// as zero (the reminder schedule clamps it so nothing ever rewinds).
+fn elapsed_since(start: SystemTime) -> Duration {
+    SystemTime::now()
+        .duration_since(start)
+        .unwrap_or(Duration::ZERO)
 }
 
 fn spawn_pet(
@@ -927,6 +1021,154 @@ fn selector_request_action(selector_running: bool) -> SelectorRequestAction {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ffi::OsString;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Mutex;
+
+    static CONFIG_ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    struct EnvGuard {
+        key: &'static str,
+        old: Option<OsString>,
+    }
+
+    impl EnvGuard {
+        fn set(key: &'static str, value: &std::ffi::OsStr) -> Self {
+            let old = std::env::var_os(key);
+            std::env::set_var(key, value);
+            Self { key, old }
+        }
+    }
+
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            match &self.old {
+                Some(value) => std::env::set_var(self.key, value),
+                None => std::env::remove_var(self.key),
+            }
+        }
+    }
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!(
+                "mascota-virtual-{label}-{}-{nanos}-{seq}",
+                std::process::id()
+            ));
+            fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn only_the_first_duck_on_screen_shows_health_reminders() {
+        assert_eq!(
+            reminder_display_duck(&[Species::Cat, Species::Duck, Species::Duck]),
+            Some(1)
+        );
+        assert_eq!(
+            reminder_display_duck(&[Species::Duck, Species::Cat]),
+            Some(0)
+        );
+        assert_eq!(reminder_display_duck(&[Species::Cat, Species::Dog]), None);
+        assert_eq!(reminder_display_duck(&[]), None);
+    }
+
+    #[test]
+    fn cli_runs_never_overwrite_the_saved_duck_positions() {
+        let _lock = CONFIG_ENV_LOCK.lock().unwrap();
+        let temp = TempDir::new("duckpersist");
+        let _guard = EnvGuard::set(config::CONFIG_DIR_ENV, temp.path().as_os_str());
+        let seeded = config::Selection {
+            pato: 1,
+            duck_positions: vec![config::DuckPosition { x: 10, y: 20 }],
+            ..Default::default()
+        };
+        config::save_selection(&seeded).unwrap();
+
+        assert!(selection_comes_from_saved(None, None));
+        assert!(!selection_comes_from_saved(Some(2), None));
+        assert!(!selection_comes_from_saved(None, Some(&[Species::Duck])));
+
+        // An explicit `--count`/`--pets` run that drops a duck must leave the
+        // user's saved duck positions untouched.
+        let cli_spot = vec![config::DuckPosition { x: 999, y: 888 }];
+        persist_duck_positions(cli_spot, selection_comes_from_saved(Some(2), None));
+        persist_duck_positions(
+            vec![config::DuckPosition { x: 777, y: 666 }],
+            selection_comes_from_saved(None, Some(&[Species::Duck])),
+        );
+        assert_eq!(
+            config::load_selection().duck_positions,
+            vec![config::DuckPosition { x: 10, y: 20 }],
+            "an ad-hoc CLI run must not overwrite the saved duck positions"
+        );
+
+        // A run restored from the saved selection does persist where the duck
+        // was dropped.
+        persist_duck_positions(
+            vec![config::DuckPosition { x: 999, y: 888 }],
+            selection_comes_from_saved(None, None),
+        );
+        assert_eq!(
+            config::load_selection().duck_positions,
+            vec![config::DuckPosition { x: 999, y: 888 }]
+        );
+    }
+
+    #[test]
+    fn reminder_images_swap_bubble_text_and_force_a_window_repaint() {
+        let mut images = PetImages::build(Species::Duck);
+        assert_eq!(images.frame_count(BehaviorState::DuckReminder), 4);
+        images.set_reminder_text(Some("ESTIRATE"));
+        let estirate = images.image(BehaviorState::DuckReminder, false, 0).width;
+        let estirate_revision = images.revision;
+        images.set_reminder_text(Some("TOMATE UN AGUA"));
+        assert_ne!(
+            images.revision, estirate_revision,
+            "new text rebuilds frames"
+        );
+        let water = images.image(BehaviorState::DuckReminder, false, 0).width;
+        assert!(
+            water > estirate,
+            "a longer reminder text needs a wider bubble frame: {water} vs {estirate}"
+        );
+        let image = images.image(BehaviorState::DuckReminder, false, 0);
+        let fresh = LayeredFrame::new(0, 0, BehaviorState::DuckReminder, false, 0, image)
+            .with_revision(images.revision);
+        let stale = LayeredFrame::new(0, 0, BehaviorState::DuckReminder, false, 0, image)
+            .with_revision(estirate_revision);
+        assert!(
+            fresh.needs_update(&stale),
+            "the same frame index with new bubble text must repaint"
+        );
+        assert!(!fresh.needs_update(&fresh));
+        let revision = images.revision;
+        images.set_reminder_text(Some("TOMATE UN AGUA"));
+        assert_eq!(images.revision, revision, "unchanged text does not rebuild");
+        images.set_reminder_text(None);
+        assert_eq!(images.frame_count(BehaviorState::DuckReminder), 4);
+    }
 
     #[test]
     fn autostart_second_instance_exits_without_asking_for_selector() {
@@ -1060,6 +1302,7 @@ mod tests {
             BehaviorState::Preen,
             BehaviorState::Quack,
             BehaviorState::DuckThink,
+            BehaviorState::DuckReminder,
         ] {
             assert!(
                 duck.frame_count(state) >= 2,

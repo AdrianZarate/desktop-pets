@@ -78,11 +78,14 @@ pub enum BehaviorState {
     DuckThink,
     /// Duck: squashed reaction when clicked without dragging.
     Squash,
+    /// Duck: pending health reminder bubble that stays until the user clicks
+    /// the duck (never picked by the gesture timer).
+    DuckReminder,
 }
 
 impl BehaviorState {
     /// Every state defined by the app (superset of any single species set).
-    pub const ALL: [BehaviorState; 37] = [
+    pub const ALL: [BehaviorState; 38] = [
         BehaviorState::Idle,
         BehaviorState::Walk,
         BehaviorState::Sit,
@@ -120,6 +123,7 @@ impl BehaviorState {
         BehaviorState::Quack,
         BehaviorState::DuckThink,
         BehaviorState::Squash,
+        BehaviorState::DuckReminder,
     ];
 
     /// The cat is the only animal that still sleeps.
@@ -250,7 +254,9 @@ impl BehaviorState {
 
     /// Duck never walks, sits, sleeps or falls: it only stays in place with
     /// its own in-place animations, plus input-driven dragging and clicking.
-    pub const DUCK_STATES: [BehaviorState; 8] = [
+    /// DuckReminder is forced by the wall-clock health reminders, not by the
+    /// gesture timer.
+    pub const DUCK_STATES: [BehaviorState; 9] = [
         BehaviorState::Idle,
         BehaviorState::Dragged,
         BehaviorState::Squash,
@@ -259,6 +265,7 @@ impl BehaviorState {
         BehaviorState::Preen,
         BehaviorState::Quack,
         BehaviorState::DuckThink,
+        BehaviorState::DuckReminder,
     ];
 
     pub fn index(self) -> usize {
@@ -300,6 +307,7 @@ impl BehaviorState {
             BehaviorState::Quack => 34,
             BehaviorState::DuckThink => 35,
             BehaviorState::Squash => 36,
+            BehaviorState::DuckReminder => 37,
         }
     }
 
@@ -350,6 +358,8 @@ impl BehaviorState {
             | BehaviorState::Quack
             | BehaviorState::DuckThink => (2 * tps, 4 * tps),
             BehaviorState::Squash => (24, 24),
+            // Pending health reminder: holds until the user acknowledges it.
+            BehaviorState::DuckReminder => (0, 0),
         }
     }
 }
@@ -464,6 +474,25 @@ impl Behavior {
         self.in_gesture = false;
     }
 
+    /// Holds the duck in the pending health reminder attention animation. The
+    /// behavior countdown (gestures and phrases) pauses until acknowledged.
+    pub fn enter_reminder(&mut self) {
+        self.state = BehaviorState::DuckReminder;
+        self.in_gesture = false;
+        self.ticks_left = 0;
+    }
+
+    /// Leaves the reminder attention animation and restarts the ordinary idle
+    /// loop without touching the gesture timer.
+    pub fn leave_reminder(&mut self) {
+        if self.state != BehaviorState::DuckReminder {
+            return;
+        }
+        self.state = BehaviorState::Idle;
+        self.ticks_left = pick_duration(self.species, BehaviorState::Idle, &mut self.rng);
+        self.in_gesture = false;
+    }
+
     /// Forces a state change with a fresh duration, used by direction-driven
     /// rules (Leclerc switches between Walk and Drive).
     pub fn force_state(&mut self, next: BehaviorState) {
@@ -478,8 +507,12 @@ impl Behavior {
     }
 
     pub fn tick(&mut self) -> Option<BehaviorState> {
-        // Dragged and Falling are driven by mouse/gravity input, not by time.
-        if matches!(self.state, BehaviorState::Dragged | BehaviorState::Falling) {
+        // Dragged, Falling and the reminder bubble are driven by mouse input
+        // or the wall-clock reminder schedule, not by time.
+        if matches!(
+            self.state,
+            BehaviorState::Dragged | BehaviorState::Falling | BehaviorState::DuckReminder
+        ) {
             return None;
         }
 

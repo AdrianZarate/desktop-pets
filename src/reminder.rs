@@ -1,0 +1,380 @@
+//! Duck health reminders: wall-clock schedule and merged bubble texts.
+//!
+//! The duck is always on: water every hour, stretch every two hours, eyes
+//! every 20 minutes (20-20-20 rule) and posture every 30 minutes. The timers
+//! are measured in wall-clock time (an elapsed `Duration` supplied by the
+//! caller), not in simulation ticks, so a stalled loop or a sleeping PC does
+//! not stretch them. Pending is purely derived from each reminder's anchor
+//! (app start or its last acknowledgement) and its interval, so no extra
+//! state can go stale.
+
+use std::time::Duration;
+
+pub const WATER_INTERVAL: Duration = Duration::from_secs(60 * 60);
+pub const STRETCH_INTERVAL: Duration = Duration::from_secs(2 * 60 * 60);
+pub const EYES_INTERVAL: Duration = Duration::from_secs(20 * 60);
+pub const POSTURE_INTERVAL: Duration = Duration::from_secs(30 * 60);
+/// A gap between two observations longer than this means the loop was
+/// stalled or the PC slept: reminders already due stay pending (shown merged
+/// in one bubble), the ones still in progress restart their countdown from
+/// that moment so they do not fire minutes after coming back.
+pub const RESUME_GAP: Duration = Duration::from_secs(90);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReminderKind {
+    Water,
+    Stretch,
+    Eyes,
+    Posture,
+}
+
+impl ReminderKind {
+    /// All reminders, in the order their labels appear in a merged bubble.
+    pub const ALL: [ReminderKind; 4] = [
+        ReminderKind::Water,
+        ReminderKind::Stretch,
+        ReminderKind::Eyes,
+        ReminderKind::Posture,
+    ];
+
+    pub fn index(self) -> usize {
+        match self {
+            ReminderKind::Water => 0,
+            ReminderKind::Stretch => 1,
+            ReminderKind::Eyes => 2,
+            ReminderKind::Posture => 3,
+        }
+    }
+
+    pub fn interval(self) -> Duration {
+        match self {
+            ReminderKind::Water => WATER_INTERVAL,
+            ReminderKind::Stretch => STRETCH_INTERVAL,
+            ReminderKind::Eyes => EYES_INTERVAL,
+            ReminderKind::Posture => POSTURE_INTERVAL,
+        }
+    }
+
+    /// Full bubble text shown when this is the only pending reminder.
+    pub fn text(self) -> &'static str {
+        match self {
+            ReminderKind::Water => "TOMATE UN AGUA",
+            ReminderKind::Stretch => "ESTIRATE",
+            ReminderKind::Eyes => "MIRÁ LEJOS 20 S",
+            ReminderKind::Posture => "SENTATE BIEN",
+        }
+    }
+
+    /// Short label used when several reminders merge into one bubble.
+    pub fn label(self) -> &'static str {
+        match self {
+            ReminderKind::Water => "AGUA",
+            ReminderKind::Stretch => "ESTIRATE",
+            ReminderKind::Eyes => "VISTA",
+            ReminderKind::Posture => "POSTURA",
+        }
+    }
+}
+
+/// Bubble text for the pending reminders: `None` when nothing is pending, the
+/// full phrase for a single reminder, or the short labels joined with " + "
+/// when coincident reminders merge into one bubble (e.g. "AGUA + VISTA").
+pub fn bubble_text(pending: &[ReminderKind]) -> Option<String> {
+    match pending {
+        [] => None,
+        [only] => Some(only.text().to_string()),
+        many => Some(
+            many.iter()
+                .map(|kind| kind.label())
+                .collect::<Vec<_>>()
+                .join(" + "),
+        ),
+    }
+}
+
+/// Wall-clock schedule of the duck health reminders.
+#[derive(Clone, Debug)]
+pub struct Reminders {
+    /// Time-since-start each reminder's interval counts from: app start or
+    /// the moment it was last acknowledged.
+    anchors: [Duration; 4],
+    /// Last observed wall-clock time, clamped so a backward clock jump never
+    /// rewinds the schedule.
+    last_seen: Duration,
+}
+
+impl Default for Reminders {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Reminders {
+    pub fn new() -> Self {
+        Self {
+            anchors: [Duration::ZERO; 4],
+            last_seen: Duration::ZERO,
+        }
+    }
+
+    /// Advances the schedule to `now` and returns the pending reminders in
+    /// bubble order. Without a duck on screen nothing is pending and every
+    /// cycle restarts from `now`, so a duck added later starts fresh.
+    pub fn sync(&mut self, now: Duration, has_duck: bool) -> Vec<ReminderKind> {
+        let now = self.last_seen.max(now);
+        if !has_duck {
+            self.anchors = [now; 4];
+            self.last_seen = now;
+            return Vec::new();
+        }
+        if now.saturating_sub(self.last_seen) > RESUME_GAP {
+            // Stalled loop or sleep/resume: reminders already due stay
+            // pending; the ones still in progress start their countdown
+            // fresh so they do not fire minutes after coming back.
+            for (index, kind) in ReminderKind::ALL.iter().enumerate() {
+                let due = now.saturating_sub(self.anchors[index]) >= kind.interval();
+                if !due {
+                    self.anchors[index] = now;
+                }
+            }
+        }
+        self.last_seen = now;
+        self.pending(now)
+    }
+
+    /// Reminders due at `now`, in bubble order.
+    pub fn pending(&self, now: Duration) -> Vec<ReminderKind> {
+        let now = self.last_seen.max(now);
+        ReminderKind::ALL
+            .iter()
+            .copied()
+            .filter(|kind| now.saturating_sub(self.anchors[kind.index()]) >= kind.interval())
+            .collect()
+    }
+
+    /// Acknowledges the reminders pending at `now`, restarting only those
+    /// cycles; reminders still in progress keep their anchor.
+    pub fn acknowledge(&mut self, now: Duration) {
+        let now = self.last_seen.max(now);
+        for (index, kind) in ReminderKind::ALL.iter().enumerate() {
+            if now.saturating_sub(self.anchors[index]) >= kind.interval() {
+                self.anchors[index] = now;
+            }
+        }
+        self.last_seen = now;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn t(minutes: u64) -> Duration {
+        Duration::from_secs(minutes * 60)
+    }
+
+    /// Drives the schedule in 30 s steps, like the frame loop does, so the
+    /// resume-gap rule never triggers unexpectedly.
+    fn drive(
+        reminders: &mut Reminders,
+        from: Duration,
+        to: Duration,
+        has_duck: bool,
+    ) -> Vec<ReminderKind> {
+        let step = Duration::from_secs(30);
+        let mut now = from;
+        let mut pending = reminders.pending(now);
+        while now < to {
+            now = (now + step).min(to);
+            pending = reminders.sync(now, has_duck);
+        }
+        pending
+    }
+
+    #[test]
+    fn due_times_per_reminder_match_the_configured_intervals() {
+        use ReminderKind::*;
+        assert_eq!(WATER_INTERVAL, Duration::from_secs(60 * 60));
+        assert_eq!(STRETCH_INTERVAL, Duration::from_secs(2 * 60 * 60));
+        assert_eq!(EYES_INTERVAL, Duration::from_secs(20 * 60));
+        assert_eq!(POSTURE_INTERVAL, Duration::from_secs(30 * 60));
+        assert_eq!(Water.interval(), WATER_INTERVAL);
+        assert_eq!(Stretch.interval(), STRETCH_INTERVAL);
+        assert_eq!(Eyes.interval(), EYES_INTERVAL);
+        assert_eq!(Posture.interval(), POSTURE_INTERVAL);
+
+        let fresh = || {
+            let mut reminders = Reminders::new();
+            assert!(reminders.sync(Duration::ZERO, true).is_empty());
+            reminders
+        };
+        let mut r = fresh();
+        assert!(drive(&mut r, Duration::ZERO, t(20) - Duration::from_secs(1), true).is_empty());
+        let mut r = fresh();
+        assert_eq!(drive(&mut r, Duration::ZERO, t(20), true), vec![Eyes]);
+        let mut r = fresh();
+        assert_eq!(
+            drive(&mut r, Duration::ZERO, t(30), true),
+            vec![Eyes, Posture]
+        );
+        let mut r = fresh();
+        assert_eq!(
+            drive(&mut r, Duration::ZERO, t(60), true),
+            vec![Water, Eyes, Posture]
+        );
+        let mut r = fresh();
+        assert_eq!(
+            drive(&mut r, Duration::ZERO, t(120), true),
+            vec![Water, Stretch, Eyes, Posture]
+        );
+    }
+
+    #[test]
+    fn bubble_text_merges_coincident_reminders_with_short_labels() {
+        use ReminderKind::*;
+        assert_eq!(Water.text(), "TOMATE UN AGUA");
+        assert_eq!(Stretch.text(), "ESTIRATE");
+        assert_eq!(Eyes.text(), "MIRÁ LEJOS 20 S");
+        assert_eq!(Posture.text(), "SENTATE BIEN");
+        assert_eq!(bubble_text(&[]), None);
+        assert_eq!(bubble_text(&[Water]).as_deref(), Some("TOMATE UN AGUA"));
+        assert_eq!(bubble_text(&[Stretch]).as_deref(), Some("ESTIRATE"));
+        assert_eq!(bubble_text(&[Eyes]).as_deref(), Some("MIRÁ LEJOS 20 S"));
+        assert_eq!(bubble_text(&[Posture]).as_deref(), Some("SENTATE BIEN"));
+        assert_eq!(bubble_text(&[Water, Eyes]).as_deref(), Some("AGUA + VISTA"));
+        assert_eq!(
+            bubble_text(&[Posture, Water]).as_deref(),
+            Some("POSTURA + AGUA")
+        );
+        assert_eq!(
+            bubble_text(&[Water, Stretch, Eyes, Posture]).as_deref(),
+            Some("AGUA + ESTIRATE + VISTA + POSTURA")
+        );
+    }
+
+    #[test]
+    fn acknowledgement_resets_only_the_acknowledged_reminders() {
+        use ReminderKind::*;
+        let mut reminders = Reminders::new();
+        assert!(reminders.sync(Duration::ZERO, true).is_empty());
+        assert_eq!(
+            drive(&mut reminders, Duration::ZERO, t(30), true),
+            vec![Eyes, Posture]
+        );
+        reminders.acknowledge(t(30));
+        assert!(reminders.pending(t(30)).is_empty());
+        assert!(drive(&mut reminders, t(30), t(49) + Duration::from_secs(59), true).is_empty());
+        assert_eq!(
+            drive(&mut reminders, t(49) + Duration::from_secs(59), t(50), true),
+            vec![Eyes]
+        );
+        // Water kept its app-start anchor (due at 60 min); posture was reset
+        // at 30 min (due at 60 min again).
+        assert_eq!(
+            drive(&mut reminders, t(50), t(60), true),
+            vec![Water, Eyes, Posture]
+        );
+    }
+
+    #[test]
+    fn no_reminders_without_a_duck_and_cycles_restart_when_a_duck_appears() {
+        use ReminderKind::*;
+        let mut reminders = Reminders::new();
+        assert!(drive(&mut reminders, Duration::ZERO, t(90), false).is_empty());
+        assert!(reminders.sync(t(90), true).is_empty());
+        assert!(drive(&mut reminders, t(90), t(110) - Duration::from_secs(1), true).is_empty());
+        assert_eq!(
+            drive(
+                &mut reminders,
+                t(110) - Duration::from_secs(1),
+                t(110),
+                true
+            ),
+            vec![Eyes]
+        );
+        // Removing the duck clears the pending reminder; a duck added again
+        // starts its cycles from that moment.
+        assert!(reminders.sync(t(111), false).is_empty());
+        assert!(reminders.sync(t(111), true).is_empty());
+        assert!(drive(
+            &mut reminders,
+            t(111),
+            t(130) + Duration::from_secs(59),
+            true
+        )
+        .is_empty());
+        assert_eq!(
+            drive(
+                &mut reminders,
+                t(130) + Duration::from_secs(59),
+                t(131),
+                true
+            ),
+            vec![Eyes]
+        );
+    }
+
+    #[test]
+    fn resume_from_sleep_keeps_due_reminders_and_restarts_the_others() {
+        use ReminderKind::*;
+        let mut reminders = Reminders::new();
+        assert!(reminders.sync(Duration::ZERO, true).is_empty());
+        assert!(drive(&mut reminders, Duration::ZERO, t(10), true).is_empty());
+        // The PC sleeps for an hour: one observation a full hour later.
+        assert_eq!(
+            reminders.sync(t(70), true),
+            vec![Water, Eyes, Posture],
+            "overdue reminders show once, merged"
+        );
+        reminders.acknowledge(t(70));
+        assert!(reminders.pending(t(70)).is_empty());
+        // Stretch was not due at resume, so its countdown restarted at 70 min:
+        // due at 190 min (70 + 2 h), not at 120 min after app start.
+        let before = drive(
+            &mut reminders,
+            t(70),
+            t(189) + Duration::from_secs(59),
+            true,
+        );
+        assert!(
+            !before.contains(&Stretch),
+            "stretch must restart at resume instead of firing at 120 min: {before:?}"
+        );
+        let at_resume_plus_two_hours = drive(
+            &mut reminders,
+            t(189) + Duration::from_secs(59),
+            t(190),
+            true,
+        );
+        assert!(
+            at_resume_plus_two_hours.contains(&Stretch),
+            "stretch is due two hours after resume: {at_resume_plus_two_hours:?}"
+        );
+    }
+
+    #[test]
+    fn wall_clock_steps_count_without_ticks_and_never_rewind() {
+        use ReminderKind::*;
+        let mut reminders = Reminders::new();
+        assert!(reminders.sync(Duration::ZERO, true).is_empty());
+        // One single wall-clock jump (stalled loop) with no intermediate
+        // ticks still fires every reminder that is already due.
+        assert_eq!(
+            reminders.sync(t(120), true),
+            vec![Water, Stretch, Eyes, Posture]
+        );
+        // The clock jumping backwards (NTP / manual change) never un-fires a
+        // pending reminder nor rewinds an acknowledgement.
+        assert_eq!(
+            reminders.sync(Duration::ZERO, true),
+            vec![Water, Stretch, Eyes, Posture]
+        );
+        assert_eq!(
+            reminders.pending(Duration::ZERO),
+            vec![Water, Stretch, Eyes, Posture]
+        );
+        reminders.acknowledge(t(120));
+        assert!(reminders.pending(Duration::ZERO).is_empty());
+        assert!(reminders.sync(t(130), true).is_empty());
+    }
+}
