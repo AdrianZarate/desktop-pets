@@ -5,6 +5,7 @@ mod behavior;
 mod cli;
 mod config;
 mod icon;
+mod install;
 mod ipc;
 mod monitors;
 mod pet;
@@ -117,6 +118,7 @@ fn main() {
         }
     };
 
+    let plain_interactive_start = install::is_plain_interactive_start(&action);
     match action {
         CliAction::Help => write_output(cli::USAGE, false),
         CliAction::Selector => {
@@ -132,6 +134,11 @@ fn main() {
             }
         }
         CliAction::Run { count, pets } => {
+            if plain_interactive_start
+                && install::run_first_run_flow() == install::FirstRunOutcome::Exit
+            {
+                return;
+            }
             if let Err(message) = run(count, pets, true, None) {
                 write_output(&format!("error: {message}\n"), true);
                 std::process::exit(1);
@@ -153,6 +160,7 @@ fn main() {
                 std::process::exit(1);
             }
         },
+        CliAction::Version => write_output(&cli::version_output(), false),
     }
 }
 
@@ -385,6 +393,12 @@ fn run(
                 tray::TrayCommand::SearchUpdates => update::spawn_check(true, false),
                 tray::TrayCommand::InstallUpdate => {
                     trigger_install(&mut update_state, &pets, &tray, current_exe.as_deref());
+                }
+                tray::TrayCommand::Uninstall => {
+                    if install::run_uninstall_flow() {
+                        ipc::close_selector_window();
+                        return Ok(false);
+                    }
                 }
                 tray::TrayCommand::Exit => return Ok(false),
             }
@@ -725,7 +739,9 @@ fn request_install(
     let running = config::Selection::from_species(pets.iter().map(|instance| instance.pet.species));
     // Save running pets only when the selection is non-empty and fits the
     // config caps; otherwise leave the user's saved selection untouched.
-    if let Some(selection) = config::update_save_selection(&running) {
+    if let Some(mut selection) = config::update_save_selection(&running) {
+        selection.install_prompt_declined_for =
+            config::load_selection().install_prompt_declined_for;
         if let Err(error) = config::save_selection(&selection) {
             tray.balloon(
                 &update::install_error_balloon(&format!(

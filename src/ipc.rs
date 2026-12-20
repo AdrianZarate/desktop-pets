@@ -282,6 +282,7 @@ mod tests {
                 messi: 0,
                 cristiano: 0,
                 leclerc: 0,
+                install_prompt_declined_for: None,
             },
         };
         let bytes = encode_message(&message);

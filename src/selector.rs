@@ -202,7 +202,7 @@ impl SelectorApp {
 
     fn apply(&mut self) {
         let message = BridgeMessage::Apply {
-            selection: self.selection,
+            selection: self.selection.clone(),
         };
         if ipc::send_to_tray(&message) {
             return;
@@ -1312,6 +1312,7 @@ mod tests {
             messi: 0,
             cristiano: 0,
             leclerc: 0,
+            install_prompt_declined_for: None,
         };
 
         for expected in 1..=config::MAX_PER_SPECIES {
@@ -1337,6 +1338,7 @@ mod tests {
             messi: 0,
             cristiano: 0,
             leclerc: 0,
+            install_prompt_declined_for: None,
         };
         assert_eq!(selection.total(), config::MAX_TOTAL);
         assert!(!harness.click(&mut selection, Species::Chicken, "+"));
@@ -1369,6 +1371,7 @@ mod tests {
             messi: 0,
             cristiano: 0,
             leclerc: 0,
+            install_prompt_declined_for: None,
         };
         let (_, output) = harness.frame(&mut selection, Vec::new());
         let center = text_center_in(&output, APPLY_LABEL);
@@ -1389,6 +1392,7 @@ mod tests {
                 messi: 0,
                 cristiano: 0,
                 leclerc: 0,
+                install_prompt_declined_for: None,
             }
         );
     }

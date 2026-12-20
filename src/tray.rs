@@ -30,11 +30,13 @@ pub const MENU_LABEL_CHOOSE_PETS: &str = "Elegir mascotas…";
 pub const MENU_LABEL_AUTOSTART: &str = "Iniciar con Windows";
 pub const MENU_LABEL_EXIT: &str = "Salir";
 pub const MENU_LABEL_SEARCH_UPDATES: &str = "Buscar actualizaciones";
+pub const MENU_LABEL_UNINSTALL: &str = "Desinstalar";
 pub const MENU_ID_CHOOSE_PETS: u32 = 1;
 pub const MENU_ID_EXIT: u32 = 2;
 pub const MENU_ID_AUTOSTART: u32 = 3;
 pub const MENU_ID_SEARCH_UPDATES: u32 = 4;
 pub const MENU_ID_INSTALL_UPDATE: u32 = 5;
+pub const MENU_ID_UNINSTALL: u32 = 6;
 pub const ICON_SIZE: u32 = 32;
 
 pub fn install_update_label(version: &str) -> String {
@@ -49,7 +51,11 @@ pub struct MenuEntry {
     pub separator: bool,
 }
 
-pub fn menu_entries(autostart_enabled: bool, update_version: Option<&str>) -> Vec<MenuEntry> {
+pub fn menu_entries(
+    autostart_enabled: bool,
+    update_version: Option<&str>,
+    installed: bool,
+) -> Vec<MenuEntry> {
     let mut entries = vec![MenuEntry {
         id: MENU_ID_CHOOSE_PETS,
         label: MENU_LABEL_CHOOSE_PETS.to_string(),
@@ -76,6 +82,14 @@ pub fn menu_entries(autostart_enabled: bool, update_version: Option<&str>) -> Ve
         checked: autostart_enabled,
         separator: false,
     });
+    if installed {
+        entries.push(MenuEntry {
+            id: MENU_ID_UNINSTALL,
+            label: MENU_LABEL_UNINSTALL.to_string(),
+            checked: false,
+            separator: false,
+        });
+    }
     entries.push(MenuEntry {
         id: 0,
         label: String::new(),
@@ -110,6 +124,7 @@ pub enum TrayCommand {
     ToggleAutostart,
     SearchUpdates,
     InstallUpdate,
+    Uninstall,
     Exit,
 }
 
@@ -129,6 +144,7 @@ pub fn command_for_menu_id(id: u32) -> Option<TrayCommand> {
         MENU_ID_AUTOSTART => Some(TrayCommand::ToggleAutostart),
         MENU_ID_SEARCH_UPDATES => Some(TrayCommand::SearchUpdates),
         MENU_ID_INSTALL_UPDATE => Some(TrayCommand::InstallUpdate),
+        MENU_ID_UNINSTALL => Some(TrayCommand::Uninstall),
         MENU_ID_EXIT => Some(TrayCommand::Exit),
         _ => None,
     }
@@ -296,7 +312,8 @@ unsafe fn show_menu(hwnd: HWND) {
     let autostart_enabled =
         crate::autostart::current_state() == crate::autostart::AutostartState::Enabled;
     let update_version = available_update();
-    for entry in menu_entries(autostart_enabled, update_version.as_deref()) {
+    let installed = crate::install::running_from_install();
+    for entry in menu_entries(autostart_enabled, update_version.as_deref(), installed) {
         if entry.separator {
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         } else {
@@ -529,6 +546,10 @@ mod tests {
             command_for_menu_id(MENU_ID_INSTALL_UPDATE),
             Some(TrayCommand::InstallUpdate)
         );
+        assert_eq!(
+            command_for_menu_id(MENU_ID_UNINSTALL),
+            Some(TrayCommand::Uninstall)
+        );
         assert_eq!(command_for_menu_id(MENU_ID_EXIT), Some(TrayCommand::Exit));
         assert_eq!(command_for_menu_id(0), None);
         assert_eq!(command_for_menu_id(99), None);
@@ -542,12 +563,13 @@ mod tests {
         assert_eq!(MENU_LABEL_AUTOSTART, "Iniciar con Windows");
         assert_eq!(MENU_LABEL_EXIT, "Salir");
         assert_eq!(MENU_LABEL_SEARCH_UPDATES, "Buscar actualizaciones");
+        assert_eq!(MENU_LABEL_UNINSTALL, "Desinstalar");
         assert_eq!(install_update_label("v0.2.0"), "Actualizar a v0.2.0");
     }
 
     #[test]
     fn menu_entries_include_update_items_in_order() {
-        let entries = menu_entries(false, None);
+        let entries = menu_entries(false, None, false);
         let ids: Vec<u32> = entries.iter().map(|entry| entry.id).collect();
         assert_eq!(
             ids,
@@ -570,7 +592,7 @@ mod tests {
         assert_eq!(by_id(MENU_ID_EXIT).label, MENU_LABEL_EXIT);
         assert!(entries.iter().any(|entry| entry.separator));
 
-        let with_update = menu_entries(true, Some("v0.2.0"));
+        let with_update = menu_entries(true, Some("v0.2.0"), false);
         let ids: Vec<u32> = with_update.iter().map(|entry| entry.id).collect();
         assert_eq!(
             ids,
@@ -593,6 +615,32 @@ mod tests {
             .find(|entry| entry.id == MENU_ID_AUTOSTART)
             .unwrap();
         assert!(autostart.checked);
+    }
+
+    #[test]
+    fn uninstall_item_shows_only_for_the_installed_copy() {
+        let portable = menu_entries(false, None, false);
+        assert!(portable.iter().all(|entry| entry.id != MENU_ID_UNINSTALL));
+
+        let installed = menu_entries(false, None, true);
+        let ids: Vec<u32> = installed.iter().map(|entry| entry.id).collect();
+        assert_eq!(
+            ids,
+            vec![
+                MENU_ID_CHOOSE_PETS,
+                MENU_ID_SEARCH_UPDATES,
+                MENU_ID_AUTOSTART,
+                MENU_ID_UNINSTALL,
+                0,
+                MENU_ID_EXIT
+            ]
+        );
+        let uninstall = installed
+            .iter()
+            .find(|entry| entry.id == MENU_ID_UNINSTALL)
+            .unwrap();
+        assert_eq!(uninstall.label, MENU_LABEL_UNINSTALL);
+        assert!(!uninstall.checked);
     }
 
     #[test]

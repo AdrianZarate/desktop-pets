@@ -55,22 +55,34 @@ try {
 Mascota Virtual
 ===============
 
-Aplicación portátil para Windows 10/11 x64: un único .exe, sin instalador y
-sin archivos extra.
+Aplicación para Windows 10/11 x64: un único .exe, sin archivos extra, que se
+puede instalar por usuario o usar portátil, sin permisos de administrador.
 
 Cómo usarla
 -----------
-1. Copiá mascota-virtual.exe a una carpeta fija, por ejemplo:
+1. Descomprimí mascota-virtual.exe en una carpeta fija, por ejemplo:
    C:\Users\<tu usuario>\MascotaVirtual
 2. Hacé doble clic en mascota-virtual.exe.
    Si Windows SmartScreen muestra un aviso porque la app no tiene firma
    digital, elegí "Más información" y después "Ejecutar de todas formas".
-3. La app queda en la bandeja del sistema (junto al reloj). Hacé clic en su
+3. La primera vez que la abras te pregunta si querés instalar Mascota
+   virtual en esta computadora:
+   - Sí: se copia a %LOCALAPPDATA%\Programs\MascotaVirtual\mascota-virtual.exe,
+     crea accesos directos en el escritorio y en el menú Inicio, y arranca
+     desde ahí. Si más adelante abrís un .exe más nuevo, te ofrece
+     actualizar la instalación; si hay una copia instalada abierta, cerrala
+     primero desde la bandeja (Salir).
+   - No: funciona portátil desde la carpeta donde esté y no vuelve a
+     preguntar por ese .exe.
+4. La app queda en la bandeja del sistema (junto al reloj). Hacé clic en su
    ícono para abrir el menú:
    - Elegir mascotas…: abre el selector para sumar o quitar mascotas.
    - Iniciar con Windows: activa o desactiva el inicio automático al iniciar
      sesión en Windows; se muestra con un tilde cuando está activo.
    - Buscar actualizaciones: busca si hay una versión nueva en GitHub.
+   - Desinstalar (solo la copia instalada): pide confirmación, borra el
+     programa, los accesos directos y el inicio con Windows, y cierra la
+     app. Tus mascotas guardadas no se borran.
    - Salir: cierra la app y todas las mascotas.
 
 Iniciar con Windows
@@ -78,7 +90,9 @@ Iniciar con Windows
 Al activar "Iniciar con Windows" la app se registra para abrirse sola al
 iniciar sesión y restaurar tus mascotas guardadas, sin mostrar el selector.
 Si movés el .exe a otra carpeta, el menú aparece desmarcado: hacé clic una
-vez en "Iniciar con Windows" para actualizar la ruta.
+vez en "Iniciar con Windows" para actualizar la ruta. Al instalar la app se
+actualiza la entrada si apuntaba al .exe que abriste, y al desinstalarla se
+borra.
 
 Actualizar
 ----------
@@ -87,8 +101,9 @@ hay una versión nueva, avisa con una notificación y agrega en el menú de la
 bandeja la opción "Actualizar a vX.Y.Z" (también podés buscarla a mano con
 "Buscar actualizaciones" o desde el selector). Al actualizar, descarga el
 .exe nuevo, verifica su SHA-256, reemplaza este archivo en la misma carpeta
-y se reinicia conservando tus mascotas y "Iniciar con Windows". Si algo
-falla, se queda la versión anterior.
+y se reinicia conservando tus mascotas y "Iniciar con Windows". Si la app
+está instalada, se actualiza la copia instalada y los accesos directos siguen
+funcionando. Si algo falla, se queda la versión anterior.
 
 También podés actualizar a mano:
 1. En el menú de la bandeja elegí "Salir" para cerrar la app.

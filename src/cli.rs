@@ -26,6 +26,8 @@ Opciones:
   --check-update
                Busca actualizaciones en GitHub (como «Buscar actualizaciones»
                de la bandeja), muestra la versión actual y la última y sale
+  --version    Muestra la versión de la app (por ejemplo «mascota-virtual
+               0.1.2») y sale
   --help       Muestra esta ayuda y sale
 ";
 
@@ -44,7 +46,12 @@ pub enum CliAction {
     Updated {
         from_pid: u32,
     },
+    Version,
     Help,
+}
+
+pub fn version_output() -> String {
+    format!("mascota-virtual {}\n", env!("CARGO_PKG_VERSION"))
 }
 
 pub fn parse_args<I, S>(args: I) -> Result<CliAction, String>
@@ -63,6 +70,7 @@ where
     while let Some(arg) = iter.next() {
         match arg.as_str() {
             "--help" => return Ok(CliAction::Help),
+            "--version" => return Ok(CliAction::Version),
             "--selector" => selector = true,
             "--autostart" => autostart = true,
             "--check-update" => check_update = true,
@@ -544,5 +552,15 @@ mod tests {
             parse(&["--bogus"]),
             Err("error: argumento desconocido '--bogus'".to_string())
         );
+    }
+
+    #[test]
+    fn version_flag_prints_cli_version_output() {
+        assert_eq!(parse(&["--version"]), Ok(CliAction::Version));
+        assert_eq!(
+            version_output(),
+            format!("mascota-virtual {}\n", env!("CARGO_PKG_VERSION"))
+        );
+        assert!(USAGE.contains("--version"));
     }
 }

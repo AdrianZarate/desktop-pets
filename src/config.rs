@@ -13,7 +13,7 @@ pub const CONFIG_FILE_NAME: &str = "config.json";
 pub const CONFIG_DIR_ENV: &str = "MASCOTA_VIRTUAL_CONFIG_DIR";
 const TEMP_FILE_NAME: &str = "config.json.tmp";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Selection {
     #[serde(default)]
     pub cat: usize,
@@ -41,6 +41,8 @@ pub struct Selection {
     pub cristiano: usize,
     #[serde(default)]
     pub leclerc: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install_prompt_declined_for: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -65,6 +67,7 @@ impl Default for Selection {
             messi: 0,
             cristiano: 0,
             leclerc: 0,
+            install_prompt_declined_for: None,
         }
     }
 }
@@ -153,6 +156,7 @@ impl Selection {
             messi: 0,
             cristiano: 0,
             leclerc: 0,
+            install_prompt_declined_for: None,
         };
         for species in species {
             let count = selection.count(species) + 1;
@@ -238,7 +242,7 @@ pub fn load_from_dir(dir: &Path) -> Selection {
 }
 
 pub fn save_to_dir(dir: &Path, selection: &Selection) -> Result<(), String> {
-    let selection = selection.sanitized();
+    let selection = selection.clone().sanitized();
     fs::create_dir_all(dir).map_err(|error| format!("create config dir failed: {error}"))?;
     let json = serde_json::to_vec_pretty(&selection)
         .map_err(|error| format!("serialize config failed: {error}"))?;
@@ -261,6 +265,21 @@ pub fn save_selection(selection: &Selection) -> Result<(), String> {
     save_to_dir(&dir, selection)
 }
 
+pub fn record_install_decline_in_dir(dir: &Path, exe_key: &str) -> Result<(), String> {
+    let mut selection = load_from_dir(dir);
+    selection.install_prompt_declined_for = Some(exe_key.to_string());
+    save_to_dir(dir, &selection)
+}
+
+pub fn record_install_decline(exe_key: &str) -> Result<(), String> {
+    let dir = config_dir().ok_or_else(|| "cannot determine config directory".to_string())?;
+    record_install_decline_in_dir(&dir, exe_key)
+}
+
+pub fn install_declined_for(selection: &Selection, normalized_exe: &str) -> bool {
+    selection.install_prompt_declined_for.as_deref() == Some(normalized_exe)
+}
+
 /// Selection to persist before a self-update restart, or `None` when saving
 /// would drop running pets or overwrite the saved configuration with nothing.
 pub fn update_save_selection(running: &Selection) -> Option<Selection> {
@@ -274,7 +293,7 @@ pub fn update_save_selection(running: &Selection) -> Option<Selection> {
     {
         return None;
     }
-    Some(running.sanitized())
+    Some(running.clone().sanitized())
 }
 
 pub fn diff_selection(current: &[Species], desired: &Selection) -> SelectionDiff {
@@ -421,7 +440,7 @@ mod tests {
         assert_eq!(diff.remove[zoro.index()], 2);
         assert_eq!(diff.remove[Species::Cat.index()], 0);
         assert_eq!(diff.spawn[luffy.index()], 0);
-        let mut desired_more = desired;
+        let mut desired_more = desired.clone();
         assert!(desired_more.add(luffy));
         assert!(desired_more.add(zoro));
         let diff_more = diff_selection(&current, &desired_more);
@@ -447,6 +466,7 @@ mod tests {
             messi: 0,
             cristiano: 0,
             leclerc: 0,
+            install_prompt_declined_for: None,
         };
         let json = serde_json::to_string(&selection).unwrap();
         let decoded: Selection = serde_json::from_str(&json).unwrap();
@@ -497,6 +517,7 @@ mod tests {
                 messi: 0,
                 cristiano: 0,
                 leclerc: 0,
+                install_prompt_declined_for: None,
             }
         );
     }
@@ -519,6 +540,7 @@ mod tests {
             messi: 0,
             cristiano: 0,
             leclerc: 0,
+            install_prompt_declined_for: None,
         };
         save_to_dir(&dir, &first).unwrap();
         assert_eq!(load_from_dir(&dir), first);
@@ -539,6 +561,7 @@ mod tests {
             messi: 0,
             cristiano: 0,
             leclerc: 0,
+            install_prompt_declined_for: None,
         };
         save_to_dir(&dir, &second).unwrap();
         assert_eq!(load_from_dir(&dir), second);
@@ -569,6 +592,7 @@ mod tests {
             messi: 0,
             cristiano: 0,
             leclerc: 0,
+            install_prompt_declined_for: None,
         };
         for _ in 0..10 {
             assert!(selection.add(Species::Cat));
@@ -613,6 +637,7 @@ mod tests {
             messi: 0,
             cristiano: 0,
             leclerc: 0,
+            install_prompt_declined_for: None,
         };
         assert!(!empty.remove(Species::Cat));
         assert_eq!(empty.count(Species::Cat), 0);
@@ -634,6 +659,7 @@ mod tests {
             messi: 0,
             cristiano: 0,
             leclerc: 0,
+            install_prompt_declined_for: None,
         };
         assert_eq!(
             selection.species_list(),
@@ -688,6 +714,7 @@ mod tests {
             messi: 0,
             cristiano: 0,
             leclerc: 0,
+            install_prompt_declined_for: None,
         };
         assert_eq!(
             diff_selection(&current, &desired),
@@ -712,6 +739,7 @@ mod tests {
                 messi: 0,
                 cristiano: 0,
                 leclerc: 0,
+                install_prompt_declined_for: None,
             },
         );
         assert_eq!(same, SelectionDiff::default());
@@ -731,6 +759,7 @@ mod tests {
                 messi: 0,
                 cristiano: 0,
                 leclerc: 0,
+                install_prompt_declined_for: None,
             },
         );
         assert_eq!(all_gone.remove, [2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
@@ -760,6 +789,7 @@ mod tests {
             messi: 0,
             cristiano: 0,
             leclerc: 0,
+            install_prompt_declined_for: None,
         };
         assert_eq!(removal_indices(&current, &desired), vec![2, 3, 4]);
     }
@@ -881,5 +911,35 @@ mod tests {
         let too_many_total = Selection::from_species(list);
         assert!(too_many_total.total() > MAX_TOTAL);
         assert_eq!(update_save_selection(&too_many_total), None);
+    }
+
+    #[test]
+    fn old_config_without_install_decline_keeps_loading() {
+        let temp = TempDir::new("olddecline");
+        fs::write(temp.path().join(CONFIG_FILE_NAME), r#"{"cat":2,"dog":1}"#).unwrap();
+        let loaded = load_from_dir(temp.path());
+        assert_eq!(loaded.count(Species::Cat), 2);
+        assert_eq!(loaded.install_prompt_declined_for, None);
+    }
+
+    #[test]
+    fn install_decline_round_trips_and_is_omitted_when_none() {
+        let temp = TempDir::new("decline");
+        let mut selection = Selection::default();
+        assert!(selection.install_prompt_declined_for.is_none());
+        save_to_dir(temp.path(), &selection).unwrap();
+        let text = fs::read_to_string(temp.path().join(CONFIG_FILE_NAME)).unwrap();
+        assert!(
+            !text.contains("install_prompt_declined_for"),
+            "none must not be serialized: {text}"
+        );
+        record_install_decline_in_dir(temp.path(), r"c:\downloads\mascota-virtual.exe").unwrap();
+        let loaded = load_from_dir(temp.path());
+        assert_eq!(
+            loaded.install_prompt_declined_for.as_deref(),
+            Some(r"c:\downloads\mascota-virtual.exe")
+        );
+        assert_eq!(loaded.count(Species::Cat), 1);
+        selection.install_prompt_declined_for = None;
     }
 }

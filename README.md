@@ -11,14 +11,47 @@ la bandeja del sistema para controlar la app.
 1. Descargá `mascota-virtual.zip` desde la página de
    [Releases](https://github.com/AdrianZarate/desktop-pets/releases/latest).
 2. Descomprimí el zip en una carpeta fija y hacé doble clic en
-   `mascota-virtual.exe`. Es para Windows 10/11 de 64 bits y no requiere
-   instalación.
-3. La primera vez, Windows SmartScreen puede mostrar el aviso
+   `mascota-virtual.exe`. Es para Windows 10/11 de 64 bits y no necesita
+   permisos de administrador.
+3. La primera vez que la abras te va a preguntar si querés instalarla en esta
+   computadora. Si decís **Sí**, se copia a
+   `%LOCALAPPDATA%\Programs\MascotaVirtual\mascota-virtual.exe`, se crean
+   accesos directos en el escritorio y en el menú Inicio, y la app arranca
+   desde ahí. Si decís **No**, funciona portátil desde la carpeta donde esté y
+   no te vuelve a preguntar por ese `.exe`.
+4. La primera vez, Windows SmartScreen puede mostrar el aviso
    "Windows protegió su PC" porque el `.exe` no tiene firma digital: elegí
    **Más información** → **Ejecutar de todas formas**.
 
 Tu selección de mascotas y la configuración se guardan por computadora y por
 usuario en `%APPDATA%\mascota-virtual\config.json`.
+
+## Instalar y desinstalar
+
+La app se puede usar instalada o portátil, sin permisos de administrador:
+
+- **Instalada**: la primera vez que abrís el `.exe` descargado (desde
+  Descargas, el escritorio, una memoria USB, etc.) te pregunta
+  "¿Querés instalar Mascota virtual en esta computadora?". Si aceptás, se copia
+  a `%LOCALAPPDATA%\Programs\MascotaVirtual\mascota-virtual.exe` y crea el
+  acceso directo **Mascota virtual** en tu escritorio (respetando el escritorio
+  de OneDrive si lo usás) y en el menú Inicio. Si ya está instalada y abrís un
+  `.exe` más nuevo, te ofrece actualizar la instalación; si es igual o más
+  viejo, abre la copia instalada. Si hay una instancia instalada abierta, para
+  actualizarla te pide que la cierres primero desde la bandeja.
+- **Portátil**: si respondés **No**, la app sigue funcionando desde la carpeta
+  donde la abriste, sin instalar nada y sin volver a preguntar por ese `.exe`.
+  La copia portátil no muestra la opción **Desinstalar** en la bandeja.
+- **Desinstalar**: la copia instalada agrega **Desinstalar** en el menú de la
+  bandeja. Te pide confirmación, borra el valor de **Iniciar con Windows** si
+  apunta a la app instalada, borra los accesos directos del escritorio y del
+  menú Inicio si apuntan a la copia instalada, cierra la app y elimina
+  `%LOCALAPPDATA%\Programs\MascotaVirtual`. Tus mascotas guardadas en
+  `%APPDATA%\mascota-virtual\config.json` no se borran.
+
+Para pruebas o ejecuciones de humo, las variables de entorno
+`MASCOTA_VIRTUAL_INSTALL_DIR` y `MASCOTA_VIRTUAL_SHORTCUT_DIR` reemplazan la
+carpeta de instalación y la carpeta de accesos directos.
 
 ## Aviso
 
@@ -61,6 +94,7 @@ cargo run --release -- --count 3
 cargo run --release -- --pet gato,perro,vaca,caballo,pollo,luffy,zoro
 cargo run --release -- --pet sanji,tomoe,law,messi,cristiano,leclerc
 cargo run --release -- --check-update
+cargo run --release -- --version
 cargo run --release -- --help
 ```
 
@@ -90,6 +124,8 @@ Opciones:
 - `--check-update` — busca si hay una versión nueva en GitHub, muestra la
   versión actual y la última (o el enlace a la release si no se puede
   actualizar sola) y sale; no se puede combinar con otras opciones
+- `--version` — muestra la versión instalada (por ejemplo
+  `mascota-virtual 0.1.2`) y sale
 - `--help` — muestra la ayuda y sale
 
 Especies disponibles: **Gato**, **Perro**, **Vaca**, **Caballo**, **Pollo**,
@@ -292,6 +328,9 @@ abrir su menú:
 - **Iniciar con Windows** — activa o desactiva el inicio automático al
   iniciar sesión; muestra un tilde cuando está activo (también está disponible
   como casilla en el pie del selector)
+- **Desinstalar** — aparece solamente cuando la app se abrió desde la copia
+  instalada: pide confirmación y borra el programa, los accesos directos y el
+  inicio con Windows sin tocar tus mascotas guardadas
 - (separador)
 - **Salir** — quita el ícono de la bandeja, cierra todas las ventanas de
   mascotas y termina la app limpiamente
@@ -344,8 +383,10 @@ la salida anterior de `dist/`.
 1. Copiá `dist/mascota-virtual.zip` a una memoria USB o a la otra PC.
 2. En la otra computadora descomprimí el zip en una carpeta fija (por ejemplo,
    `C:\Users\<tu usuario>\MascotaVirtual`) y hacé doble clic en
-   `mascota-virtual.exe`. No hace falta instalador ni permisos de
-   administrador.
+   `mascota-virtual.exe`. No necesita permisos de administrador: la primera
+   vez te ofrece instalarla en `%LOCALAPPDATA%\Programs\MascotaVirtual` con
+   accesos directos, o podés elegir **No** para usarla portátil desde esa
+   carpeta.
 3. Si Windows SmartScreen muestra un aviso porque el .exe no tiene firma
    digital, elegí **Más información** → **Ejecutar de todas formas**.
 
@@ -368,7 +409,9 @@ La app se actualiza sola desde las Releases de
   verifica su SHA-256 contra el asset `mascota-virtual.exe.sha256` y que sea
   un ejecutable de Windows válido (empieza con `MZ`), reemplaza el `.exe` en la
   misma carpeta y se reinicia conservando tus mascotas y la entrada de
-  **Iniciar con Windows**. El proceso anterior espera que el nuevo avise que
+  **Iniciar con Windows**. Si la app está instalada, se actualiza la copia de
+  `%LOCALAPPDATA%\Programs\MascotaVirtual` y los accesos directos siguen
+  funcionando. El proceso anterior espera que el nuevo avise que
   arrancó bien: si se cierra o no avisa a tiempo, lo termina, restaura la
   versión anterior y sigue funcionando. Si el nuevo falla después de arrancar,
   restaura la versión anterior y la vuelve a abrir.
