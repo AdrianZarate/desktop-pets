@@ -2135,9 +2135,9 @@ mod tests {
         assert_bubble_not_mirrored(Species::Zoro, BehaviorState::Lost, 0..24);
         assert_bubble_not_mirrored(Species::Zoro, BehaviorState::Meditate, 0..24);
         assert_bubble_not_mirrored(Species::Dog, BehaviorState::Bark, 0..18);
-        assert_bubble_not_mirrored(Species::Duck, BehaviorState::Quack, 0..22);
-        assert_bubble_not_mirrored(Species::Duck, BehaviorState::Squash, 0..22);
-        assert_bubble_not_mirrored(Species::Duck, BehaviorState::DuckThink, 0..22);
+        assert_bubble_not_mirrored(Species::Duck, BehaviorState::Quack, 0..46);
+        assert_bubble_not_mirrored(Species::Duck, BehaviorState::Squash, 0..46);
+        assert_bubble_not_mirrored(Species::Duck, BehaviorState::DuckThink, 0..46);
         assert!(frames_for(Species::Duck, BehaviorState::Quack)[0].has_overlay());
         assert!(frames_for(Species::Luffy, BehaviorState::Laugh)[0].has_overlay());
         assert!(frames_for(Species::Zoro, BehaviorState::Lost)[0].has_overlay());
@@ -2374,7 +2374,28 @@ mod tests {
                     );
                 }
             }
-            assert_ne!(flipped, frame, "{species:?} should be asymmetric");
+            if species == Species::Duck {
+                // The duck is drawn facing the viewer: its silhouette, eyes and
+                // bill are mirror-symmetric, and the only one-sided detail is
+                // the small white plastic gleam on the upper-left of the head
+                // (S32). Flipping only moves that gleam.
+                for y in 0..frame.height() {
+                    for x in 0..frame.width() {
+                        let actual = flipped.pixel(x, y);
+                        let mirrored = frame.pixel(frame.width() - 1 - x, y);
+                        if actual == HIGHLIGHT || mirrored == HIGHLIGHT {
+                            continue;
+                        }
+                        assert_eq!(
+                            actual, mirrored,
+                            "Duck body/eyes/bill must mirror at ({x},{y})"
+                        );
+                    }
+                }
+                assert_ne!(flipped, frame, "only the one-sided plastic gleam moves");
+            } else {
+                assert_ne!(flipped, frame, "{species:?} should be asymmetric");
+            }
             assert_eq!(flipped.flip_horizontal(), frame);
         }
     }
