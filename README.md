@@ -125,6 +125,9 @@ Opciones:
   espera a que termine el proceso `PID`, restaura tus mascotas guardadas y
   muestra el aviso de que la app se actualizó. No se puede combinar con
   `--selector`, `--autostart`, `--count` ni `--pet`
+- `--open-selector` — (uso interno) junto con `--updated-from`, vuelve a abrir
+  el selector automáticamente cuando la actualización se inició desde el
+  selector; se rechaza si se usa sin `--updated-from`
 - `--check-update` — busca si hay una versión nueva en GitHub, muestra la
   versión actual y la última (o el enlace a la release si no se puede
   actualizar sola) y sale; no se puede combinar con otras opciones
@@ -301,7 +304,11 @@ muestra discretamente la versión actual (por ejemplo `v0.3.0`). Si hay una
 versión nueva disponible, arriba de las tarjetas aparece el aviso **Hay una
 nueva versión: vX.Y.Z** con el botón **Actualizar**: al hacer clic el selector
 le pide a la app principal que descargue, verifique y aplique la actualización
-(el selector nunca reemplaza el `.exe` por sí mismo). Cerrar el selector deja
+(el selector nunca reemplaza el `.exe` por sí mismo). Si la actualización se
+inició desde el selector, al reiniciar la versión nueva el selector se vuelve a
+abrir solo cuando la app nueva ya está corriendo y el reinicio se confirmó, y
+muestra la versión nueva en el pie. Si la actualización se inició desde la
+bandeja, el selector no se abre solo. Cerrar el selector deja
 las mascotas corriendo; la app sigue viviendo en la bandeja. Solo hay una copia
 de la app activa a la vez; si la abrís de nuevo mientras ya está corriendo, le
 pide a esa copia que muestre el selector.
@@ -488,7 +495,11 @@ La app se actualiza sola desde las Releases de
   funcionando. El proceso anterior espera que el nuevo avise que
   arrancó bien: si se cierra o no avisa a tiempo, lo termina, restaura la
   versión anterior y sigue funcionando. Si el nuevo falla después de arrancar,
-  restaura la versión anterior y la vuelve a abrir.
+  restaura la versión anterior y la vuelve a abrir sin mostrar el selector. Si
+  la actualización se inició con el botón **Actualizar** del selector, la
+  versión nueva vuelve a abrir el selector automáticamente una vez confirmado
+  el reinicio (mostrando la versión nueva en el pie); si se inició desde la
+  bandeja, el selector no se abre solo.
 - Solo descarga por HTTPS desde `github.com`, `api.github.com`,
   `objects.githubusercontent.com` y `release-assets.githubusercontent.com`,
   con un tope de 64 MiB y siguiendo únicamente redirecciones a esos hosts.

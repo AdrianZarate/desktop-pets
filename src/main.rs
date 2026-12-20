@@ -161,7 +161,7 @@ fn main() {
             }
         }
         CliAction::Autostart => {
-            if let Err(message) = run(None, None, false, None) {
+            if let Err(message) = run(None, None, false, None, false) {
                 write_output(&format!("error: {message}\n"), true);
                 std::process::exit(1);
             }
@@ -172,13 +172,16 @@ fn main() {
             {
                 return;
             }
-            if let Err(message) = run(count, pets, true, None) {
+            if let Err(message) = run(count, pets, true, None, false) {
                 write_output(&format!("error: {message}\n"), true);
                 std::process::exit(1);
             }
         }
-        CliAction::Updated { from_pid } => {
-            if let Err(message) = run(None, None, false, Some(from_pid)) {
+        CliAction::Updated {
+            from_pid,
+            open_selector,
+        } => {
+            if let Err(message) = run(None, None, false, Some(from_pid), open_selector) {
                 write_output(&format!("error: {message}\n"), true);
                 std::process::exit(1);
             }
@@ -262,9 +265,11 @@ fn run(
     pets: Option<Vec<Species>>,
     allow_selector: bool,
     updated_from: Option<u32>,
+    open_selector_flag: bool,
 ) -> Result<(), String> {
     enable_dpi_awareness();
     window::register_window_class()?;
+    let mut update_handshake_ok = false;
     if let Some(pid) = updated_from {
         let _ = config::load_selection();
         Species::ALL
@@ -275,6 +280,7 @@ fn run(
             report_error(update::OLD_INSTANCE_RUNNING_MESSAGE);
             return Ok(());
         }
+        update_handshake_ok = true;
     }
     let _main_instance = match ipc::acquire_instance_mutex(ipc::main_mutex_name())? {
         Some(guard) => guard,
@@ -306,7 +312,12 @@ fn run(
     let mut rng = Xorshift64::new(now_seed);
 
     let saved_selection = config::load_selection();
-    let show_selector_on_start = allow_selector && count.is_none() && pets.is_none();
+    let show_selector_on_start = (allow_selector && count.is_none() && pets.is_none())
+        || open_selector_after_update(
+            updated_from.is_some(),
+            open_selector_flag,
+            update_handshake_ok,
+        );
     let persist_duck_moves = selection_comes_from_saved(count, pets.as_deref());
     let initial_species = match (count, pets) {
         (_, Some(pets)) => pets,
@@ -394,12 +405,15 @@ fn run(
                             handle_check_outcome(&mut update_state, outcome, on_demand, &tray);
                         if auto_install {
                             if let Some(installable) = installable {
+                                let open_selector = update_state.open_selector_after_install;
+                                update_state.open_selector_after_install = false;
                                 request_install(
                                     &mut update_state,
                                     &pets,
                                     &tray,
                                     current_exe.as_deref(),
                                     installable,
+                                    open_selector,
                                 );
                             }
                         }
@@ -437,7 +451,13 @@ fn run(
                     }
                 }
                 ipc::BridgeMessage::InstallUpdate => {
-                    trigger_install(&mut update_state, &pets, &tray, current_exe.as_deref());
+                    trigger_install(
+                        &mut update_state,
+                        &pets,
+                        &tray,
+                        current_exe.as_deref(),
+                        true,
+                    );
                 }
             }
         }
@@ -453,7 +473,13 @@ fn run(
                 }
                 tray::TrayCommand::SearchUpdates => update::spawn_check(true, false),
                 tray::TrayCommand::InstallUpdate => {
-                    trigger_install(&mut update_state, &pets, &tray, current_exe.as_deref());
+                    trigger_install(
+                        &mut update_state,
+                        &pets,
+                        &tray,
+                        current_exe.as_deref(),
+                        false,
+                    );
                 }
                 tray::TrayCommand::Uninstall => {
                     if install::run_uninstall_flow() {
@@ -839,13 +865,19 @@ impl Drop for StartupRollback {
         self.1 = None;
         if let Some(exe) = &self.0 {
             let _ = update::restore_old_exe_with(exe, |path| {
-                std::process::Command::new(path)
+                rollback_relaunch_command(path)
                     .spawn()
                     .map(|_| ())
                     .map_err(|e| e.to_string())
             });
         }
     }
+}
+
+fn rollback_relaunch_command(path: &Path) -> std::process::Command {
+    let mut command = std::process::Command::new(path);
+    command.arg("--autostart");
+    command
 }
 
 fn debug_log(message: &str) {
@@ -860,6 +892,7 @@ struct MainUpdateState {
     outcome: Option<update::CheckOutcome>,
     notified_version: Option<update::Version>,
     installing: bool,
+    open_selector_after_install: bool,
 }
 
 fn installable_from_state(state: &MainUpdateState) -> Option<update::InstallableUpdate> {
@@ -921,6 +954,7 @@ fn request_install(
     tray: &tray::TrayIcon,
     current_exe: Option<&Path>,
     installable: update::InstallableUpdate,
+    open_selector: bool,
 ) {
     if state.installing {
         tray.balloon(update::INSTALLING_BALLOON, true);
@@ -952,7 +986,12 @@ fn request_install(
     };
     state.installing = true;
     tray.balloon(update::DOWNLOADING_BALLOON, false);
-    update::spawn_install(installable, exe.to_path_buf(), std::process::id());
+    update::spawn_install(
+        installable,
+        exe.to_path_buf(),
+        std::process::id(),
+        open_selector,
+    );
 }
 
 fn trigger_install(
@@ -960,10 +999,16 @@ fn trigger_install(
     pets: &[PetInstance],
     tray: &tray::TrayIcon,
     current_exe: Option<&Path>,
+    open_selector: bool,
 ) {
     match installable_from_state(state) {
-        Some(installable) => request_install(state, pets, tray, current_exe, installable),
-        None => update::spawn_check(true, true),
+        Some(installable) => {
+            request_install(state, pets, tray, current_exe, installable, open_selector)
+        }
+        None => {
+            state.open_selector_after_install = open_selector;
+            update::spawn_check(true, true);
+        }
     }
 }
 
@@ -1000,6 +1045,10 @@ fn existing_instance_action(allow_selector: bool) -> ExistingInstanceAction {
     } else {
         ExistingInstanceAction::ExitSilently
     }
+}
+
+fn open_selector_after_update(updated: bool, open_selector_flag: bool, handshake_ok: bool) -> bool {
+    updated && open_selector_flag && handshake_ok
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1178,6 +1227,32 @@ mod tests {
             existing_instance_action(true),
             ExistingInstanceAction::AskForSelector
         );
+    }
+
+    #[test]
+    fn selector_opens_after_update_only_with_flag_and_successful_handshake() {
+        assert!(open_selector_after_update(true, true, true));
+        for (updated, flag, handshake_ok) in [
+            (true, false, true),
+            (true, true, false),
+            (false, true, true),
+            (false, false, false),
+        ] {
+            assert!(
+                !open_selector_after_update(updated, flag, handshake_ok),
+                "updated={updated} flag={flag} handshake_ok={handshake_ok}"
+            );
+        }
+    }
+
+    #[test]
+    fn rollback_relaunch_does_not_request_the_selector() {
+        let args: Vec<String> = rollback_relaunch_command(Path::new("mascota-virtual.exe"))
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(args, vec!["--autostart"]);
+        assert!(!args.iter().any(|arg| arg == update::OPEN_SELECTOR_FLAG));
     }
 
     #[test]

@@ -23,6 +23,9 @@ Opciones:
   --updated-from PID
                (interno) Espera a que termine el proceso PID (lo usa la
                actualización automática) y restaura tus mascotas guardadas
+  --open-selector
+               (interno) Junto con --updated-from, vuelve a abrir el selector
+               cuando la actualización se inició desde el selector
   --check-update
                Busca actualizaciones en GitHub (como «Buscar actualizaciones»
                de la bandeja), muestra la versión actual y la última y sale
@@ -45,6 +48,7 @@ pub enum CliAction {
     CheckUpdate,
     Updated {
         from_pid: u32,
+        open_selector: bool,
     },
     Version,
     Help,
@@ -73,6 +77,7 @@ where
     let mut autostart = false;
     let mut check_update = false;
     let mut updated_from: Option<u32> = None;
+    let mut open_selector = false;
 
     while let Some(arg) = iter.next() {
         match arg.as_str() {
@@ -80,6 +85,7 @@ where
             "--selector" => selector = true,
             "--autostart" => autostart = true,
             "--check-update" => check_update = true,
+            "--open-selector" => open_selector = true,
             "--updated-from" => {
                 let Some(raw) = iter.next() else {
                     return Err("error: --updated-from necesita un valor".to_string());
@@ -113,7 +119,13 @@ where
     }
 
     if check_update {
-        if selector || autostart || count.is_some() || pets.is_some() || updated_from.is_some() {
+        if selector
+            || autostart
+            || count.is_some()
+            || pets.is_some()
+            || updated_from.is_some()
+            || open_selector
+        {
             return Err(
                 "error: --check-update no se puede combinar con otras opciones".to_string(),
             );
@@ -134,7 +146,14 @@ where
         if pets.is_some() {
             return Err("error: --updated-from no se puede combinar con --pet".to_string());
         }
-        return Ok(CliAction::Updated { from_pid });
+        return Ok(CliAction::Updated {
+            from_pid,
+            open_selector,
+        });
+    }
+
+    if open_selector {
+        return Err("error: --open-selector solo se puede usar con --updated-from".to_string());
     }
 
     if autostart {
@@ -495,7 +514,10 @@ mod tests {
     fn parses_updated_from_pid() {
         assert_eq!(
             parse(&["--updated-from", "1234"]),
-            Ok(CliAction::Updated { from_pid: 1234 })
+            Ok(CliAction::Updated {
+                from_pid: 1234,
+                open_selector: false,
+            })
         );
         assert_eq!(
             parse(&["--updated-from"]),
@@ -529,9 +551,76 @@ mod tests {
     }
 
     #[test]
+    fn parses_open_selector_only_with_updated_from() {
+        assert_eq!(
+            parse(&["--updated-from", "1234", "--open-selector"]),
+            Ok(CliAction::Updated {
+                from_pid: 1234,
+                open_selector: true,
+            })
+        );
+        assert_eq!(
+            parse(&["--open-selector", "--updated-from", "1234"]),
+            Ok(CliAction::Updated {
+                from_pid: 1234,
+                open_selector: true,
+            })
+        );
+    }
+
+    #[test]
+    fn rejects_open_selector_without_updated_from() {
+        assert_eq!(
+            parse(&["--open-selector"]),
+            Err("error: --open-selector solo se puede usar con --updated-from".to_string())
+        );
+        for args in [
+            &["--open-selector", "--selector"][..],
+            &["--open-selector", "--autostart"][..],
+            &["--open-selector", "--count", "2"][..],
+            &["--open-selector", "--pet", "gato"][..],
+        ] {
+            assert_eq!(
+                parse(args),
+                Err("error: --open-selector solo se puede usar con --updated-from".to_string()),
+                "{args:?}"
+            );
+        }
+        assert_eq!(
+            parse(&["--check-update", "--open-selector"]),
+            Err("error: --check-update no se puede combinar con otras opciones".to_string())
+        );
+        assert_eq!(
+            parse(&["--version", "--open-selector"]),
+            Err("error: --version no se puede combinar con otras opciones".to_string())
+        );
+    }
+
+    #[test]
+    fn updated_from_with_open_selector_still_rejects_other_options() {
+        assert_eq!(
+            parse(&["--updated-from", "12", "--open-selector", "--count", "2"]),
+            Err("error: --updated-from no se puede combinar con --count".to_string())
+        );
+        assert_eq!(
+            parse(&["--updated-from", "12", "--open-selector", "--pet", "gato"]),
+            Err("error: --updated-from no se puede combinar con --pet".to_string())
+        );
+        assert_eq!(
+            parse(&["--updated-from", "12", "--open-selector", "--selector"]),
+            Err("error: --updated-from no se puede combinar con --selector".to_string())
+        );
+        assert_eq!(
+            parse(&["--updated-from", "12", "--open-selector", "--autostart"]),
+            Err("error: --updated-from no se puede combinar con --autostart".to_string())
+        );
+    }
+
+    #[test]
     fn help_documents_update_options() {
         assert!(USAGE.contains("--check-update"));
         assert!(USAGE.contains("--updated-from"));
+        assert!(USAGE.contains("--open-selector"));
         assert!(USAGE.contains("Buscar actualizaciones"));
     }
 

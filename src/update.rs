@@ -43,6 +43,7 @@ pub const FIRST_CHECK_DELAY_SECS: u64 = 30;
 pub const CHECK_INTERVAL_SECS: u64 = 24 * 60 * 60;
 pub const UPDATED_FROM_WAIT_MS: u32 = 10_000;
 pub const UPDATE_FLAG: &str = "--updated-from";
+pub const OPEN_SELECTOR_FLAG: &str = "--open-selector";
 const HTTP_TIMEOUT_MS: i32 = 15_000;
 const MAX_REDIRECTS: usize = 5;
 
@@ -652,14 +653,28 @@ where
     relaunch(exe)
 }
 
-fn spawn_and_wait_updated_process(exe: &Path, old_pid: u32) -> Result<UpdateWait, String> {
+pub fn updated_process_command(
+    exe: &Path,
+    old_pid: u32,
+    open_selector: bool,
+) -> std::process::Command {
+    let mut command = std::process::Command::new(exe);
+    command.arg(UPDATE_FLAG).arg(old_pid.to_string());
+    if open_selector {
+        command.arg(OPEN_SELECTOR_FLAG);
+    }
+    command
+}
+
+fn spawn_and_wait_updated_process(
+    exe: &Path,
+    old_pid: u32,
+    open_selector: bool,
+) -> Result<UpdateWait, String> {
     let name = wide(&update_ready_event_name(old_pid));
     let event = unsafe { CreateEventW(None, true, false, PCWSTR(name.as_ptr())) }
         .map_err(|e| format!("no se pudo crear la señal de actualización: {e}"))?;
-    let spawned = std::process::Command::new(exe)
-        .arg(UPDATE_FLAG)
-        .arg(old_pid.to_string())
-        .spawn();
+    let spawned = updated_process_command(exe, old_pid, open_selector).spawn();
     let mut child = match spawned {
         Ok(child) => child,
         Err(e) => {
@@ -945,6 +960,7 @@ pub fn install_from_release(
     installable: &InstallableUpdate,
     exe: &Path,
     old_pid: u32,
+    open_selector: bool,
 ) -> Result<(), String> {
     let new_path = new_exe_path(exe);
     let _ = std::fs::remove_file(&new_path);
@@ -962,7 +978,9 @@ pub fn install_from_release(
     let download_headers = format!("User-Agent: {}\r\n", user_agent());
     download_asset_to_file(&installable.exe_url, &download_headers, &new_path, deadline)?;
     verify_or_remove_new_file(&new_path, &expected)?;
-    install_update_with(exe, &new_path, old_pid, spawn_and_wait_updated_process)
+    install_update_with(exe, &new_path, old_pid, move |exe, pid| {
+        spawn_and_wait_updated_process(exe, pid, open_selector)
+    })
 }
 
 pub fn spawn_periodic_checker() {
@@ -993,9 +1011,14 @@ pub fn spawn_check(on_demand: bool, auto_install: bool) {
     });
 }
 
-pub fn spawn_install(installable: InstallableUpdate, exe: PathBuf, old_pid: u32) {
+pub fn spawn_install(
+    installable: InstallableUpdate,
+    exe: PathBuf,
+    old_pid: u32,
+    open_selector: bool,
+) {
     std::thread::spawn(move || {
-        let result = install_from_release(&installable, &exe, old_pid);
+        let result = install_from_release(&installable, &exe, old_pid, open_selector);
         push_event(UpdateEvent::InstallFinished(result));
     });
 }
@@ -1671,6 +1694,21 @@ mod tests {
         assert_eq!(fs::read(&exe).unwrap(), b"good-old");
         assert!(!old_exe_path(&exe).exists() && !new_exe_path(&exe).exists());
         assert_eq!(relaunched.into_inner().unwrap(), Some(exe));
+    }
+
+    #[test]
+    fn relaunch_command_carries_open_selector_only_when_requested() {
+        let exe = Path::new(r"C:\Apps\Mascota\mascota-virtual.exe");
+        let plain: Vec<String> = updated_process_command(exe, 321, false)
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(plain, vec!["--updated-from", "321"]);
+        let selector: Vec<String> = updated_process_command(exe, 321, true)
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(selector, vec!["--updated-from", "321", "--open-selector"]);
     }
 
     #[test]
