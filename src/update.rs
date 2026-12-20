@@ -63,13 +63,19 @@ struct UpdateCache {
     outcome: CheckOutcome,
 }
 fn now_unix_secs() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 pub fn save_cached_update(dir: &Path, outcome: &CheckOutcome, now: u64) -> Result<(), String> {
     std::fs::create_dir_all(dir)
         .map_err(|e| format!("no se pudo crear el directorio de configuración: {e}"))?;
-    let json = serde_json::to_vec(&UpdateCache { checked_at: now, outcome: outcome.clone() })
-        .map_err(|e| format!("no se pudo guardar la caché de actualizaciones: {e}"))?;
+    let json = serde_json::to_vec(&UpdateCache {
+        checked_at: now,
+        outcome: outcome.clone(),
+    })
+    .map_err(|e| format!("no se pudo guardar la caché de actualizaciones: {e}"))?;
     std::fs::write(dir.join(UPDATE_CACHE_FILE), json)
         .map_err(|e| format!("no se pudo guardar la caché de actualizaciones: {e}"))
 }
@@ -556,8 +562,38 @@ pub fn old_exe_path(exe: &Path) -> PathBuf {
     with_suffix(exe, ".old")
 }
 
-pub fn cleanup_stale_old(exe: &Path) {
-    let _ = std::fs::remove_file(old_exe_path(exe));
+pub const OLD_CLEANUP_RETRY_DELAYS_MS: [u64; 7] = [500, 1_000, 2_000, 4_000, 8_000, 15_000, 30_000];
+
+pub fn cleanup_stale_old_with<R, S>(exe: &Path, mut remove: R, mut sleep: S) -> bool
+where
+    R: FnMut(&Path) -> std::io::Result<()>,
+    S: FnMut(Duration),
+{
+    let old_path = old_exe_path(exe);
+    let mut retries = 0usize;
+    loop {
+        match remove(&old_path) {
+            Ok(()) => return true,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return true,
+            Err(_) => {}
+        }
+        let Some(&delay_ms) = OLD_CLEANUP_RETRY_DELAYS_MS.get(retries) else {
+            return false;
+        };
+        retries += 1;
+        sleep(Duration::from_millis(delay_ms));
+    }
+}
+
+pub fn cleanup_stale_old(exe: &Path) -> bool {
+    cleanup_stale_old_with(exe, |path| std::fs::remove_file(path), std::thread::sleep)
+}
+
+pub fn spawn_stale_old_cleanup(exe: &Path) {
+    let exe = exe.to_path_buf();
+    std::thread::spawn(move || {
+        cleanup_stale_old(&exe);
+    });
 }
 
 pub fn install_update_with<F>(
@@ -610,7 +646,8 @@ where
     if std::fs::rename(exe, &bad_path).is_err() {
         let _ = std::fs::remove_file(exe);
     }
-    std::fs::rename(&old_path, exe).map_err(|error| format!("no se pudo restaurar la versión anterior: {error}"))?;
+    std::fs::rename(&old_path, exe)
+        .map_err(|error| format!("no se pudo restaurar la versión anterior: {error}"))?;
     let _ = std::fs::remove_file(&bad_path);
     relaunch(exe)
 }
@@ -619,20 +656,31 @@ fn spawn_and_wait_updated_process(exe: &Path, old_pid: u32) -> Result<UpdateWait
     let name = wide(&update_ready_event_name(old_pid));
     let event = unsafe { CreateEventW(None, true, false, PCWSTR(name.as_ptr())) }
         .map_err(|e| format!("no se pudo crear la señal de actualización: {e}"))?;
-    let spawned = std::process::Command::new(exe).arg(UPDATE_FLAG).arg(old_pid.to_string()).spawn();
+    let spawned = std::process::Command::new(exe)
+        .arg(UPDATE_FLAG)
+        .arg(old_pid.to_string())
+        .spawn();
     let mut child = match spawned {
         Ok(child) => child,
         Err(e) => {
-            unsafe { let _ = CloseHandle(event); }
+            unsafe {
+                let _ = CloseHandle(event);
+            }
             return Err(format!("no se pudo iniciar la aplicación actualizada: {e}"));
         }
     };
     let handles = [event, HANDLE(child.as_raw_handle())];
     let result = unsafe { WaitForMultipleObjects(&handles, false, UPDATE_READY_TIMEOUT_MS) };
-    unsafe { let _ = CloseHandle(event); }
-    let wait = if result == WAIT_OBJECT_0 { UpdateWait::Ready }
-        else if result == WAIT_TIMEOUT { UpdateWait::Timeout }
-        else { UpdateWait::ChildExited };
+    unsafe {
+        let _ = CloseHandle(event);
+    }
+    let wait = if result == WAIT_OBJECT_0 {
+        UpdateWait::Ready
+    } else if result == WAIT_TIMEOUT {
+        UpdateWait::Timeout
+    } else {
+        UpdateWait::ChildExited
+    };
     if wait != UpdateWait::Ready {
         let _ = child.kill();
         let _ = child.wait();
@@ -858,7 +906,10 @@ fn download_asset_to_file(
         let mut response = http_get_response(url, headers, MAX_DOWNLOAD_BYTES)?;
         let mut file = std::fs::File::create(destination)
             .map_err(|error| format!("no se pudo crear el archivo de actualización: {error}"))?;
-        let mut reader = DeadlineReader { inner: &mut response, deadline };
+        let mut reader = DeadlineReader {
+            inner: &mut response,
+            deadline,
+        };
         copy_capped(&mut reader, &mut file, MAX_DOWNLOAD_BYTES)?;
         let _ = file.sync_all();
         Ok(())
@@ -1577,7 +1628,11 @@ mod tests {
 
     #[test]
     fn update_handshake_ready_keeps_old_and_failures_roll_back() {
-        for outcome in [UpdateWait::Ready, UpdateWait::ChildExited, UpdateWait::Timeout] {
+        for outcome in [
+            UpdateWait::Ready,
+            UpdateWait::ChildExited,
+            UpdateWait::Timeout,
+        ] {
             let temp = TempDir::new("handshake");
             let exe = temp.path().join("mascota-virtual.exe");
             let new_path = new_exe_path(&exe);
@@ -1595,7 +1650,10 @@ mod tests {
                 assert!(!old_path.exists() && !new_path.exists());
             }
         }
-        assert_eq!(install_error_balloon(UPDATE_ROLLED_BACK_BALLOON), UPDATE_ROLLED_BACK_BALLOON);
+        assert_eq!(
+            install_error_balloon(UPDATE_ROLLED_BACK_BALLOON),
+            UPDATE_ROLLED_BACK_BALLOON
+        );
     }
 
     #[test]
@@ -1605,8 +1663,11 @@ mod tests {
         fs::write(&exe, b"bad-new").unwrap();
         fs::write(old_exe_path(&exe), b"good-old").unwrap();
         let relaunched = StdMutex::new(None);
-        restore_old_exe_with(&exe, |path| { *relaunched.lock().unwrap() = Some(path.to_path_buf()); Ok(()) })
-            .expect("restores");
+        restore_old_exe_with(&exe, |path| {
+            *relaunched.lock().unwrap() = Some(path.to_path_buf());
+            Ok(())
+        })
+        .expect("restores");
         assert_eq!(fs::read(&exe).unwrap(), b"good-old");
         assert!(!old_exe_path(&exe).exists() && !new_exe_path(&exe).exists());
         assert_eq!(relaunched.into_inner().unwrap(), Some(exe));
@@ -1634,16 +1695,21 @@ mod tests {
         let version = Version::parse_tag("v0.2.0").unwrap();
         let outcome = CheckOutcome::Available {
             version,
-            release_page: "https://github.com/AdrianZarate/desktop-pets/releases/tag/v0.2.0".to_string(),
+            release_page: "https://github.com/AdrianZarate/desktop-pets/releases/tag/v0.2.0"
+                .to_string(),
             installable: Some(InstallableUpdate {
                 version,
                 exe_url: "https://github.com/a/b/mascota-virtual.exe".to_string(),
                 sha_url: "https://github.com/a/b/mascota-virtual.exe.sha256".to_string(),
-                release_page: "https://github.com/AdrianZarate/desktop-pets/releases/tag/v0.2.0".to_string(),
+                release_page: "https://github.com/AdrianZarate/desktop-pets/releases/tag/v0.2.0"
+                    .to_string(),
             }),
         };
         save_cached_update(temp.path(), &outcome, 1_000).unwrap();
-        assert_eq!(load_cached_update(temp.path(), 1_000), Some(outcome.clone()));
+        assert_eq!(
+            load_cached_update(temp.path(), 1_000),
+            Some(outcome.clone())
+        );
         assert_eq!(
             load_cached_update(temp.path(), 1_000 + UPDATE_CACHE_TTL_SECS - 1),
             Some(outcome.clone())
@@ -1684,8 +1750,95 @@ mod tests {
 
     #[test]
     fn update_followup_texts_match_spec() {
-        assert_eq!(INSTALLING_BALLOON, "Ya se está descargando la actualización…");
+        assert_eq!(
+            INSTALLING_BALLOON,
+            "Ya se está descargando la actualización…"
+        );
         assert!(OLD_INSTANCE_RUNNING_MESSAGE.contains("sigue abierta"));
         assert!(OLD_INSTANCE_RUNNING_MESSAGE.contains("volvé a abrir"));
+    }
+
+    #[test]
+    fn cleanup_retries_with_backoff_until_removal_succeeds() {
+        let temp = TempDir::new("cleanup-retry");
+        let exe = temp.path().join("mascota-virtual.exe");
+        let expected_path = old_exe_path(&exe);
+        let mut attempts = 0usize;
+        let mut sleeps = Vec::new();
+        let ok = cleanup_stale_old_with(
+            &exe,
+            |path| {
+                assert_eq!(path, expected_path);
+                attempts += 1;
+                if attempts <= 3 {
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        "locked",
+                    ))
+                } else {
+                    Ok(())
+                }
+            },
+            |delay| sleeps.push(delay),
+        );
+        assert!(ok);
+        assert_eq!(attempts, 4);
+        assert_eq!(
+            sleeps,
+            OLD_CLEANUP_RETRY_DELAYS_MS[..3]
+                .iter()
+                .copied()
+                .map(Duration::from_millis)
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn cleanup_stops_immediately_when_old_file_is_missing() {
+        let temp = TempDir::new("cleanup-missing");
+        let exe = temp.path().join("mascota-virtual.exe");
+        let mut attempts = 0usize;
+        let mut sleeps = Vec::new();
+        let ok = cleanup_stale_old_with(
+            &exe,
+            |_| {
+                attempts += 1;
+                Err(std::io::Error::new(std::io::ErrorKind::NotFound, "missing"))
+            },
+            |delay| sleeps.push(delay),
+        );
+        assert!(ok);
+        assert_eq!(attempts, 1);
+        assert!(sleeps.is_empty());
+    }
+
+    #[test]
+    fn cleanup_stops_after_bounded_retries_when_removal_keeps_failing() {
+        let temp = TempDir::new("cleanup-fail");
+        let exe = temp.path().join("mascota-virtual.exe");
+        let mut attempts = 0usize;
+        let mut sleeps = Vec::new();
+        let ok = cleanup_stale_old_with(
+            &exe,
+            |_| {
+                attempts += 1;
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "locked",
+                ))
+            },
+            |delay| sleeps.push(delay),
+        );
+        assert!(!ok);
+        assert_eq!(attempts, OLD_CLEANUP_RETRY_DELAYS_MS.len() + 1);
+        assert_eq!(attempts, 8);
+        assert_eq!(
+            sleeps,
+            OLD_CLEANUP_RETRY_DELAYS_MS
+                .iter()
+                .copied()
+                .map(Duration::from_millis)
+                .collect::<Vec<_>>()
+        );
     }
 }

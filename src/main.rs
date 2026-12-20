@@ -226,7 +226,9 @@ fn run(
     window::register_window_class()?;
     if let Some(pid) = updated_from {
         let _ = config::load_selection();
-        Species::ALL.iter().for_each(|species| drop(PetImages::build(*species)));
+        Species::ALL
+            .iter()
+            .for_each(|species| drop(PetImages::build(*species)));
         update::signal_update_ready(pid);
         if !update::wait_for_process_exit(pid, update::UPDATED_FROM_WAIT_MS) {
             report_error(update::OLD_INSTANCE_RUNNING_MESSAGE);
@@ -245,8 +247,14 @@ fn run(
     };
     let current_exe = std::env::current_exe().ok();
     let mut startup = StartupRollback(
-        if updated_from.is_some() { current_exe.clone() } else { None },
-        Some(_main_instance), updated_from.is_some());
+        if updated_from.is_some() {
+            current_exe.clone()
+        } else {
+            None
+        },
+        Some(_main_instance),
+        updated_from.is_some(),
+    );
 
     let mut available = available_monitors();
 
@@ -293,7 +301,7 @@ fn run(
     }
     startup.2 = false;
     if let Some(exe) = &current_exe {
-        update::cleanup_stale_old(exe);
+        update::spawn_stale_old_cleanup(exe);
     }
 
     let mut monitor_recheck_ticks: u32 = 0;
@@ -621,11 +629,17 @@ struct StartupRollback(Option<PathBuf>, Option<ipc::InstanceGuard>, bool);
 
 impl Drop for StartupRollback {
     fn drop(&mut self) {
-        if !self.2 { return; }
+        if !self.2 {
+            return;
+        }
         self.1 = None;
         if let Some(exe) = &self.0 {
-            let _ = update::restore_old_exe_with(exe, |path| std::process::Command::new(path)
-                .spawn().map(|_| ()).map_err(|e| e.to_string()));
+            let _ = update::restore_old_exe_with(exe, |path| {
+                std::process::Command::new(path)
+                    .spawn()
+                    .map(|_| ())
+                    .map_err(|e| e.to_string())
+            });
         }
     }
 }
@@ -708,16 +722,19 @@ fn request_install(
         tray.balloon(update::INSTALLING_BALLOON, true);
         return;
     }
-    let selection =
-        config::Selection::from_species(pets.iter().map(|instance| instance.pet.species));
-    if let Err(error) = config::save_selection(&selection) {
-        tray.balloon(
-            &update::install_error_balloon(&format!(
-                "no se pudo guardar la configuración: {error}"
-            )),
-            true,
-        );
-        return;
+    let running = config::Selection::from_species(pets.iter().map(|instance| instance.pet.species));
+    // Save running pets only when the selection is non-empty and fits the
+    // config caps; otherwise leave the user's saved selection untouched.
+    if let Some(selection) = config::update_save_selection(&running) {
+        if let Err(error) = config::save_selection(&selection) {
+            tray.balloon(
+                &update::install_error_balloon(&format!(
+                    "no se pudo guardar la configuración: {error}"
+                )),
+                true,
+            );
+            return;
+        }
     }
     let Some(exe) = current_exe else {
         tray.balloon(

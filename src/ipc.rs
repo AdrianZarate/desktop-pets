@@ -360,16 +360,22 @@ mod tests {
     fn close_selector_posts_close_only_when_window_exists() {
         let dummy = HWND(0x1234 as *mut c_void);
         let posted = std::cell::Cell::new(0usize);
-        assert!(close_selector_with(|| Some(dummy), |hwnd| {
-            posted.set(hwnd.0 as usize);
-            true
-        }));
+        assert!(close_selector_with(
+            || Some(dummy),
+            |hwnd| {
+                posted.set(hwnd.0 as usize);
+                true
+            }
+        ));
         assert_eq!(posted.get(), dummy.0 as usize);
         let called = std::cell::Cell::new(false);
-        assert!(!close_selector_with(|| None, |_| {
-            called.set(true);
-            true
-        }));
+        assert!(!close_selector_with(
+            || None,
+            |_| {
+                called.set(true);
+                true
+            }
+        ));
         assert!(!called.get());
     }
 

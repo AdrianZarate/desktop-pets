@@ -202,8 +202,25 @@ pub fn resolve_config_dir(
         .map(|base| PathBuf::from(base).join(CONFIG_DIR_NAME))
 }
 
+fn resolve_config_dir_for_runtime(
+    env_override: Option<&OsStr>,
+    appdata: Option<&OsStr>,
+) -> Option<PathBuf> {
+    #[cfg(test)]
+    {
+        let _ = appdata;
+        // Never fall back to the real %APPDATA% config during tests; only an
+        // explicit override (pointing at a temp dir) is honored.
+        resolve_config_dir(env_override, None)
+    }
+    #[cfg(not(test))]
+    {
+        resolve_config_dir(env_override, appdata)
+    }
+}
+
 pub fn config_dir() -> Option<PathBuf> {
-    resolve_config_dir(
+    resolve_config_dir_for_runtime(
         std::env::var_os(CONFIG_DIR_ENV).as_deref(),
         std::env::var_os("APPDATA").as_deref(),
     )
@@ -242,6 +259,22 @@ pub fn load_selection() -> Selection {
 pub fn save_selection(selection: &Selection) -> Result<(), String> {
     let dir = config_dir().ok_or_else(|| "cannot determine config directory".to_string())?;
     save_to_dir(&dir, selection)
+}
+
+/// Selection to persist before a self-update restart, or `None` when saving
+/// would drop running pets or overwrite the saved configuration with nothing.
+pub fn update_save_selection(running: &Selection) -> Option<Selection> {
+    if running.total() == 0 {
+        return None;
+    }
+    if running.total() > MAX_TOTAL
+        || Species::ALL
+            .iter()
+            .any(|species| running.count(*species) > MAX_PER_SPECIES)
+    {
+        return None;
+    }
+    Some(running.sanitized())
 }
 
 pub fn diff_selection(current: &[Species], desired: &Selection) -> SelectionDiff {
@@ -807,5 +840,46 @@ mod tests {
         assert_eq!(diff.spawn[Species::Cristiano.index()], 2);
         assert_eq!(diff.spawn[Species::Sanji.index()], 0);
         assert_eq!(removal_indices(&current, &desired), vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn test_build_config_dir_ignores_real_appdata() {
+        let real = OsStr::new(r"C:\Users\someone\AppData\Roaming");
+        assert_eq!(resolve_config_dir_for_runtime(None, Some(real)), None);
+        assert_eq!(
+            resolve_config_dir_for_runtime(Some(OsStr::new(r"C:\temp\cfg")), Some(real)),
+            Some(PathBuf::from(r"C:\temp\cfg"))
+        );
+    }
+
+    #[test]
+    fn update_save_selection_refuses_empty_running_selection() {
+        let empty = Selection::from_species([]);
+        assert_eq!(update_save_selection(&empty), None);
+    }
+
+    #[test]
+    fn update_save_selection_keeps_all_running_pets_when_within_caps() {
+        let running = Selection::from_species([Species::Cat, Species::Dog, Species::Dog]);
+        assert_eq!(update_save_selection(&running), Some(running));
+    }
+
+    #[test]
+    fn update_save_selection_refuses_running_pets_above_config_caps() {
+        let too_many_same =
+            Selection::from_species(std::iter::repeat_n(Species::Cat, MAX_PER_SPECIES + 1));
+        assert_eq!(update_save_selection(&too_many_same), None);
+
+        let mut list = Vec::new();
+        for species in [Species::Cat, Species::Dog, Species::Cow] {
+            list.extend(std::iter::repeat_n(species, MAX_PER_SPECIES));
+        }
+        list.extend(std::iter::repeat_n(
+            Species::Horse,
+            MAX_TOTAL - 3 * MAX_PER_SPECIES + 1,
+        ));
+        let too_many_total = Selection::from_species(list);
+        assert!(too_many_total.total() > MAX_TOTAL);
+        assert_eq!(update_save_selection(&too_many_total), None);
     }
 }
