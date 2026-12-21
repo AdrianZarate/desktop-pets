@@ -153,11 +153,71 @@ fn draw_shorts(canvas: &mut Canvas, cx: i32, oy: i32) {
     // Belt across the waist with a bright buckle.
     canvas.fill_rect(cx - 8, top, cx + 8, top, BELT);
     canvas.fill_rect(cx - 1, top, cx + 1, top, POUCH_LIGHT);
-    // Orange belt pouch on his right hip (viewer's left).
-    canvas.fill_rect(cx - 12, top + 1, cx - 7, top + 5, POUCH);
-    canvas.fill_rect(cx - 12, top + 1, cx - 7, top + 2, POUCH_LIGHT);
-    canvas.fill_rect(cx - 12, top + 5, cx - 7, top + 5, POUCH_DARK);
-    canvas.set(cx - 9, top + 3, POUCH_LIGHT);
+}
+
+/// The orange belt pouch hanging from the belt on his right hip (screen-left).
+/// It lives on the unmirrored details layer so it stays on the screen-left
+/// side of his body in both facings.
+fn draw_pouch(details: &mut Canvas, cx: i32, oy: i32) {
+    let top = 46 + oy;
+    details.fill_rect(cx - 12, top + 1, cx - 7, top + 5, POUCH);
+    details.fill_rect(cx - 12, top + 1, cx - 7, top + 2, POUCH_LIGHT);
+    details.fill_rect(cx - 12, top + 5, cx - 7, top + 5, POUCH_DARK);
+    details.set(cx - 9, top + 3, POUCH_LIGHT);
+}
+
+/// Keeps the pouch behind the art the base draws in front of that hip: his
+/// arms and hands, and the hat when he holds it in front of his belly.
+fn mask_pouch(details: &mut Canvas, base: &Canvas) {
+    for (index, pixel) in details.pixels.iter_mut().enumerate() {
+        if !matches!(*pixel, POUCH | POUCH_LIGHT | POUCH_DARK) {
+            continue;
+        }
+        if matches!(
+            base.pixels[index],
+            SKIN | SKIN_LIGHT | SKIN_SHADOW | HAT | HAT_LIGHT | HAT_DARK | HAT_BAND
+        ) {
+            *pixel = Rgba::transparent();
+        }
+    }
+}
+
+/// Gives the pouch its dark outline on the details layer wherever the mirrored
+/// base silhouette leaves a gap, without painting over base art.
+fn outline_pouch(details: &mut Canvas, base: &Canvas) {
+    let source = details.pixels.clone();
+    let width = details.width as i32;
+    let height = details.height as i32;
+    for y in 0..height {
+        for x in 0..width {
+            let index = (y * width + x) as usize;
+            if source[index].a != 0 || base.pixels[index].a != 0 {
+                continue;
+            }
+            let touches_pouch = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|&(dx, dy)| {
+                let nx = x + dx;
+                let ny = y + dy;
+                if nx < 0 || ny < 0 || nx >= width || ny >= height {
+                    return false;
+                }
+                matches!(
+                    source[(ny * width + nx) as usize],
+                    POUCH | POUCH_LIGHT | POUCH_DARK
+                )
+            });
+            if touches_pouch {
+                details.pixels[index] = OUTLINE;
+            }
+        }
+    }
+}
+
+/// Finalizes an Ace frame with its unmirrored details layer (tattoo, pouch and
+/// hat badges) anchored to the body centre.
+fn finish_ace(canvas: Canvas, mut details: Canvas, anchor_x: i32) -> Sprite {
+    mask_pouch(&mut details, &canvas);
+    outline_pouch(&mut details, &canvas);
+    finish_layered(canvas, None, Some((details, anchor_x)), |_| {})
 }
 
 fn draw_torso(canvas: &mut Canvas, cx: i32, top: i32, bottom: i32) {
@@ -293,9 +353,15 @@ fn draw_hat(canvas: &mut Canvas, hx: i32, y0: i32) {
     // Dark band around the base of the crown, above the brim.
     canvas.fill_rect(hx - 9, y0 - 4, hx + 9, y0 - 4, HAT_BAND);
     canvas.fill_rect(hx - 8, y0 - 3, hx + 8, y0 - 3, HAT_BAND);
-    // The two round face badges on the front of the crown.
-    draw_badge(canvas, hx - 5, y0 - 8, true);
-    draw_badge(canvas, hx + 5, y0 - 8, false);
+}
+
+/// The two round face badges on the front of the crown: the happy one always
+/// on the screen-left, the sad one always on the screen-right. They live on
+/// the details layer so they keep their screen side when the sprite flips and
+/// follow the hat wherever it moves.
+fn draw_hat_badges(details: &mut Canvas, hx: i32, y0: i32) {
+    draw_badge(details, hx - 5, y0 - 8, true);
+    draw_badge(details, hx + 5, y0 - 8, false);
 }
 
 fn draw_head(canvas: &mut Canvas, cx: i32, cy: i32, face: &Face) {
@@ -450,6 +516,7 @@ fn draw_body(
     let bottom = 45 + oy;
     draw_legs(canvas, BODY_CX, feet_y, oy, legs);
     draw_shorts(canvas, BODY_CX, oy);
+    draw_pouch(details, BODY_CX, oy);
     draw_torso(canvas, BODY_CX, top, bottom);
     draw_upper_arms(canvas, BODY_CX, shoulder_y);
     draw_beads(canvas, BODY_CX, top);
@@ -602,7 +669,8 @@ fn idle(index: usize) -> Sprite {
     let oy = oy_of(feet_y, bob);
     standard_forearms(&mut canvas, 32, 38 + oy, swing_left, swing_right);
     draw_hat(&mut canvas, 32, 17 + oy);
-    finish_layered(canvas, None, Some((details, 32)), |_| {})
+    draw_hat_badges(&mut details, 32, 17 + oy);
+    finish_ace(canvas, details, 32)
 }
 
 fn walk(index: usize) -> Sprite {
@@ -643,7 +711,8 @@ fn walk(index: usize) -> Sprite {
     let oy = oy_of(feet_y, bob);
     standard_forearms(&mut canvas, 32, 38 + oy, swing_left, swing_right);
     draw_hat(&mut canvas, 32, 17 + oy);
-    finish_layered(canvas, None, Some((details, 32)), |_| {})
+    draw_hat_badges(&mut details, 32, 17 + oy);
+    finish_ace(canvas, details, 32)
 }
 
 fn hiken(index: usize) -> Sprite {
@@ -697,7 +766,8 @@ fn hiken(index: usize) -> Sprite {
         draw_fist(&mut canvas, fist_x, fist_y, fist_r);
     }
     draw_hat(&mut canvas, 32, 17 + oy + bend);
-    finish_layered(canvas, None, Some((details, 32)), |_| {})
+    draw_hat_badges(&mut details, 32, 17 + oy + bend);
+    finish_ace(canvas, details, 32)
 }
 
 fn draw_flame_tongue(
@@ -779,14 +849,18 @@ fn meramera(index: usize) -> Sprite {
     let oy = oy_of(feet_y, bob);
     raised_forearms(&mut canvas, 32, 38 + oy, index as i32);
     draw_hat(&mut canvas, 32, 17 + oy);
+    draw_hat_badges(&mut details, 32, 17 + oy);
     draw_aura(&mut canvas, 32, index);
-    finish_layered(canvas, None, Some((details, 32)), |_| {})
+    finish_ace(canvas, details, 32)
 }
 
 fn hat_bow(index: usize) -> Sprite {
     let mut canvas = character_canvas();
     let mut details = character_canvas();
     let feet_y = BASE_FEET_Y;
+    // The hat stays centred on the body in every frame so its unmirrored
+    // DetailLayer badges keep sitting on its crown in both facings; the lift
+    // and the bow are conveyed vertically, with his hand under the brim.
     let (bend, face, hat_pos, left_hand) = match index {
         0 => (
             0,
@@ -797,19 +871,19 @@ fn hat_bow(index: usize) -> Sprite {
         1 => (
             1,
             Face::new(Eyes::Open, Mouth::Grin),
-            Some((20, 17)),
-            (22, 23),
+            Some((32, 16)),
+            (19, 21),
         ),
         2 => (
             5,
             Face::new(Eyes::Closed, Mouth::Soft),
-            Some((19, 50)),
+            Some((32, 50)),
             (23, 49),
         ),
         _ => (
             0,
             Face::new(Eyes::Open, Mouth::Smile),
-            Some((33, 17)),
+            Some((32, 17)),
             (26, 30),
         ),
     };
@@ -826,10 +900,11 @@ fn hat_bow(index: usize) -> Sprite {
     let shoulder_y = 38 + oy + bend;
     if let Some((hx, y0)) = hat_pos {
         draw_hat(&mut canvas, hx, y0 + oy);
+        draw_hat_badges(&mut details, hx, y0 + oy);
     }
     draw_forearm(&mut canvas, (16, shoulder_y + 5), left_hand);
     draw_forearm(&mut canvas, (48, shoulder_y + 5), (46, shoulder_y + 11));
-    finish_layered(canvas, None, Some((details, 32)), |_| {})
+    finish_ace(canvas, details, 32)
 }
 
 fn dragged(index: usize) -> Sprite {
@@ -868,7 +943,8 @@ fn dragged(index: usize) -> Sprite {
         (48, shoulder_y - 3 - lift),
     );
     draw_hat(&mut canvas, 32, 17 + oy);
-    finish_layered(canvas, None, Some((details, 32)), |_| {})
+    draw_hat_badges(&mut details, 32, 17 + oy);
+    finish_ace(canvas, details, 32)
 }
 
 fn falling(index: usize) -> Sprite {
@@ -912,7 +988,8 @@ fn falling(index: usize) -> Sprite {
         (right_hand.0, right_hand.1 + oy),
     );
     draw_hat(&mut canvas, 32, 17 + oy);
-    finish_layered(canvas, None, Some((details, 32)), |_| {})
+    draw_hat_badges(&mut details, 32, 17 + oy);
+    finish_ace(canvas, details, 32)
 }
 
 #[cfg(test)]
@@ -1075,6 +1152,170 @@ mod tests {
                 count_colors(frame, &[TATTOO, TATTOO_CROSS]) >= 10,
                 "idle {index} ASCE tattoo details"
             );
+        }
+    }
+
+    const HAT_COLORS: [Rgba; 4] = [HAT, HAT_LIGHT, HAT_DARK, HAT_BAND];
+
+    /// Connected clusters of badge pixels (light disc, shade and ink).
+    fn badge_clusters(frame: &Sprite) -> Vec<Vec<(u32, u32, Rgba)>> {
+        let badges = [FACE_BADGE, FACE_BADGE_SHADE, FACE_BADGE_INK];
+        let mut seen = vec![false; (frame.width() * frame.height()) as usize];
+        let mut clusters = Vec::new();
+        for y in 0..frame.height() {
+            for x in 0..frame.width() {
+                let start = (y * frame.width() + x) as usize;
+                if seen[start] || !badges.contains(&frame.pixel(x, y)) {
+                    continue;
+                }
+                seen[start] = true;
+                let mut stack = vec![(x, y)];
+                let mut cluster = Vec::new();
+                while let Some((cx, cy)) = stack.pop() {
+                    cluster.push((cx, cy, frame.pixel(cx, cy)));
+                    for (dx, dy) in [(1_i32, 0_i32), (-1, 0), (0, 1), (0, -1)] {
+                        let nx = cx as i32 + dx;
+                        let ny = cy as i32 + dy;
+                        if nx < 0 || ny < 0 {
+                            continue;
+                        }
+                        let (nx, ny) = (nx as u32, ny as u32);
+                        if nx >= frame.width() || ny >= frame.height() {
+                            continue;
+                        }
+                        let index = (ny * frame.width() + nx) as usize;
+                        if seen[index] || !badges.contains(&frame.pixel(nx, ny)) {
+                            continue;
+                        }
+                        seen[index] = true;
+                        stack.push((nx, ny));
+                    }
+                }
+                clusters.push(cluster);
+            }
+        }
+        clusters
+    }
+
+    /// A badge mouth is a U when its widest row is its lowest row (happy)
+    /// and a frown when its widest row is its highest row (sad).
+    fn badge_is_happy(cluster: &[(u32, u32, Rgba)]) -> bool {
+        let ink: Vec<(u32, u32)> = cluster
+            .iter()
+            .filter(|&&(_, _, pixel)| pixel == FACE_BADGE_INK)
+            .map(|&(x, y, _)| (x, y))
+            .collect();
+        let eye_y = ink.iter().map(|&(_, y)| y).min().expect("badge eyes");
+        let mouth: Vec<(u32, u32)> = ink.iter().copied().filter(|&(_, y)| y > eye_y).collect();
+        let lowest = mouth.iter().map(|&(_, y)| y).max().expect("badge mouth");
+        mouth.iter().filter(|&&(_, y)| y == lowest).count() == 3
+    }
+
+    #[test]
+    fn pouch_hangs_on_the_belt_at_the_screen_left_in_every_state_and_facing() {
+        for &(state, _) in STATES {
+            for (index, frame) in frames(state).iter().enumerate() {
+                let flipped = frame.flip_horizontal();
+                for (facing, sprite) in [("right", frame), ("left", &flipped)] {
+                    let anchor = sprite
+                        .detail_anchor()
+                        .unwrap_or_else(|| panic!("{state:?} frame {index} needs a details layer"));
+                    let belt_y = (0..sprite.height())
+                        .find(|&y| (0..sprite.width()).any(|x| sprite.pixel(x, y) == BELT));
+                    let mut pouch = Vec::new();
+                    for y in 0..sprite.height() {
+                        for x in 0..sprite.width() {
+                            let pixel = sprite.pixel(x, y);
+                            // The belt buckle reuses the bright pouch color on
+                            // the belt row itself, so it is not pouch.
+                            if pixel == POUCH
+                                || pixel == POUCH_DARK
+                                || (pixel == POUCH_LIGHT && belt_y.is_some_and(|belt_y| y > belt_y))
+                            {
+                                pouch.push((x, y));
+                            }
+                        }
+                    }
+                    let Some(belt_y) = belt_y else {
+                        assert!(
+                            pouch.is_empty(),
+                            "{state:?} frame {index} facing {facing} has no visible belt, so the pouch must stay hidden too, got {} pouch pixels",
+                            pouch.len()
+                        );
+                        continue;
+                    };
+                    // The braced arm hides part of the pouch in the Hiken
+                    // frames, so only a sound part of it has to show.
+                    assert!(
+                        pouch.len() >= 18,
+                        "{state:?} frame {index} facing {facing} needs the orange belt pouch, got {} pixels",
+                        pouch.len()
+                    );
+                    for &(x, y) in &pouch {
+                        let dx = x as i32 - anchor;
+                        assert!(
+                            dx < 0,
+                            "{state:?} frame {index} facing {facing} pouch pixel ({x},{y}) must sit on the screen-left of the body centre {anchor}"
+                        );
+                        assert!(
+                            (-12..=-7).contains(&dx),
+                            "{state:?} frame {index} facing {facing} pouch pixel ({x},{y}) must stay in the pouch column at his hip, dx={dx}"
+                        );
+                        assert!(
+                            (belt_y + 1..=belt_y + 5).contains(&y),
+                            "{state:?} frame {index} facing {facing} pouch pixel ({x},{y}) must hang from the belt row {belt_y}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn hat_badges_stay_on_the_hat_happy_left_and_sad_right_in_every_facing() {
+        for &(state, _) in STATES {
+            for (index, frame) in frames(state).iter().enumerate() {
+                let flipped = frame.flip_horizontal();
+                for (facing, sprite) in [("right", frame), ("left", &flipped)] {
+                    let clusters = badge_clusters(sprite);
+                    assert_eq!(
+                        clusters.len(),
+                        2,
+                        "{state:?} frame {index} facing {facing} must show exactly two hat badges, got {}",
+                        clusters.len()
+                    );
+                    let mut badges = Vec::new();
+                    for cluster in &clusters {
+                        for &(x, y, _) in cluster {
+                            let under = sprite.base_pixel(x, y);
+                            assert!(
+                                HAT_COLORS.contains(&under),
+                                "{state:?} frame {index} facing {facing} badge pixel ({x},{y}) must sit on the hat crown, base pixel is {under:?}"
+                            );
+                        }
+                        let ink = cluster
+                            .iter()
+                            .filter(|&&(_, _, pixel)| pixel == FACE_BADGE_INK)
+                            .count();
+                        assert!(
+                            ink >= 7,
+                            "{state:?} frame {index} facing {facing} badge needs two eyes and a mouth"
+                        );
+                        let centre_x =
+                            cluster.iter().map(|&(x, _, _)| x).sum::<u32>() / cluster.len() as u32;
+                        badges.push((centre_x, badge_is_happy(cluster)));
+                    }
+                    badges.sort_by_key(|&(centre_x, _)| centre_x);
+                    assert!(
+                        badges[0].1,
+                        "{state:?} frame {index} facing {facing} screen-left badge must be the happy U-mouth face"
+                    );
+                    assert!(
+                        !badges[1].1,
+                        "{state:?} frame {index} facing {facing} screen-right badge must be the sad frown face"
+                    );
+                }
+            }
         }
     }
 
