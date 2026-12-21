@@ -1065,11 +1065,13 @@ impl Pet {
         self.frame = if state == BehaviorState::Shambles {
             shambles_frame(self.state_ticks, frame_count)
         } else if self.species == Species::Spiderman && state == BehaviorState::ClimbWall {
-            climb_wall_frame(
-                self.state_ticks,
-                frame_count,
-                matches!(self.spider_move, Some(SpiderMove::ClimbDown { .. })),
-            )
+            // The descent is scheduled one tick before it moves: only play the
+            // reversed cycle once he is actually below the top of the wall.
+            let descending = match self.spider_move {
+                Some(SpiderMove::ClimbDown { top_y, .. }) => self.y > top_y,
+                _ => false,
+            };
+            climb_wall_frame(self.state_ticks, frame_count, descending)
         } else if state == BehaviorState::DuckThink {
             if frame_count == 0 {
                 0
@@ -3722,6 +3724,48 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn spiderman_climb_wall_frame_direction_follows_actual_descent() {
+        let monitors = [monitor(0, 1000, 1000)];
+        let pet_w = 128;
+        let pet_h = 128;
+        let top_y = monitors[0].work.top;
+        let rest_y = 1000 - pet_h;
+        let count = crate::sprite::frames_for(Species::Spiderman, BehaviorState::ClimbWall).len();
+        assert!(count > 2, "forward and reversed cycles must differ");
+        let mut pet = Pet::new(0, top_y, Species::Spiderman, 1, true);
+        pet.behavior.force_scripted_state(BehaviorState::ClimbWall);
+        pet.state_ticks = ANIMATION_INTERVAL_TICKS; // phase 1: forward != reversed
+        pet.spider_move = Some(SpiderMove::ClimbPause {
+            edge_left: true,
+            top_y,
+            rest_y,
+            ticks_left: 1,
+        });
+        // The tick that ends the top pause only schedules the descent: he is
+        // still standing at the top, so the frame stays on the forward cycle.
+        pet.advance(&monitors, pet_w, pet_h);
+        assert!(matches!(pet.spider_move, Some(SpiderMove::ClimbDown { .. })));
+        assert_eq!(pet.y, top_y);
+        pet.update_frame(count);
+        let phase = (pet.state_ticks / ANIMATION_INTERVAL_TICKS) as usize % count;
+        assert_eq!(phase, 1 % count, "setup must land on a distinguishable phase");
+        assert_eq!(
+            pet.frame, phase,
+            "the top-pause tick that schedules the descent must keep the forward frame"
+        );
+        // The reversed cycle starts only on the first tick in which y moves down.
+        pet.advance(&monitors, pet_w, pet_h);
+        assert!(pet.y > top_y, "the descent must move the pet down");
+        pet.update_frame(count);
+        let phase = (pet.state_ticks / ANIMATION_INTERVAL_TICKS) as usize % count;
+        assert_eq!(
+            pet.frame,
+            (count - phase) % count,
+            "the first descending tick must play the reversed cycle"
+        );
     }
 
     #[test]
