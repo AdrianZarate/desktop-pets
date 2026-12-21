@@ -139,7 +139,7 @@ Opciones:
   versión actual y la última (o el enlace a la release si no se puede
   actualizar sola) y sale; no se puede combinar con otras opciones
 - `--version` — muestra la versión instalada (por ejemplo
-  `mascota-virtual 0.6.0`) y sale
+  `mascota-virtual 0.7.0`) y sale
 - `--help` — muestra la ayuda y sale
 
 Especies disponibles: **Gato**, **Perro**, **Vaca**, **Caballo**, **Pollo**,
@@ -421,7 +421,7 @@ el momento (sin necesidad de tocar **Soltar mascotas**), se lee al abrir el
 selector y se vuelve a consultar periódicamente y al recuperar el foco para
 reflejar cambios hechos desde la bandeja. Si falla, se muestra un mensaje en el
 pie y la casilla conserva el estado real del registro. En el pie también se
-muestra discretamente la versión actual (por ejemplo `v0.6.0`). Si hay una
+muestra discretamente la versión actual (por ejemplo `v0.7.0`). Si hay una
 versión nueva disponible, arriba de las tarjetas aparece el aviso **Hay una
 nueva versión: vX.Y.Z** con el botón **Actualizar**: al hacer clic el selector
 le pide a la app principal que descargue, verifique y aplique la actualización
