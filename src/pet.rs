@@ -326,6 +326,7 @@ impl Pet {
         self.drag_moved = false;
         self.vy = 0;
         self.behavior.enter_dragged();
+        self.state_ticks = 0;
     }
 
     /// Moves the pet with the cursor while preserving the grab offset.
@@ -373,6 +374,7 @@ impl Pet {
             self.vy = 0;
             if allow_click && !self.drag_moved {
                 self.behavior.enter_squash();
+                self.state_ticks = 0;
                 return true;
             }
             if let Some((x, y)) =
@@ -382,6 +384,7 @@ impl Pet {
                 self.y = y;
             }
             self.behavior.land();
+            self.state_ticks = 0;
             return false;
         }
         if let Some((clamped_x, _floor)) = resolve_floor(monitors, self.x, pet_w) {
@@ -389,6 +392,7 @@ impl Pet {
         }
         self.vy = 0;
         self.behavior.enter_falling();
+        self.state_ticks = 0;
         false
     }
 
@@ -410,7 +414,11 @@ impl Pet {
                 self.state_ticks = 0;
             }
         } else {
+            let previous_state = self.behavior.state();
             self.behavior.leave_reminder();
+            if self.behavior.state() != previous_state {
+                self.state_ticks = 0;
+            }
         }
     }
 
@@ -453,10 +461,12 @@ impl Pet {
             if self.behavior.state() != BehaviorState::Falling {
                 self.vy = 0;
                 self.behavior.enter_falling();
+                self.state_ticks = 0;
             }
         } else if self.behavior.state() == BehaviorState::Falling {
             self.vy = 0;
             self.behavior.land();
+            self.state_ticks = 0;
         }
     }
 
@@ -464,11 +474,19 @@ impl Pet {
         self.tick = self.tick.wrapping_add(1);
         match self.behavior.state() {
             BehaviorState::Dragged => {
-                // Behavior countdown pauses while held; frames still animate.
+                // Behavior countdown pauses while held; frames still animate
+                // from the state clock.
+                self.state_ticks = self.state_ticks.wrapping_add(1);
                 return;
             }
             BehaviorState::Falling => {
+                let previous_state = self.behavior.state();
                 self.step_falling(monitors, pet_w, pet_h);
+                if self.behavior.state() == previous_state {
+                    self.state_ticks = self.state_ticks.wrapping_add(1);
+                } else {
+                    self.state_ticks = 0;
+                }
                 return;
             }
             _ => {}
@@ -499,7 +517,11 @@ impl Pet {
         if self.is_above_floor(monitors, pet_w, pet_h) {
             self.vy = 0;
             self.behavior.enter_falling();
+            self.state_ticks = 0;
             self.step_falling(monitors, pet_w, pet_h);
+            if self.behavior.state() != BehaviorState::Falling {
+                self.state_ticks = 0;
+            }
             return;
         }
 
@@ -529,7 +551,8 @@ impl Pet {
             self.behavior.state(),
             BehaviorState::Walk | BehaviorState::Drive
         ) {
-            let step = if self.behavior.state() == BehaviorState::Drive {
+            let movement_state = self.behavior.state();
+            let step = if movement_state == BehaviorState::Drive {
                 let frame_w = if self.species == Species::Leclerc {
                     leclerc_drive_frame_width_px()
                 } else {
@@ -552,13 +575,17 @@ impl Pet {
             self.facing_left = step.facing_left;
             if self.species == Species::Leclerc {
                 // Turning at an edge switches Drive into Walk and vice versa on
-                // the very same tick.
+                // the very same tick; only a real state change restarts the
+                // state clock so the cycle keeps advancing between turns.
                 self.sync_leclerc_direction();
-                self.state_ticks = 0;
+                if self.behavior.state() != movement_state {
+                    self.state_ticks = 0;
+                }
             }
             if self.is_above_floor(monitors, pet_w, pet_h) {
                 self.vy = 0;
                 self.behavior.enter_falling();
+                self.state_ticks = 0;
             }
         }
     }
@@ -632,14 +659,9 @@ impl Pet {
                 self.duck_phrase % frame_count
             }
         } else {
-            // Ace's one-shot gestures count from the tick their state was
-            // entered, so they always start on frame 0 instead of wherever the
-            // pet's global animation tick happens to be.
-            let clock = match state {
-                BehaviorState::Hiken | BehaviorState::HatBow => self.state_ticks,
-                _ => self.tick,
-            };
-            animation_frame(state, clock, frame_count)
+            // Every state animates from the ticks spent in that state, never
+            // from the pet's global animation tick.
+            animation_frame_inner(Some(self.species), state, self.state_ticks, frame_count)
         };
     }
 }
@@ -655,14 +677,37 @@ pub fn shambles_frame(state_ticks: u32, frame_count: usize) -> usize {
     ((state_ticks / ANIMATION_INTERVAL_TICKS) as usize).min(frame_count - 1)
 }
 
-/// Picks the animation frame for a tick. Blinking states mostly show frame 0
-/// and briefly blink to frame 1; walking and sleeping cycle their frames.
-/// One-shot states (`Hiken`, `HatBow`) expect the tick spent in their own
-/// state (see `Pet::advance`), which `Pet::update_frame` supplies.
+/// Frame index for a one-shot state: advances from frame 0 and holds the last
+/// pose instead of wrapping. `HatBow` keeps its slower 16-tick poses.
+fn oneshot_frame(state: BehaviorState, tick: u32, frame_count: usize) -> usize {
+    let interval = match state {
+        BehaviorState::HatBow => ANIMATION_INTERVAL_TICKS * 2,
+        _ => ANIMATION_INTERVAL_TICKS,
+    };
+    ((tick / interval) as usize).min(frame_count - 1)
+}
+
+/// Picks the animation frame for a tick of a state's clock. Blinking states
+/// mostly show frame 0 and briefly blink to frame 1; loops cycle their frames;
+/// one-shot states play once and hold their final pose.
+///
+/// `species` only distinguishes the shared `Celebrate` state: Leclerc's
+/// fist-pump/trophy/champagne sequence is a one-shot while Messi's arms-up
+/// bounce loops. A `None` species (previews) uses the looping form.
 pub fn animation_frame(state: BehaviorState, tick: u32, frame_count: usize) -> usize {
+    animation_frame_inner(None, state, tick, frame_count)
+}
+
+fn animation_frame_inner(
+    species: Option<Species>,
+    state: BehaviorState,
+    tick: u32,
+    frame_count: usize,
+) -> usize {
     if frame_count <= 1 {
         return 0;
     }
+    let cyclic = ((tick / ANIMATION_INTERVAL_TICKS) as usize) % frame_count;
     match state {
         BehaviorState::Idle | BehaviorState::Sit => {
             if frame_count == 2 {
@@ -678,34 +723,23 @@ pub fn animation_frame(state: BehaviorState, tick: u32, frame_count: usize) -> u
                 ((tick / (ANIMATION_INTERVAL_TICKS * 2)) as usize) % frame_count
             }
         }
-        BehaviorState::Walk => ((tick / ANIMATION_INTERVAL_TICKS) as usize) % frame_count,
+        BehaviorState::Walk => cyclic,
         BehaviorState::Sleep => ((tick / SLEEP_ANIMATION_INTERVAL_TICKS) as usize) % frame_count,
-        BehaviorState::Dragged => ((tick / ANIMATION_INTERVAL_TICKS) as usize) % frame_count,
         BehaviorState::Falling => ((tick / 4) as usize) % frame_count,
-        BehaviorState::EatMeat
-        | BehaviorState::GomuPistol
+        BehaviorState::Dragged
+        | BehaviorState::EatMeat
         | BehaviorState::Laugh
-        | BehaviorState::JumpForJoy
-        | BehaviorState::SwordTraining
-        | BehaviorState::Lost
         | BehaviorState::Meditate
-        | BehaviorState::DrinkSake
         | BehaviorState::Bark
         | BehaviorState::Graze
         | BehaviorState::PeckCorn
-        | BehaviorState::DiableJambe
         | BehaviorState::Cooking
         | BehaviorState::LoveStruck
         | BehaviorState::FoxFire
         | BehaviorState::SweepShrine
         | BehaviorState::Pout
         | BehaviorState::Room
-        | BehaviorState::Shambles
         | BehaviorState::LeanOnSword
-        | BehaviorState::Shot
-        | BehaviorState::Celebrate
-        | BehaviorState::FreeKickStance
-        | BehaviorState::Siuuu
         | BehaviorState::Drive
         | BehaviorState::HeadTilt
         | BehaviorState::Nod
@@ -713,15 +747,26 @@ pub fn animation_frame(state: BehaviorState, tick: u32, frame_count: usize) -> u
         | BehaviorState::Quack
         | BehaviorState::DuckThink
         | BehaviorState::DuckReminder
+        | BehaviorState::MeraMera => cyclic,
+        BehaviorState::Celebrate => match species {
+            Some(Species::Leclerc) => oneshot_frame(state, tick, frame_count),
+            _ => cyclic,
+        },
+        // One-shot sequences: wind-up to final pose, holding the last frame so
+        // the state never wraps back mid-sequence.
+        BehaviorState::GomuPistol
+        | BehaviorState::JumpForJoy
+        | BehaviorState::SwordTraining
+        | BehaviorState::Lost
+        | BehaviorState::DrinkSake
+        | BehaviorState::DiableJambe
+        | BehaviorState::Shambles
+        | BehaviorState::Shot
+        | BehaviorState::FreeKickStance
+        | BehaviorState::Siuuu
         | BehaviorState::Squash
-        | BehaviorState::MeraMera => ((tick / ANIMATION_INTERVAL_TICKS) as usize) % frame_count,
-        // Ace's fire fist is a one-shot: ten 8-tick frames, holding the last one.
-        BehaviorState::Hiken => ((tick / ANIMATION_INTERVAL_TICKS) as usize).min(frame_count - 1),
-        // Ace's hat bow is a one-shot: four 16-tick poses that hold the
-        // hat-back-on frame instead of looping back to the hat-on pose.
-        BehaviorState::HatBow => {
-            ((tick / (ANIMATION_INTERVAL_TICKS * 2)) as usize).min(frame_count - 1)
-        }
+        | BehaviorState::Hiken
+        | BehaviorState::HatBow => oneshot_frame(state, tick, frame_count),
     }
 }
 
@@ -2162,6 +2207,409 @@ mod tests {
         for _ in 0..100 {
             pet.advance(&new, 128, 128);
             assert_eq!((pet.x, pet.y), (300, 600));
+        }
+    }
+
+    fn every_species() -> [Species; 15] {
+        [
+            Species::Cat,
+            Species::Dog,
+            Species::Cow,
+            Species::Horse,
+            Species::Chicken,
+            Species::Luffy,
+            Species::Zoro,
+            Species::Sanji,
+            Species::Tomoe,
+            Species::Law,
+            Species::Messi,
+            Species::Cristiano,
+            Species::Leclerc,
+            Species::Duck,
+            Species::Ace,
+        ]
+    }
+
+    fn one_shot_states(species: Species) -> &'static [BehaviorState] {
+        use BehaviorState::*;
+        match species {
+            Species::Luffy => &[GomuPistol, JumpForJoy],
+            Species::Zoro => &[SwordTraining, Lost, DrinkSake],
+            Species::Sanji => &[DiableJambe],
+            Species::Law => &[Shambles],
+            Species::Messi => &[Shot],
+            Species::Cristiano => &[FreeKickStance, Shot, Siuuu],
+            Species::Leclerc => &[Celebrate],
+            Species::Ace => &[Hiken, HatBow],
+            _ => &[],
+        }
+    }
+
+    /// Simulates a real `Pet` until it enters `target` at global tick >= 1000
+    /// and records `(state_ticks, displayed_frame)` for every tick it stays.
+    fn record_state_frames(
+        species: Species,
+        target: BehaviorState,
+        frame_count: usize,
+        min_global_tick: u32,
+        stop_after_first: bool,
+    ) -> Vec<(u32, usize)> {
+        let monitors = [monitor(0, 6000, 1040)];
+        let scale = species.scale();
+        let (base_w, base_h) = species.canvas_size();
+        let pet_w = (base_w * scale) as i32;
+        let pet_h = (base_h * scale) as i32;
+        let facing_left = species == Species::Leclerc && target == BehaviorState::Walk;
+        let seed = if species == Species::Leclerc && target == BehaviorState::Drive {
+            seed_reaching(species, BehaviorState::Walk)
+        } else {
+            seed_reaching(species, target)
+        };
+        let mut pet = Pet::new(2500, 1040 - pet_h, species, seed, facing_left);
+        let mut previous = pet.state();
+        let mut recording = false;
+        let mut records = Vec::new();
+        for _ in 0..60_000 {
+            pet.advance(&monitors, pet_w, pet_h);
+            let entered = previous != pet.state() && pet.state() == target;
+            pet.update_frame(frame_count);
+            if entered && pet.tick >= min_global_tick {
+                recording = true;
+            }
+            if recording {
+                if pet.state() == target {
+                    records.push((pet.state_ticks, pet.frame));
+                    if stop_after_first {
+                        break;
+                    }
+                } else {
+                    break;
+                }
+            }
+            previous = pet.state();
+        }
+        assert!(
+            recording,
+            "{species:?} never entered {target:?} at global tick >= {min_global_tick}"
+        );
+        records
+    }
+
+    fn assert_oneshot_records(
+        label: &str,
+        frame_count: usize,
+        records: &[(u32, usize)],
+        duration: (u32, u32),
+    ) {
+        assert!(!records.is_empty(), "{label}: no frames recorded");
+        assert_eq!(
+            records[0],
+            (0, 0),
+            "{label}: must start on state tick 0 and frame 0, got {:?}",
+            records.first()
+        );
+        let frames: Vec<usize> = records.iter().map(|&(_, frame)| frame).collect();
+        assert!(
+            frames.windows(2).all(|pair| pair[0] <= pair[1]),
+            "{label}: one-shot must never loop back: {frames:?}"
+        );
+        let mut seen = vec![false; frame_count];
+        for &frame in &frames {
+            seen[frame] = true;
+        }
+        assert!(
+            seen.iter().all(|&visited| visited),
+            "{label}: must visit every frame 0..{frame_count}: {frames:?}"
+        );
+        assert_eq!(
+            frames.last().copied(),
+            Some(frame_count - 1),
+            "{label}: must end on its final pose: {frames:?}"
+        );
+        assert!(
+            (duration.0 as usize..=duration.1 as usize).contains(&records.len()),
+            "{label}: lasted {} ticks, expected {}..={} (frames: {frames:?})",
+            records.len(),
+            duration.0,
+            duration.1
+        );
+    }
+
+    #[test]
+    fn every_oneshot_gesture_plays_once_from_frame_zero_to_its_last_frame() {
+        for species in every_species() {
+            for &state in one_shot_states(species) {
+                let frame_count = crate::sprite::frames_for(species, state).len();
+                assert!(
+                    frame_count >= 2,
+                    "{species:?} {state:?} needs animation frames"
+                );
+                let records = record_state_frames(species, state, frame_count, 1000, false);
+                let label = format!("{species:?} {state:?}");
+                assert_oneshot_records(&label, frame_count, &records, state.duration_range());
+            }
+        }
+
+        // The duck squash is input-driven: enter it with a click at a large
+        // global tick and verify the whole one-shot plays once.
+        let frame_count = crate::sprite::frames_for(Species::Duck, BehaviorState::Squash).len();
+        assert_eq!(frame_count, 4, "Squash must keep its four poses");
+        let monitors = [monitor(0, 6000, 1040)];
+        let mut pet = Pet::new(500, 500, Species::Duck, 42, false);
+        for _ in 0..1100 {
+            pet.advance(&monitors, 128, 128);
+        }
+        assert!(pet.tick >= 1000, "click must happen at a large global tick");
+        let (px, py) = (pet.x, pet.y);
+        pet.begin_drag(px + 10, py + 10);
+        assert!(pet.release_drag(&monitors, 128, 128), "click must squash");
+        assert_eq!(pet.state(), BehaviorState::Squash);
+        pet.update_frame(frame_count);
+        let mut records = vec![(pet.state_ticks, pet.frame)];
+        for _ in 0..1000 {
+            if pet.state() != BehaviorState::Squash {
+                break;
+            }
+            pet.advance(&monitors, 128, 128);
+            pet.update_frame(frame_count);
+            if pet.state() == BehaviorState::Squash {
+                records.push((pet.state_ticks, pet.frame));
+            }
+        }
+        assert_oneshot_records(
+            "Duck Squash",
+            frame_count,
+            &records,
+            BehaviorState::Squash.duration_range(),
+        );
+    }
+
+    #[test]
+    fn every_loop_state_enters_on_frame_zero_at_a_large_global_tick() {
+        for species in every_species() {
+            for &state in species.states() {
+                if matches!(
+                    state,
+                    BehaviorState::Dragged
+                        | BehaviorState::Falling
+                        | BehaviorState::DuckReminder
+                        | BehaviorState::DuckThink
+                        | BehaviorState::Squash
+                ) {
+                    continue;
+                }
+                if one_shot_states(species).contains(&state) {
+                    continue;
+                }
+                let frame_count = crate::sprite::frames_for(species, state).len();
+                assert!(frame_count >= 2, "{species:?} {state:?} needs frames");
+                let records = record_state_frames(species, state, frame_count, 1000, true);
+                assert_eq!(
+                    records[0],
+                    (0, 0),
+                    "{species:?} {state:?} loop must start on frame 0 when entered at a large global tick"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn input_driven_and_reminder_loops_start_on_frame_zero_and_advance() {
+        for species in every_species() {
+            let monitors = [monitor(0, 6000, 1040)];
+            let scale = species.scale();
+            let (base_w, base_h) = species.canvas_size();
+            let pet_w = (base_w * scale) as i32;
+            let pet_h = (base_h * scale) as i32;
+            let mut pet = Pet::new(2500, 1040 - pet_h, species, 42, false);
+            for _ in 0..1100 {
+                pet.advance(&monitors, pet_w, pet_h);
+            }
+            assert!(pet.tick >= 1000);
+
+            let dragged_count = crate::sprite::frames_for(species, BehaviorState::Dragged).len();
+            let (px, py) = (pet.x, pet.y);
+            pet.begin_drag(px, py);
+            assert_eq!(pet.state(), BehaviorState::Dragged);
+            pet.update_frame(dragged_count);
+            assert_eq!(
+                (pet.state_ticks, pet.frame),
+                (0, 0),
+                "{species:?} Dragged must start on frame 0"
+            );
+            for _ in 0..ANIMATION_INTERVAL_TICKS {
+                pet.advance(&monitors, pet_w, pet_h);
+            }
+            pet.update_frame(dragged_count);
+            assert_eq!(
+                pet.frame,
+                1 % dragged_count,
+                "{species:?} Dragged must keep animating from its state clock"
+            );
+
+            if species != Species::Duck {
+                let falling_count =
+                    crate::sprite::frames_for(species, BehaviorState::Falling).len();
+                let (px, py) = (pet.x, pet.y);
+                pet.begin_drag(px, py);
+                let (px, _) = (pet.x, pet.y);
+                pet.drag_to(px, 100);
+                pet.release_drag(&monitors, pet_w, pet_h);
+                assert_eq!(pet.state(), BehaviorState::Falling);
+                pet.update_frame(falling_count);
+                assert_eq!(
+                    (pet.state_ticks, pet.frame),
+                    (0, 0),
+                    "{species:?} Falling must start on frame 0"
+                );
+                for _ in 0..4 {
+                    pet.advance(&monitors, pet_w, pet_h);
+                }
+                pet.update_frame(falling_count);
+                assert_eq!(
+                    pet.frame,
+                    1 % falling_count,
+                    "{species:?} Falling must keep animating from its state clock"
+                );
+            }
+        }
+
+        let monitors = [monitor(0, 6000, 1040)];
+        let mut duck = Pet::new(500, 500, Species::Duck, 42, false);
+        for _ in 0..1100 {
+            duck.advance(&monitors, 128, 128);
+        }
+        assert!(duck.tick >= 1000);
+        let reminder_count =
+            crate::sprite::frames_for(Species::Duck, BehaviorState::DuckReminder).len();
+        duck.set_reminder_pending(true);
+        assert_eq!(duck.state(), BehaviorState::DuckReminder);
+        duck.update_frame(reminder_count);
+        assert_eq!(
+            (duck.state_ticks, duck.frame),
+            (0, 0),
+            "DuckReminder must start on frame 0"
+        );
+        for _ in 0..ANIMATION_INTERVAL_TICKS {
+            duck.advance(&monitors, 128, 128);
+        }
+        duck.update_frame(reminder_count);
+        assert_eq!(
+            duck.frame,
+            1 % reminder_count,
+            "DuckReminder must keep its attention loop animating"
+        );
+    }
+
+    #[test]
+    fn duck_think_keeps_its_chosen_phrase_frame_per_occurrence() {
+        let frame_count = crate::sprite::frames_for(Species::Duck, BehaviorState::DuckThink).len();
+        let records = record_state_frames(
+            Species::Duck,
+            BehaviorState::DuckThink,
+            frame_count,
+            1000,
+            false,
+        );
+        assert_eq!(records[0].0, 0, "DuckThink phrase starts on state tick 0");
+        let phrase = records[0].1;
+        assert!(phrase < frame_count);
+        assert!(
+            records.iter().all(|&(_, frame)| frame == phrase),
+            "DuckThink must hold one chosen phrase frame: {records:?}"
+        );
+    }
+
+    #[test]
+    fn leclerc_drive_cycle_advances_and_turn_restarts_walk_on_frame_zero() {
+        let monitors = [monitor(0, 6000, 1040)];
+        let scale = Species::Leclerc.scale();
+        let (base_w, base_h) = Species::Leclerc.canvas_size();
+        let pet_w = (base_w * scale) as i32;
+        let pet_h = (base_h * scale) as i32;
+        let drive_count = crate::sprite::frames_for(Species::Leclerc, BehaviorState::Drive).len();
+        let walk_count = crate::sprite::frames_for(Species::Leclerc, BehaviorState::Walk).len();
+        let seed = seed_reaching(Species::Leclerc, BehaviorState::Walk);
+        let mut pet = Pet::new(2500, 1040 - pet_h, Species::Leclerc, seed, false);
+        let mut entered = false;
+        let mut samples = Vec::new();
+        for _ in 0..2000 {
+            pet.advance(&monitors, pet_w, pet_h);
+            if pet.state() == BehaviorState::Drive && !entered {
+                assert_eq!(pet.state_ticks, 0, "Drive entry starts its state clock");
+                entered = true;
+            }
+            if entered && pet.state() == BehaviorState::Drive {
+                pet.update_frame(drive_count);
+                samples.push((pet.state_ticks, pet.frame));
+                if samples.len() == 40 {
+                    break;
+                }
+            }
+        }
+        assert!(entered, "Leclerc must drive");
+        assert_eq!(samples.len(), 40);
+        assert_eq!(samples[0], (0, 0));
+        let state_ticks: Vec<u32> = samples.iter().map(|&(tick, _)| tick).collect();
+        assert_eq!(
+            state_ticks,
+            (0..40).collect::<Vec<u32>>(),
+            "Drive state clock must advance every moving tick without resetting"
+        );
+        for &(tick, frame) in &samples {
+            assert_eq!(
+                frame,
+                ((tick / ANIMATION_INTERVAL_TICKS) as usize) % drive_count,
+                "Drive frame must follow its state clock at tick {tick}: {samples:?}"
+            );
+        }
+        assert!(
+            samples.iter().any(|&(_, frame)| frame == 1),
+            "Leclerc's car cycle must actually animate: {samples:?}"
+        );
+
+        let narrow = [monitor(0, 400, 1040)];
+        let mut pet = Pet::new(240, 1040 - pet_h, Species::Leclerc, 42, false);
+        let mut saw_turn = false;
+        for _ in 0..5000 {
+            let before = pet.state();
+            pet.advance(&narrow, pet_w, pet_h);
+            if before == BehaviorState::Drive && pet.state() == BehaviorState::Walk {
+                pet.update_frame(walk_count);
+                assert_eq!(
+                    (pet.state_ticks, pet.frame),
+                    (0, 0),
+                    "turning into Walk must start the new state on frame 0"
+                );
+                for step in 0..ANIMATION_INTERVAL_TICKS {
+                    pet.advance(&narrow, pet_w, pet_h);
+                    pet.update_frame(walk_count);
+                    assert_eq!(pet.state(), BehaviorState::Walk, "still walking left");
+                    if step + 1 == ANIMATION_INTERVAL_TICKS {
+                        assert_eq!(
+                            pet.frame,
+                            1 % walk_count,
+                            "Walk must keep cycling after the turn"
+                        );
+                    }
+                }
+                saw_turn = true;
+                break;
+            }
+        }
+        assert!(saw_turn, "Leclerc must turn from Drive into Walk");
+    }
+
+    #[test]
+    fn cat_sleep_keeps_its_slow_interval_on_the_state_clock() {
+        let records = record_state_frames(Species::Cat, BehaviorState::Sleep, 2, 1000, false);
+        assert_eq!(records[0], (0, 0));
+        for &(state_tick, frame) in &records {
+            assert_eq!(
+                frame,
+                ((state_tick / SLEEP_ANIMATION_INTERVAL_TICKS) as usize) % 2,
+                "cat Sleep must keep its slow 24-tick interval: tick {state_tick}"
+            );
         }
     }
 }

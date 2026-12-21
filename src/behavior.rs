@@ -380,7 +380,8 @@ impl BehaviorState {
             | BehaviorState::Preen
             | BehaviorState::Quack
             | BehaviorState::DuckThink => (2 * tps, 4 * tps),
-            BehaviorState::Squash => (24, 24),
+            // Four 8-tick poses: squash, deeper squash, rebound, neutral quack.
+            BehaviorState::Squash => (32, 32),
             // Pending health reminder: holds until the user acknowledges it.
             BehaviorState::DuckReminder => (0, 0),
             // Long fire-fist throw with a hold at full extension.
