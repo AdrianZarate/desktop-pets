@@ -1148,6 +1148,7 @@ mod tests {
         let _guard = EnvGuard::set(config::CONFIG_DIR_ENV, temp.path().as_os_str());
         let seeded = config::Selection {
             pato: 1,
+            ace: 0,
             duck_positions: vec![config::DuckPosition { x: 10, y: 20 }],
             ..Default::default()
         };
@@ -1363,6 +1364,32 @@ mod tests {
     }
 
     #[test]
+    fn ace_has_images_with_wide_hiken_gesture_frames() {
+        let ace = PetImages::build(Species::Ace);
+        assert_eq!((ace.width, ace.height), (128, 128), "64x64 at scale 2");
+        assert_eq!(ace.frame_count(BehaviorState::Idle), 3);
+        assert_eq!(ace.frame_count(BehaviorState::Walk), 4);
+        assert_eq!(ace.frame_count(BehaviorState::Sit), 0);
+        assert_eq!(ace.frame_count(BehaviorState::Sleep), 0);
+        for state in [
+            BehaviorState::Hiken,
+            BehaviorState::MeraMera,
+            BehaviorState::HatBow,
+        ] {
+            let count = ace.frame_count(state);
+            assert!((3..=10).contains(&count), "{state:?} frames: {count}");
+        }
+        let hiken_widths: Vec<u32> = (0..ace.frame_count(BehaviorState::Hiken))
+            .map(|frame| ace.image(BehaviorState::Hiken, false, frame).width)
+            .collect();
+        assert!(
+            hiken_widths.iter().any(|&width| width > 128),
+            "Hiken flames must extend beyond the base box: {hiken_widths:?}"
+        );
+        assert!(hiken_widths.iter().all(|&width| width % 2 == 0));
+    }
+
+    #[test]
     fn duck_images_use_in_place_frames_with_bubble_headroom() {
         let duck = PetImages::build(Species::Duck);
         assert_eq!((duck.width, duck.height), (128, 128), "64x64 at scale 2");
@@ -1415,6 +1442,7 @@ mod tests {
             (Species::Leclerc, BehaviorState::Drive),
             (Species::Messi, BehaviorState::Shot),
             (Species::Duck, BehaviorState::DuckThink),
+            (Species::Ace, BehaviorState::Hiken),
         ] {
             let images = PetImages::build(species);
             let pet_w = images.width as i32;
@@ -1443,7 +1471,7 @@ mod tests {
     }
 
     #[test]
-    fn random_species_covers_all_fourteen_including_the_new_characters() {
+    fn random_species_covers_all_fifteen_including_the_new_characters() {
         let mut rng = Xorshift64::new(0x5EED_1234_5678_9ABC);
         let mut seen = vec![0usize; Species::ALL.len()];
         for _ in 0..2000 {
@@ -1457,6 +1485,7 @@ mod tests {
             Species::Messi,
             Species::Cristiano,
             Species::Leclerc,
+            Species::Ace,
         ] {
             assert!(
                 seen[species.index()] > 0,

@@ -81,11 +81,17 @@ pub enum BehaviorState {
     /// Duck: pending health reminder bubble that stays until the user clicks
     /// the duck (never picked by the gesture timer).
     DuckReminder,
+    /// Ace: Hiken (fire fist) thrown forward with wide flame frames.
+    Hiken,
+    /// Ace: Mera Mera, flames swirling around his raised arms.
+    MeraMera,
+    /// Ace: takes off his cowboy hat and bows politely.
+    HatBow,
 }
 
 impl BehaviorState {
     /// Every state defined by the app (superset of any single species set).
-    pub const ALL: [BehaviorState; 38] = [
+    pub const ALL: [BehaviorState; 41] = [
         BehaviorState::Idle,
         BehaviorState::Walk,
         BehaviorState::Sit,
@@ -124,6 +130,9 @@ impl BehaviorState {
         BehaviorState::DuckThink,
         BehaviorState::Squash,
         BehaviorState::DuckReminder,
+        BehaviorState::Hiken,
+        BehaviorState::MeraMera,
+        BehaviorState::HatBow,
     ];
 
     /// The cat is the only animal that still sleeps.
@@ -268,6 +277,17 @@ impl BehaviorState {
         BehaviorState::DuckReminder,
     ];
 
+    /// Ace walks and rests like the other characters and never sits or sleeps.
+    pub const ACE_STATES: [BehaviorState; 7] = [
+        BehaviorState::Idle,
+        BehaviorState::Walk,
+        BehaviorState::Hiken,
+        BehaviorState::MeraMera,
+        BehaviorState::HatBow,
+        BehaviorState::Dragged,
+        BehaviorState::Falling,
+    ];
+
     pub fn index(self) -> usize {
         match self {
             BehaviorState::Idle => 0,
@@ -308,6 +328,9 @@ impl BehaviorState {
             BehaviorState::DuckThink => 35,
             BehaviorState::Squash => 36,
             BehaviorState::DuckReminder => 37,
+            BehaviorState::Hiken => 38,
+            BehaviorState::MeraMera => 39,
+            BehaviorState::HatBow => 40,
         }
     }
 
@@ -360,6 +383,10 @@ impl BehaviorState {
             BehaviorState::Squash => (24, 24),
             // Pending health reminder: holds until the user acknowledges it.
             BehaviorState::DuckReminder => (0, 0),
+            // Long fire-fist throw with a hold at full extension.
+            BehaviorState::Hiken => (80, 80),
+            BehaviorState::MeraMera => (56, 72),
+            BehaviorState::HatBow => (56, 72),
         }
     }
 }
@@ -608,6 +635,7 @@ fn gesture_states(species: Species) -> &'static [BehaviorState] {
         Species::Cristiano => &[FreeKickStance, Siuuu],
         Species::Leclerc => &[Celebrate],
         Species::Duck => &[HeadTilt, Nod, Preen, Quack, DuckThink],
+        Species::Ace => &[Hiken, MeraMera, HatBow],
     }
 }
 
@@ -991,7 +1019,7 @@ mod tests {
         assert!(!Species::Zoro.states().contains(&BehaviorState::EatMeat));
     }
 
-    fn new_character_species() -> [Species; 6] {
+    fn new_character_species() -> [Species; 7] {
         [
             Species::Sanji,
             Species::Tomoe,
@@ -999,6 +1027,7 @@ mod tests {
             Species::Messi,
             Species::Cristiano,
             Species::Leclerc,
+            Species::Ace,
         ]
     }
 
@@ -1158,7 +1187,7 @@ mod tests {
         }
     }
 
-    fn all_species() -> [Species; 14] {
+    fn all_species() -> [Species; 15] {
         [
             Species::Cat,
             Species::Dog,
@@ -1174,6 +1203,7 @@ mod tests {
             Species::Cristiano,
             Species::Leclerc,
             Species::Duck,
+            Species::Ace,
         ]
     }
 
@@ -1200,6 +1230,7 @@ mod tests {
             Species::Cristiano => &[FreeKickStance, Shot, Siuuu],
             Species::Leclerc => &[Celebrate],
             Species::Duck => &[HeadTilt, Nod, Preen, Quack, DuckThink],
+            Species::Ace => &[Hiken, MeraMera, HatBow],
         }
     }
 
@@ -1593,5 +1624,76 @@ mod tests {
             (96, 140),
             "Zoro Meditate keeps its long calm duration"
         );
+    }
+
+    #[test]
+    fn ace_gesture_set_is_exactly_hiken_meramera_and_hatbow() {
+        use BehaviorState::*;
+        assert_eq!(
+            gesture_states(Species::Ace),
+            &[Hiken, MeraMera, HatBow],
+            "Ace's gesture pool must be exactly Hiken, MeraMera and HatBow"
+        );
+        assert_eq!(
+            expected_gesture_states(Species::Ace),
+            &[Hiken, MeraMera, HatBow]
+        );
+        for unexpected in [
+            Idle,
+            Walk,
+            Sit,
+            Sleep,
+            Dragged,
+            Falling,
+            GomuPistol,
+            DiableJambe,
+            Room,
+            Squash,
+        ] {
+            assert!(
+                !gesture_states(Species::Ace).contains(&unexpected),
+                "Ace's gesture pool must not include {unexpected:?}"
+            );
+        }
+        let tps = TICKS_PER_SECOND;
+        let mut observed: Vec<BehaviorState> = Vec::new();
+        for seed in 1..=8u64 {
+            let mut behavior = Behavior::new(Species::Ace, seed * 104_729);
+            for _ in 0..600 * tps {
+                behavior.tick();
+                let state = behavior.state();
+                assert!(
+                    Species::Ace.states().contains(&state),
+                    "Ace entered undeclared {state:?}"
+                );
+                assert!(
+                    !matches!(state, Sit | Sleep),
+                    "Ace must never sit or sleep like an animal"
+                );
+                if gesture_states(Species::Ace).contains(&state) && !observed.contains(&state) {
+                    observed.push(state);
+                }
+            }
+        }
+        for gesture in [Hiken, MeraMera, HatBow] {
+            assert!(
+                observed.contains(&gesture),
+                "Ace never performed {gesture:?}; observed {observed:?}"
+            );
+        }
+        for gesture in &observed {
+            assert!(
+                gesture_states(Species::Ace).contains(gesture),
+                "Ace performed unexpected gesture {gesture:?}"
+            );
+        }
+        for gesture in [Hiken, MeraMera, HatBow] {
+            let (min, max) = duration_range_for(Species::Ace, gesture);
+            assert!(min >= 1, "{gesture:?} needs a positive duration");
+            assert!(
+                max <= 4 * tps,
+                "{gesture:?} must stay within 4 seconds, got {max}"
+            );
+        }
     }
 }

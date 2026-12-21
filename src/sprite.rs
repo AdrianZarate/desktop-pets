@@ -1,3 +1,5 @@
+#[path = "sprite/ace.rs"]
+mod ace;
 #[path = "sprite/cat.rs"]
 mod cat;
 #[path = "sprite/chicken.rs"]
@@ -59,12 +61,13 @@ pub enum Species {
     Cristiano,
     Leclerc,
     Duck,
+    Ace,
 }
 
 impl Species {
     /// Number of species, also the length of the per-species arrays in the
     /// config selection diff.
-    pub const COUNT: usize = 14;
+    pub const COUNT: usize = 15;
 
     pub const ALL: [Species; Species::COUNT] = [
         Species::Cat,
@@ -81,6 +84,7 @@ impl Species {
         Species::Cristiano,
         Species::Leclerc,
         Species::Duck,
+        Species::Ace,
     ];
 
     pub fn label(self) -> &'static str {
@@ -99,6 +103,7 @@ impl Species {
             Species::Cristiano => "Cristiano",
             Species::Leclerc => "Leclerc",
             Species::Duck => "Pato",
+            Species::Ace => "Ace",
         }
     }
 
@@ -118,6 +123,7 @@ impl Species {
             Species::Cristiano => "cristiano",
             Species::Leclerc => "leclerc",
             Species::Duck => "pato",
+            Species::Ace => "ace",
         }
     }
 
@@ -137,6 +143,7 @@ impl Species {
             "cristiano" | "ronaldo" => Some(Species::Cristiano),
             "leclerc" => Some(Species::Leclerc),
             "pato" | "duck" => Some(Species::Duck),
+            "ace" => Some(Species::Ace),
             _ => None,
         }
     }
@@ -157,6 +164,7 @@ impl Species {
             Species::Cristiano => 11,
             Species::Leclerc => 12,
             Species::Duck => 13,
+            Species::Ace => 14,
         }
     }
 
@@ -173,7 +181,8 @@ impl Species {
             | Species::Messi
             | Species::Cristiano
             | Species::Leclerc
-            | Species::Duck => (CHARACTER_SPRITE_SIZE, CHARACTER_SPRITE_SIZE),
+            | Species::Duck
+            | Species::Ace => (CHARACTER_SPRITE_SIZE, CHARACTER_SPRITE_SIZE),
             _ => (SPRITE_WIDTH, SPRITE_HEIGHT),
         }
     }
@@ -189,7 +198,8 @@ impl Species {
             | Species::Messi
             | Species::Cristiano
             | Species::Leclerc
-            | Species::Duck => CHARACTER_SPRITE_SCALE,
+            | Species::Duck
+            | Species::Ace => CHARACTER_SPRITE_SCALE,
             _ => SPRITE_SCALE,
         }
     }
@@ -208,6 +218,7 @@ impl Species {
             Species::Cristiano => &BehaviorState::CRISTIANO_STATES,
             Species::Leclerc => &BehaviorState::LECLERC_STATES,
             Species::Duck => &BehaviorState::DUCK_STATES,
+            Species::Ace => &BehaviorState::ACE_STATES,
             Species::Cat => &BehaviorState::CAT_STATES,
             Species::Dog => &BehaviorState::DOG_STATES,
             Species::Cow => &BehaviorState::COW_STATES,
@@ -782,6 +793,7 @@ pub fn frames_for(species: Species, state: BehaviorState) -> Vec<Sprite> {
         Species::Cristiano => cristiano::frames(state),
         Species::Leclerc => leclerc::frames(state),
         Species::Duck => duck::frames(state),
+        Species::Ace => ace::frames(state),
     }
 }
 
@@ -870,7 +882,8 @@ mod tests {
                 "Messi",
                 "Cristiano",
                 "Leclerc",
-                "Pato"
+                "Pato",
+                "Ace"
             ]
         );
     }
@@ -883,11 +896,52 @@ mod tests {
         assert_eq!(zoro.keyword(), "zoro");
         assert_eq!(luffy.label(), "Luffy");
         assert_eq!(zoro.label(), "Zoro");
-        assert_eq!(Species::ALL.len(), 14);
+        assert_eq!(Species::ALL.len(), 15);
         assert_eq!(Species::ALL.get(5), Some(&luffy));
         assert_eq!(Species::ALL.get(6), Some(&zoro));
         assert_eq!(luffy.index(), 5);
         assert_eq!(zoro.index(), 6);
+    }
+
+    #[test]
+    fn ace_species_parses_keyword_label_canvas_and_states() {
+        assert_eq!(Species::from_keyword("ace"), Some(Species::Ace));
+        assert_eq!(Species::from_keyword("ACE"), Some(Species::Ace));
+        assert_eq!(Species::from_keyword(" Ace "), Some(Species::Ace));
+        assert_eq!(Species::Ace.keyword(), "ace");
+        assert_eq!(Species::Ace.label(), "Ace");
+        assert_eq!(Species::Ace.index(), 14);
+        assert_eq!(Species::ALL[14], Species::Ace);
+        assert_eq!(Species::Ace.canvas_size(), (64, 64));
+        assert_eq!(Species::Ace.scale(), 2);
+        for state in [
+            BehaviorState::Idle,
+            BehaviorState::Walk,
+            BehaviorState::Hiken,
+            BehaviorState::MeraMera,
+            BehaviorState::HatBow,
+            BehaviorState::Dragged,
+            BehaviorState::Falling,
+        ] {
+            assert!(
+                Species::Ace.states().contains(&state),
+                "Ace needs {state:?}"
+            );
+        }
+        assert_eq!(Species::Ace.states().len(), 7);
+        for absent in [
+            BehaviorState::Sit,
+            BehaviorState::Sleep,
+            BehaviorState::GomuPistol,
+            BehaviorState::Room,
+            BehaviorState::Drive,
+            BehaviorState::Squash,
+        ] {
+            assert!(
+                !Species::Ace.states().contains(&absent),
+                "Ace must not own {absent:?}"
+            );
+        }
     }
 
     #[test]
@@ -1254,14 +1308,15 @@ mod tests {
                 | Species::Messi
                 | Species::Cristiano
                 | Species::Leclerc
-                | Species::Duck => {
+                | Species::Duck
+                | Species::Ace => {
                     assert_eq!((width, height, scale), (64, 64, 2), "{species:?}");
                 }
             }
         }
     }
 
-    fn character_species() -> [Species; 8] {
+    fn character_species() -> [Species; 9] {
         [
             Species::Luffy,
             Species::Zoro,
@@ -1271,6 +1326,7 @@ mod tests {
             Species::Messi,
             Species::Cristiano,
             Species::Leclerc,
+            Species::Ace,
         ]
     }
 
@@ -1364,6 +1420,9 @@ mod tests {
             (Species::Cristiano, BehaviorState::Siuuu),
             (Species::Leclerc, BehaviorState::Drive),
             (Species::Leclerc, BehaviorState::Celebrate),
+            (Species::Ace, BehaviorState::Hiken),
+            (Species::Ace, BehaviorState::MeraMera),
+            (Species::Ace, BehaviorState::HatBow),
         ];
         for (species, state) in expected {
             assert!(

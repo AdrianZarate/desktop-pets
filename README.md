@@ -96,6 +96,7 @@ cargo run --release -- --count 3
 cargo run --release -- --pet gato,perro,vaca,caballo,pollo,luffy,zoro
 cargo run --release -- --pet sanji,tomoe,law,messi,cristiano,leclerc
 cargo run --release -- --pet pato
+cargo run --release -- --pet ace
 cargo run --release -- --pet gato,pato,duck
 cargo run --release -- --check-update
 cargo run --release -- --version
@@ -110,8 +111,8 @@ Opciones:
   una cantidad fija, no abre el selector y no pisa la selección guardada
 - `--pet LISTA` — muestra exactamente las especies indicadas, separadas por
   coma: `gato`, `perro`, `vaca`, `caballo`, `pollo`, `luffy`, `zoro`, `sanji`,
-  `tomoe`, `law`, `messi`, `cristiano` (alias `ronaldo`), `leclerc` y `pato`
-  (alias `duck`) (también se aceptan los alias en inglés `cat`, `dog`, `cow`,
+  `tomoe`, `law`, `messi`, `cristiano` (alias `ronaldo`), `leclerc`, `pato`
+  (alias `duck`) y `ace` (también se aceptan los alias en inglés `cat`, `dog`, `cow`,
   `horse`, `chicken`). No distingue mayúsculas y permite repetidas, por
   ejemplo `--pet gato,gato,pollo` o `--pet luffy,zoro`. No abre el selector ni
   modifica la selección guardada. No se puede combinar con `--count` ni con
@@ -137,7 +138,7 @@ Opciones:
 
 Especies disponibles: **Gato**, **Perro**, **Vaca**, **Caballo**, **Pollo**,
 **Luffy**, **Zoro**, **Sanji**, **Tomoe**, **Law**, **Messi**, **Cristiano**,
-**Leclerc** y **Pato**. Todas tienen arte pixel art propio; salvo el Pato, que
+**Leclerc**, **Pato** y **Ace**. Todas tienen arte pixel art propio; salvo el Pato, que
 es un pato de goma quietecito con animaciones en el lugar, todas tienen
 animaciones para reposo, caminata, ser arrastradas y caer. Los animales (Gato, Perro, Vaca, Caballo y
 Pollo) se dibujan en 32×32 píxeles lógicos escalados ×3 y además se sientan;
@@ -157,7 +158,7 @@ siempre del mismo lado del cuerpo: no se intercambian cuando el personaje mira
 hacia la izquierda, y las katanas de Zoro van bien pegadas a la cadera y al
 haramaki con las vainas junto a la pierna en todos sus estados.
 
-Los otros seis personajes (Sanji, Tomoe, Law, Messi, Cristiano y Leclerc)
+Los otros siete personajes (Sanji, Tomoe, Law, Messi, Cristiano, Leclerc y Ace)
 comparten ese mismo estilo chibi de 64×64 píxeles lógicos escalados ×2 y tampoco
 se sientan ni se duermen: cada uno tiene sus propios comportamientos
 característicos, se puede arrastrar y cae con gravedad como el resto.
@@ -213,6 +214,25 @@ característicos, se puede arrastrar y cae con gravedad como el resto.
   caminata o manejo duran hasta 20 s (normalmente entre 8 y 20 s).
 - Cada 25-40 s hace su gesto característico: celebra con puño, trofeo y
   champán, y después retoma la caminata o el manejo.
+
+**Ace** (`--pet ace`)
+
+Portgas D. Ace, fan art chibi de One Piece: sombrero vaquero naranja con las
+dos insignias de caras (sonriente y triste) al frente, pelo negro ondulado,
+pecas, torso desnudo, collar de cuentas rojas, short negro con cinturón y
+bolsillo naranja, botas negras y el tatuaje «ASCE» con la S tachada en su
+brazo izquierdo (queda siempre del mismo lado cuando mira hacia la izquierda,
+igual que los otros detalles asimétricos). Se dibuja en 64×64 píxeles lógicos
+escalados ×2.
+
+- Reposo y caminata como el resto de los personajes.
+- Hiken (Puño de fuego): lanza su puño envuelto en llamas hacia adelante con
+  fotogramas anchos y un puño de fuego gigante; el cuerpo visible queda siempre
+  dentro de la pantalla.
+- Mera Mera: se prende fuego con llamas que envuelven su cuerpo y los brazos
+  levantados.
+- Saludo con el sombrero: se saca el sombrero, hace una reverencia y se lo
+  vuelve a poner.
 
 **Pato** (`--pet pato`, alias `duck`)
 
@@ -283,10 +303,10 @@ extra de compilación.
 
 El selector se abre al iniciar cuando la app no recibe argumentos de línea de
 comandos, y desde **Elegir mascotas…** en el menú de la bandeja. Es una ventana
-fija titulada "Mascota virtual — Elegí tus mascotas" con una grilla de 14
-tarjetas sin barra de desplazamiento, en tres filas (5 arriba con los animales
-y 5 + 4 abajo con los personajes y Pato) para Gato, Perro, Vaca, Caballo,
-Pollo, Luffy, Zoro, Sanji, Tomoe, Law, Messi, Cristiano, Leclerc y Pato. Cada
+fija titulada "Mascota virtual — Elegí tus mascotas" con una grilla de 15
+tarjetas sin barra de desplazamiento, en tres filas de cinco (5 + 5 + 5) para
+Gato, Perro, Vaca, Caballo, Pollo, Luffy, Zoro, Sanji, Tomoe, Law, Messi,
+Cristiano, Leclerc, Pato y Ace. Cada
 tarjeta muestra una vista previa animada grande, el nombre de la especie y un
 control `−` / cantidad / `+`. Cada especie admite entre 0 y 10 mascotas y el
 total está limitado a 32.
@@ -360,7 +380,7 @@ configuración.
 ## Comportamientos de Luffy y Zoro
 
 Luffy y Zoro nunca se sientan ni se duermen como los animales (igual que Sanji,
-Tomoe, Law, Messi, Cristiano y Leclerc): cada uno tiene su propio conjunto de
+Tomoe, Law, Messi, Cristiano, Leclerc y Ace): cada uno tiene su propio conjunto de
 comportamientos característicos, también elegidos al azar. Caminan hasta
 20 s (normalmente entre 8 y 20 s), descansan 2-5 s y cada 25-40 s hacen uno
 de sus gestos.

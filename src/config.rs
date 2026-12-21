@@ -49,6 +49,8 @@ pub struct Selection {
     pub leclerc: usize,
     #[serde(default, alias = "duck")]
     pub pato: usize,
+    #[serde(default)]
+    pub ace: usize,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub duck_positions: Vec<DuckPosition>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -78,6 +80,7 @@ impl Default for Selection {
             cristiano: 0,
             leclerc: 0,
             pato: 0,
+            ace: 0,
             duck_positions: Vec::new(),
             install_prompt_declined_for: None,
         }
@@ -101,6 +104,7 @@ impl Selection {
             Species::Cristiano => self.cristiano,
             Species::Leclerc => self.leclerc,
             Species::Duck => self.pato,
+            Species::Ace => self.ace,
         }
     }
 
@@ -120,6 +124,7 @@ impl Selection {
             Species::Cristiano => self.cristiano = value,
             Species::Leclerc => self.leclerc = value,
             Species::Duck => self.pato = value,
+            Species::Ace => self.ace = value,
         }
     }
 
@@ -171,6 +176,7 @@ impl Selection {
             cristiano: 0,
             leclerc: 0,
             pato: 0,
+            ace: 0,
             duck_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
@@ -494,6 +500,7 @@ mod tests {
             cristiano: 0,
             leclerc: 0,
             pato: 0,
+            ace: 0,
             duck_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
@@ -547,6 +554,7 @@ mod tests {
                 cristiano: 0,
                 leclerc: 0,
                 pato: 0,
+                ace: 0,
                 duck_positions: Vec::new(),
                 install_prompt_declined_for: None,
             }
@@ -572,6 +580,7 @@ mod tests {
             cristiano: 0,
             leclerc: 0,
             pato: 0,
+            ace: 0,
             duck_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
@@ -595,6 +604,7 @@ mod tests {
             cristiano: 0,
             leclerc: 0,
             pato: 0,
+            ace: 0,
             duck_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
@@ -628,6 +638,7 @@ mod tests {
             cristiano: 0,
             leclerc: 0,
             pato: 0,
+            ace: 0,
             duck_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
@@ -675,6 +686,7 @@ mod tests {
             cristiano: 0,
             leclerc: 0,
             pato: 0,
+            ace: 0,
             duck_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
@@ -699,6 +711,7 @@ mod tests {
             cristiano: 0,
             leclerc: 0,
             pato: 0,
+            ace: 0,
             duck_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
@@ -756,14 +769,15 @@ mod tests {
             cristiano: 0,
             leclerc: 0,
             pato: 0,
+            ace: 0,
             duck_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
         assert_eq!(
             diff_selection(&current, &desired),
             SelectionDiff {
-                remove: [1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-                spawn: [0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                remove: [1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                spawn: [0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
             }
         );
         let same = diff_selection(
@@ -783,6 +797,7 @@ mod tests {
                 cristiano: 0,
                 leclerc: 0,
                 pato: 0,
+                ace: 0,
                 duck_positions: Vec::new(),
                 install_prompt_declined_for: None,
             },
@@ -805,12 +820,16 @@ mod tests {
                 cristiano: 0,
                 leclerc: 0,
                 pato: 0,
+                ace: 0,
                 duck_positions: Vec::new(),
                 install_prompt_declined_for: None,
             },
         );
-        assert_eq!(all_gone.remove, [2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        assert_eq!(all_gone.spawn, [0; 14]);
+        assert_eq!(
+            all_gone.remove,
+            [2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        );
+        assert_eq!(all_gone.spawn, [0; 15]);
     }
 
     #[test]
@@ -837,6 +856,7 @@ mod tests {
             cristiano: 0,
             leclerc: 0,
             pato: 0,
+            ace: 0,
             duck_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
@@ -1071,5 +1091,36 @@ mod tests {
         let aliased = load_from_dir(temp.path());
         assert_eq!(aliased.count(Species::Duck), 2);
         assert!(aliased.duck_positions.is_empty());
+    }
+
+    #[test]
+    fn ace_key_round_trips_and_old_config_without_ace_keeps_loading() {
+        let temp = TempDir::new("aceconfig");
+        fs::write(
+            temp.path().join(CONFIG_FILE_NAME),
+            r#"{"cat":2,"dog":1,"pato":1}"#,
+        )
+        .unwrap();
+        let old = load_from_dir(temp.path());
+        assert_eq!(old.count(Species::Cat), 2);
+        assert_eq!(old.count(Species::Dog), 1);
+        assert_eq!(old.count(Species::Duck), 1);
+        assert_eq!(
+            old.count(Species::Ace),
+            0,
+            "old config without ace loads Ace as 0"
+        );
+
+        let mut selection = Selection::default();
+        assert!(selection.remove(Species::Cat));
+        assert!(selection.add(Species::Ace));
+        assert!(selection.add(Species::Ace));
+        assert!(selection.add(Species::Ace));
+        save_to_dir(temp.path(), &selection).unwrap();
+        let text = fs::read_to_string(temp.path().join(CONFIG_FILE_NAME)).unwrap();
+        assert!(text.contains("\"ace\": 3"), "json: {text}");
+        let loaded = load_from_dir(temp.path());
+        assert_eq!(loaded, selection);
+        assert_eq!(loaded.count(Species::Ace), 3);
     }
 }

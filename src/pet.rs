@@ -704,7 +704,10 @@ pub fn animation_frame(state: BehaviorState, tick: u32, frame_count: usize) -> u
         | BehaviorState::Quack
         | BehaviorState::DuckThink
         | BehaviorState::DuckReminder
-        | BehaviorState::Squash => ((tick / ANIMATION_INTERVAL_TICKS) as usize) % frame_count,
+        | BehaviorState::Squash
+        | BehaviorState::Hiken
+        | BehaviorState::MeraMera
+        | BehaviorState::HatBow => ((tick / ANIMATION_INTERVAL_TICKS) as usize) % frame_count,
     }
 }
 
