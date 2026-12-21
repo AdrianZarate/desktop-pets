@@ -344,6 +344,27 @@ impl Pet {
         self.y = y;
     }
 
+    /// Moves the pet with the cursor and keeps a dragged duck facing the
+    /// centre of the monitor it is over, so crossing the middle flips it live.
+    pub fn drag_to_with_monitors(
+        &mut self,
+        monitors: &[MonitorInfo],
+        cursor_x: i32,
+        cursor_y: i32,
+        pet_w: i32,
+    ) {
+        self.drag_to(cursor_x, cursor_y);
+        self.sync_duck_facing(monitors, pet_w);
+    }
+
+    /// Keeps a stationary duck facing the centre of the monitor it sits on.
+    /// Other species keep the facing their movement gave them.
+    pub fn sync_duck_facing(&mut self, monitors: &[MonitorInfo], pet_w: i32) {
+        if self.species == Species::Duck {
+            self.facing_left = monitors::faces_left_toward_centre(monitors, self.x, pet_w);
+        }
+    }
+
     /// Drops a dragged pet. Most species clamp to the nearest monitor span and
     /// enter Falling; the duck stays exactly where it was dropped (clamped to a
     /// monitor work area) or squashes in place when it was a click without drag.
@@ -373,6 +394,7 @@ impl Pet {
         if self.species == Species::Duck {
             self.vy = 0;
             if allow_click && !self.drag_moved {
+                self.sync_duck_facing(monitors, pet_w);
                 self.behavior.enter_squash();
                 self.state_ticks = 0;
                 return true;
@@ -383,6 +405,7 @@ impl Pet {
                 self.x = x;
                 self.y = y;
             }
+            self.sync_duck_facing(monitors, pet_w);
             self.behavior.land();
             self.state_ticks = 0;
             return false;
@@ -440,6 +463,7 @@ impl Pet {
                 self.x = x;
                 self.y = y;
             }
+            self.sync_duck_facing(new_monitors, pet_w);
             return;
         }
         let dragged = self.behavior.state() == BehaviorState::Dragged;
@@ -2598,6 +2622,112 @@ mod tests {
             }
         }
         assert!(saw_turn, "Leclerc must turn from Drive into Walk");
+    }
+
+    #[test]
+    fn duck_drop_faces_toward_the_centre_of_its_monitor() {
+        let monitors = [monitor(0, 1920, 1040)];
+        let pet_w = 128;
+        let pet_h = 128;
+        let mut duck = Pet::new(100, 300, Species::Duck, 42, false);
+        duck.begin_drag(100, 300);
+        duck.drag_to_with_monitors(&monitors, 1200, 300, pet_w);
+        assert!(
+            duck.facing_left,
+            "duck dragged into the right half faces left while held"
+        );
+        duck.release_drag(&monitors, pet_w, pet_h);
+        assert_eq!((duck.x, duck.y), (1200, 300));
+        assert!(
+            duck.facing_left,
+            "duck dropped in the right half faces left"
+        );
+
+        let mut duck = Pet::new(1200, 300, Species::Duck, 42, true);
+        duck.begin_drag(1200, 300);
+        duck.drag_to_with_monitors(&monitors, 100, 300, pet_w);
+        assert!(!duck.facing_left);
+        duck.release_drag(&monitors, pet_w, pet_h);
+        assert_eq!((duck.x, duck.y), (100, 300));
+        assert!(
+            !duck.facing_left,
+            "duck dropped in the left half faces right"
+        );
+    }
+
+    #[test]
+    fn duck_dragging_across_the_middle_flips_live() {
+        let monitors = [monitor(0, 1920, 1040)];
+        let mut duck = Pet::new(100, 300, Species::Duck, 42, false);
+        duck.begin_drag(100, 300);
+        duck.drag_to_with_monitors(&monitors, 200, 300, 128);
+        assert!(!duck.facing_left, "left half faces right");
+        duck.drag_to_with_monitors(&monitors, 1200, 300, 128);
+        assert_eq!(duck.state(), BehaviorState::Dragged);
+        assert!(duck.facing_left, "crossing into the right half flips left");
+        duck.drag_to_with_monitors(&monitors, 400, 300, 128);
+        assert!(
+            !duck.facing_left,
+            "crossing back into the left half flips right again"
+        );
+        duck.release_drag(&monitors, 128, 128);
+        assert!(!duck.facing_left);
+    }
+
+    #[test]
+    fn duck_monitor_change_re_evaluates_facing() {
+        let old = [monitor(0, 1920, 1040)];
+        let new = [monitor(0, 1280, 1040)];
+        let mut duck = Pet::new(700, 500, Species::Duck, 42, false);
+        // Centre 764: left half on the 1920 monitor, right half on the 1280 one.
+        duck.adjust_to_monitors(&old, &new, 128, 128);
+        assert_eq!((duck.x, duck.y), (700, 500));
+        assert!(
+            duck.facing_left,
+            "monitor change re-evaluates the duck toward the new centre"
+        );
+        duck.adjust_to_monitors(&new, &old, 128, 128);
+        assert!(
+            !duck.facing_left,
+            "widening the monitor flips the duck back toward the new centre"
+        );
+
+        let monitors = [monitor(0, 1920, 1040), monitor(-1280, 0, 1024)];
+        let mut secondary = Pet::new(-200, 500, Species::Duck, 42, false);
+        secondary.adjust_to_monitors(&monitors, &monitors, 128, 128);
+        assert_eq!((secondary.x, secondary.y), (-200, 500));
+        assert!(
+            secondary.facing_left,
+            "the duck on the negative-origin monitor faces its own centre (right half)"
+        );
+    }
+
+    #[test]
+    fn non_duck_species_keep_their_walking_facing() {
+        let monitors = [monitor(0, 1920, 1040)];
+        let mut cat = Pet::new(1200, 800, Species::Cat, 42, false);
+        cat.begin_drag(1200, 800);
+        cat.drag_to_with_monitors(&monitors, 1300, 800, 48);
+        assert!(!cat.facing_left, "a dragged cat keeps its facing");
+        cat.release_drag(&monitors, 48, 48);
+        assert!(
+            !cat.facing_left,
+            "only the duck faces the monitor centre when dropped"
+        );
+        let old = [monitor(0, 1920, 1040)];
+        let new = [monitor(0, 1280, 1040)];
+        cat.adjust_to_monitors(&old, &new, 48, 48);
+        assert!(
+            !cat.facing_left,
+            "only the duck re-evaluates facing on monitor changes"
+        );
+
+        let mut cat_left = Pet::new(1200, 800, Species::Cat, 42, true);
+        cat_left.begin_drag(1200, 800);
+        cat_left.drag_to_with_monitors(&monitors, 100, 800, 48);
+        assert!(cat_left.facing_left);
+        cat_left.cancel_drag(&monitors, 48, 48);
+        assert!(cat_left.facing_left);
     }
 
     #[test]

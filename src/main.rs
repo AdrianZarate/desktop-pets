@@ -517,7 +517,10 @@ fn run(
                     cursor_y,
                 } => {
                     if let Some(instance) = pets.iter_mut().find(|i| i.window.id() == hwnd) {
-                        instance.pet.drag_to(cursor_x, cursor_y);
+                        let pet_width = instance.images.width as i32;
+                        instance
+                            .pet
+                            .drag_to_with_monitors(&available, cursor_x, cursor_y, pet_width);
                     }
                 }
                 window::PetInputEvent::End {
@@ -718,6 +721,22 @@ fn elapsed_since(start: SystemTime) -> Duration {
         .unwrap_or(Duration::ZERO)
 }
 
+/// Facing for a newly spawned pet: a duck faces the centre of the monitor it
+/// sits on, while every other species keeps its random walking direction.
+fn spawn_facing_left(
+    species: Species,
+    monitors: &[MonitorInfo],
+    x: i32,
+    pet_w: i32,
+    random_left: bool,
+) -> bool {
+    if species == Species::Duck {
+        monitors::faces_left_toward_centre(monitors, x, pet_w)
+    } else {
+        random_left
+    }
+}
+
 fn spawn_pet(
     available: &[MonitorInfo],
     rng: &mut Xorshift64,
@@ -740,6 +759,7 @@ fn spawn_pet(
     };
     pet.x = x;
     pet.y = y;
+    pet.facing_left = spawn_facing_left(species, available, x, pet_width, facing_left);
     let state = pet.state();
     let frame_count = images.frame_count(state);
     pet.update_frame(frame_count);
@@ -813,6 +833,10 @@ fn apply_selection(
             next_spawn_index += 1;
             pets.push(instance);
         }
+    }
+    for instance in pets.iter_mut() {
+        let pet_width = instance.images.width as i32;
+        instance.pet.sync_duck_facing(available, pet_width);
     }
     Ok(())
 }
@@ -1125,6 +1149,25 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn duck_spawns_facing_the_monitor_centre_and_other_species_keep_random_facing() {
+        let monitors = [MonitorInfo {
+            monitor: Rect::new(0, 0, 1920, 1080),
+            work: Rect::new(0, 40, 1920, 1040),
+            primary: true,
+        }];
+        assert!(
+            spawn_facing_left(Species::Duck, &monitors, 1400, 128, false),
+            "a duck restored in the right half faces left even if random facing was right"
+        );
+        assert!(
+            !spawn_facing_left(Species::Duck, &monitors, 100, 128, true),
+            "a duck restored in the left half faces right even if random facing was left"
+        );
+        assert!(spawn_facing_left(Species::Cat, &monitors, 1400, 48, true));
+        assert!(!spawn_facing_left(Species::Cat, &monitors, 100, 48, false));
     }
 
     #[test]

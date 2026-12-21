@@ -253,6 +253,10 @@ píxeles lógicos escalados ×2, igual que los personajes.
   derecha del área de trabajo principal. Si hay varios patos, se acomodan con
   un pequeño desfase para no superponerse exactamente.
 - Un **clic sin arrastrar** lo aplasta un instante con un globo de “¡Cuac!”.
+- **Mira hacia el centro del monitor** donde está: en la mitad derecha mira
+  hacia la izquierda y en la mitad izquierda mira hacia la derecha (en el
+  medio exacto mira hacia la izquierda); se actualiza al soltarlo, al
+  arrastrarlo y si cambia la disposición de monitores.
 - En reposo se balancea suavemente y parpadea; cada 25-40 s hace uno de sus
   gestos en el lugar: inclina la cabeza como escuchando, asiente, se acicala
   las plumas, hace “¡Cuac!” o muestra una frase para pensar: “Contame…”,

@@ -341,6 +341,36 @@ pub fn restore_duck_position(
     Some(candidate)
 }
 
+/// Whether a stationary duck whose box is `[x, x + w)` faces left so it looks
+/// toward the centre of the work area of the monitor it sits on. A centre in
+/// the right half faces left; a centre in the left half faces right. A centre
+/// exactly on the monitor's horizontal middle counts as the right half (faces
+/// left), keeping the rule stable. The monitor is the one whose work area
+/// contains the box centre horizontally, or the nearest work area when the
+/// centre falls in a gap or past the desktop.
+pub fn faces_left_toward_centre(monitors: &[MonitorInfo], x: i32, w: i32) -> bool {
+    if monitors.is_empty() {
+        return false;
+    }
+    let center_x = x + w / 2;
+    let monitor = monitors
+        .iter()
+        .find(|m| center_x >= m.work.left && center_x < m.work.right)
+        .or_else(|| {
+            monitors.iter().min_by_key(|m| {
+                if center_x < m.work.left {
+                    m.work.left - center_x
+                } else {
+                    center_x - (m.work.right - 1)
+                }
+            })
+        })
+        .expect("monitors is not empty");
+    let twice_center = 2 * center_x as i64;
+    let twice_middle = monitor.work.left as i64 + monitor.work.right as i64;
+    twice_center >= twice_middle
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -568,5 +598,52 @@ mod tests {
         assert_eq!(first, (400, 400));
         assert_ne!(second, first);
         assert!(is_inside_work_area(&monitors, second.0, second.1, pet, pet));
+    }
+
+    #[test]
+    fn faces_left_toward_centre_picks_the_half_of_the_monitor_it_sits_on() {
+        let monitors = [full_monitor(0, 0, 1920, 1040, true)];
+        let pet = 128;
+        // Box centre = x + 64; monitor middle is 960.
+        assert!(!faces_left_toward_centre(&monitors, 0, pet));
+        assert!(!faces_left_toward_centre(&monitors, 831, pet));
+        assert!(
+            faces_left_toward_centre(&monitors, 897, pet),
+            "centre 961 is past the middle: faces left"
+        );
+        assert!(faces_left_toward_centre(&monitors, 1792, pet));
+        assert!(
+            faces_left_toward_centre(&monitors, 896, pet),
+            "exact middle is stable and counts as the right half: faces left"
+        );
+        assert!(!faces_left_toward_centre(&[], 0, pet));
+    }
+
+    #[test]
+    fn faces_left_toward_centre_uses_work_area_and_secondary_monitor_origin() {
+        let monitors = [
+            full_monitor(0, 0, 1920, 1040, true),
+            full_monitor(-1280, 0, 0, 1024, false),
+        ];
+        let pet = 128;
+        // Secondary work area [-1280, 0): middle -640.
+        assert!(!faces_left_toward_centre(&monitors, -1280, pet));
+        assert!(!faces_left_toward_centre(&monitors, -768, pet));
+        assert!(faces_left_toward_centre(&monitors, -704, pet));
+        assert!(faces_left_toward_centre(&monitors, -640, pet));
+        assert!(faces_left_toward_centre(&monitors, -128, pet));
+        // Primary monitor still uses its own span.
+        assert!(!faces_left_toward_centre(&monitors, 100, pet));
+        assert!(faces_left_toward_centre(&monitors, 1700, pet));
+
+        // The work area, not the raw monitor bounds, defines the middle.
+        let inset = [MonitorInfo {
+            monitor: Rect::new(0, 0, 1920, 1080),
+            work: Rect::new(100, 40, 1700, 1040),
+            primary: true,
+        }];
+        // Work middle = (100 + 1700) / 2 = 900.
+        assert!(!faces_left_toward_centre(&inset, 835, pet));
+        assert!(faces_left_toward_centre(&inset, 836, pet));
     }
 }
