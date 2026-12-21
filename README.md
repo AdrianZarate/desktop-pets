@@ -291,8 +291,9 @@ lado cuando mira hacia la izquierda.
 
 **Asta** (`--pet asta`)
 
-Asta de Black Clover, fan art chibi dibujado por código: pelo gris ceniza
-despeinado y parado, cinta en la frente con la marca del Toro Negro, túnica
+Asta de Black Clover, fan art chibi dibujado por código: pelo negro
+despeinado y en puntas, con reflejos gris oscuro; cinta en la frente con la marca
+del Toro Negro, túnica
 negra con cuello blanco, ribetes y faja dorados, botas pesadas y la enorme
 espada mata demonios (Demon-Slayer) siempre a su lado. Se dibuja en 64×64
 píxeles lógicos escalados ×2.
