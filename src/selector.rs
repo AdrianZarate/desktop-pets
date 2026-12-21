@@ -35,12 +35,12 @@ struct SelectorUpdateState {
 
 const AUTOSTART_REFRESH_INTERVAL: f64 = 2.0;
 const HEADER_SUBTITLE: &str = "Elegí cuántas mascotas querés soltar en tu pantalla";
-const WINDOW_WIDTH: f32 = 880.0;
+const WINDOW_WIDTH: f32 = 1050.0;
 const WINDOW_HEIGHT: f32 = 770.0;
 const PREVIEW_SIZE: f32 = 128.0;
 const CARD_WIDTH: f32 = 160.0;
 const CARD_HEIGHT: f32 = 192.0;
-const CARD_COLUMNS: usize = 5;
+const CARD_COLUMNS: usize = 6;
 const CARD_SPACING: f32 = 10.0;
 const ROW_GAP: f32 = 10.0;
 /// Pet simulation runs at roughly 30 ticks per second; the selector preview
@@ -427,12 +427,15 @@ fn render_selector(
         .show(ctx, |ui| {
             let content_width = ui.available_width();
             ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-            // 15 cards in 3 rows of five (5 + 5 + 5), all visible without
-            // a scrollbar.
+            // 16 cards in 3 rows (6 + 5 + 5), all visible without a
+            // scrollbar. The first row stacks the sixth column, the rest fit
+            // in five columns.
+            let first_row = CARD_COLUMNS;
+            let second_row = first_row + CARD_COLUMNS - 1;
             let rows: [&[Species]; 3] = [
-                &Species::ALL[..CARD_COLUMNS],
-                &Species::ALL[CARD_COLUMNS..CARD_COLUMNS * 2],
-                &Species::ALL[CARD_COLUMNS * 2..],
+                &Species::ALL[..first_row],
+                &Species::ALL[first_row..second_row],
+                &Species::ALL[second_row..],
             ];
             for (row_index, row) in rows.iter().enumerate() {
                 if row_index > 0 {
@@ -743,6 +746,7 @@ fn species_backdrop(species: Species) -> Color32 {
         Species::Leclerc => Color32::from_rgb(255, 220, 208),
         Species::Duck => Color32::from_rgb(206, 240, 245),
         Species::Ace => Color32::from_rgb(255, 236, 200),
+        Species::Spiderman => Color32::from_rgb(252, 224, 232),
     }
 }
 
@@ -804,7 +808,7 @@ mod tests {
             })
             .map(|(rect, _)| *rect)
             .collect();
-        assert_eq!(cards.len(), 15);
+        assert_eq!(cards.len(), 16);
         for card in &cards {
             assert!(
                 window.contains_rect(*card),
@@ -852,8 +856,8 @@ mod tests {
 
     #[test]
     fn window_is_fixed_and_compact() {
-        assert_eq!((WINDOW_WIDTH, WINDOW_HEIGHT), (880.0, 770.0));
-        assert_eq!(CARD_COLUMNS, 5);
+        assert_eq!((WINDOW_WIDTH, WINDOW_HEIGHT), (1050.0, 770.0));
+        assert_eq!(CARD_COLUMNS, 6);
         assert_eq!(preview_scale(Species::Cat), 4);
         assert_eq!(preview_scale(Species::Luffy), 2);
         assert_eq!(preview_scale(Species::Zoro), 2);
@@ -866,10 +870,11 @@ mod tests {
             Species::Leclerc,
             Species::Duck,
             Species::Ace,
+            Species::Spiderman,
         ] {
             assert_eq!(preview_scale(species), 2, "{species:?}");
         }
-        assert_eq!(Species::ALL.len(), 15);
+        assert_eq!(Species::ALL.len(), 16);
     }
 
     #[test]
@@ -900,7 +905,7 @@ mod tests {
     }
 
     #[test]
-    fn selector_renders_fifteen_cards_without_overlap_in_rows_5_5_5() {
+    fn selector_renders_sixteen_cards_without_overlap_in_rows_6_5_5() {
         let mut harness = HeadlessSelector::new();
         let mut selection = Selection::default();
         let (_, output) = harness.frame(&mut selection, Vec::new());
@@ -921,6 +926,7 @@ mod tests {
             "Leclerc",
             "Pato",
             "Ace",
+            "Spiderman",
         ] {
             assert!(
                 texts.iter().any(|(text, _)| text == label),
@@ -942,7 +948,7 @@ mod tests {
             })
             .map(|(rect, _)| rect)
             .collect();
-        assert_eq!(cards.len(), 15, "expected 15 species cards, got {cards:?}");
+        assert_eq!(cards.len(), 16, "expected 16 species cards, got {cards:?}");
         for (index, card) in cards.iter().enumerate() {
             assert!(
                 window.contains_rect(*card),
@@ -968,7 +974,7 @@ mod tests {
                 .expect("card row");
             per_row[row] += 1;
         }
-        assert_eq!(per_row, vec![5, 5, 5], "rows must be 5+5+5");
+        assert_eq!(per_row, vec![6, 5, 5], "rows must be 6+5+5");
     }
 
     #[test]
@@ -984,6 +990,7 @@ mod tests {
             Species::Leclerc,
             Species::Duck,
             Species::Ace,
+            Species::Spiderman,
         ] {
             let before = selection.count(species);
             assert!(!harness.click(&mut selection, species, "+"));
@@ -1321,6 +1328,7 @@ mod tests {
             leclerc: 0,
             pato: 0,
             ace: 0,
+            spiderman: 0,
             duck_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
@@ -1350,6 +1358,7 @@ mod tests {
             leclerc: 0,
             pato: 0,
             ace: 0,
+            spiderman: 0,
             duck_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
@@ -1386,6 +1395,7 @@ mod tests {
             leclerc: 0,
             pato: 0,
             ace: 0,
+            spiderman: 0,
             duck_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
@@ -1410,6 +1420,7 @@ mod tests {
                 leclerc: 0,
                 pato: 0,
                 ace: 0,
+                spiderman: 0,
                 duck_positions: Vec::new(),
                 install_prompt_declined_for: None,
             }

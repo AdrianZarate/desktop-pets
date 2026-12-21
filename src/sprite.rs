@@ -24,6 +24,8 @@ mod luffy;
 mod messi;
 #[path = "sprite/sanji.rs"]
 mod sanji;
+#[path = "sprite/spiderman.rs"]
+mod spiderman;
 #[path = "sprite/text.rs"]
 mod text;
 #[path = "sprite/tomoe.rs"]
@@ -62,12 +64,13 @@ pub enum Species {
     Leclerc,
     Duck,
     Ace,
+    Spiderman,
 }
 
 impl Species {
     /// Number of species, also the length of the per-species arrays in the
     /// config selection diff.
-    pub const COUNT: usize = 15;
+    pub const COUNT: usize = 16;
 
     pub const ALL: [Species; Species::COUNT] = [
         Species::Cat,
@@ -85,6 +88,7 @@ impl Species {
         Species::Leclerc,
         Species::Duck,
         Species::Ace,
+        Species::Spiderman,
     ];
 
     pub fn label(self) -> &'static str {
@@ -104,6 +108,7 @@ impl Species {
             Species::Leclerc => "Leclerc",
             Species::Duck => "Pato",
             Species::Ace => "Ace",
+            Species::Spiderman => "Spiderman",
         }
     }
 
@@ -124,6 +129,7 @@ impl Species {
             Species::Leclerc => "leclerc",
             Species::Duck => "pato",
             Species::Ace => "ace",
+            Species::Spiderman => "spiderman",
         }
     }
 
@@ -144,6 +150,7 @@ impl Species {
             "leclerc" => Some(Species::Leclerc),
             "pato" | "duck" => Some(Species::Duck),
             "ace" => Some(Species::Ace),
+            "spiderman" | "spidey" => Some(Species::Spiderman),
             _ => None,
         }
     }
@@ -165,6 +172,7 @@ impl Species {
             Species::Leclerc => 12,
             Species::Duck => 13,
             Species::Ace => 14,
+            Species::Spiderman => 15,
         }
     }
 
@@ -182,7 +190,8 @@ impl Species {
             | Species::Cristiano
             | Species::Leclerc
             | Species::Duck
-            | Species::Ace => (CHARACTER_SPRITE_SIZE, CHARACTER_SPRITE_SIZE),
+            | Species::Ace
+            | Species::Spiderman => (CHARACTER_SPRITE_SIZE, CHARACTER_SPRITE_SIZE),
             _ => (SPRITE_WIDTH, SPRITE_HEIGHT),
         }
     }
@@ -199,7 +208,8 @@ impl Species {
             | Species::Cristiano
             | Species::Leclerc
             | Species::Duck
-            | Species::Ace => CHARACTER_SPRITE_SCALE,
+            | Species::Ace
+            | Species::Spiderman => CHARACTER_SPRITE_SCALE,
             _ => SPRITE_SCALE,
         }
     }
@@ -219,6 +229,7 @@ impl Species {
             Species::Leclerc => &BehaviorState::LECLERC_STATES,
             Species::Duck => &BehaviorState::DUCK_STATES,
             Species::Ace => &BehaviorState::ACE_STATES,
+            Species::Spiderman => &BehaviorState::SPIDERMAN_STATES,
             Species::Cat => &BehaviorState::CAT_STATES,
             Species::Dog => &BehaviorState::DOG_STATES,
             Species::Cow => &BehaviorState::COW_STATES,
@@ -794,6 +805,7 @@ pub fn frames_for(species: Species, state: BehaviorState) -> Vec<Sprite> {
         Species::Leclerc => leclerc::frames(state),
         Species::Duck => duck::frames(state),
         Species::Ace => ace::frames(state),
+        Species::Spiderman => spiderman::frames(state),
     }
 }
 
@@ -883,7 +895,8 @@ mod tests {
                 "Cristiano",
                 "Leclerc",
                 "Pato",
-                "Ace"
+                "Ace",
+                "Spiderman"
             ]
         );
     }
@@ -896,7 +909,7 @@ mod tests {
         assert_eq!(zoro.keyword(), "zoro");
         assert_eq!(luffy.label(), "Luffy");
         assert_eq!(zoro.label(), "Zoro");
-        assert_eq!(Species::ALL.len(), 15);
+        assert_eq!(Species::ALL.len(), 16);
         assert_eq!(Species::ALL.get(5), Some(&luffy));
         assert_eq!(Species::ALL.get(6), Some(&zoro));
         assert_eq!(luffy.index(), 5);
@@ -940,6 +953,56 @@ mod tests {
             assert!(
                 !Species::Ace.states().contains(&absent),
                 "Ace must not own {absent:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn spiderman_species_parses_keyword_alias_label_canvas_and_states() {
+        assert_eq!(Species::from_keyword("spiderman"), Some(Species::Spiderman));
+        assert_eq!(Species::from_keyword("SPIDERMAN"), Some(Species::Spiderman));
+        assert_eq!(
+            Species::from_keyword(" Spiderman "),
+            Some(Species::Spiderman)
+        );
+        assert_eq!(Species::from_keyword("spidey"), Some(Species::Spiderman));
+        assert_eq!(Species::from_keyword("SPIDEY"), Some(Species::Spiderman));
+        assert_eq!(Species::from_keyword(" Spidey "), Some(Species::Spiderman));
+        assert_eq!(Species::Spiderman.keyword(), "spiderman");
+        assert_eq!(Species::Spiderman.label(), "Spiderman");
+        assert_eq!(Species::Spiderman.index(), 15);
+        assert_eq!(Species::ALL[15], Species::Spiderman);
+        assert_eq!(Species::Spiderman.canvas_size(), (64, 64));
+        assert_eq!(Species::Spiderman.scale(), 2);
+        for state in [
+            BehaviorState::Idle,
+            BehaviorState::Walk,
+            BehaviorState::Pose,
+            BehaviorState::WebShoot,
+            BehaviorState::ClimbWall,
+            BehaviorState::WebSwing,
+            BehaviorState::HangUpsideDown,
+            BehaviorState::Dragged,
+            BehaviorState::Falling,
+        ] {
+            assert!(
+                Species::Spiderman.states().contains(&state),
+                "Spiderman needs {state:?}"
+            );
+        }
+        assert_eq!(Species::Spiderman.states().len(), 9);
+        for absent in [
+            BehaviorState::Sit,
+            BehaviorState::Sleep,
+            BehaviorState::Hiken,
+            BehaviorState::GomuPistol,
+            BehaviorState::Room,
+            BehaviorState::Drive,
+            BehaviorState::Squash,
+        ] {
+            assert!(
+                !Species::Spiderman.states().contains(&absent),
+                "Spiderman must not own {absent:?}"
             );
         }
     }
@@ -1309,14 +1372,15 @@ mod tests {
                 | Species::Cristiano
                 | Species::Leclerc
                 | Species::Duck
-                | Species::Ace => {
+                | Species::Ace
+                | Species::Spiderman => {
                     assert_eq!((width, height, scale), (64, 64, 2), "{species:?}");
                 }
             }
         }
     }
 
-    fn character_species() -> [Species; 9] {
+    fn character_species() -> [Species; 10] {
         [
             Species::Luffy,
             Species::Zoro,
@@ -1327,6 +1391,7 @@ mod tests {
             Species::Cristiano,
             Species::Leclerc,
             Species::Ace,
+            Species::Spiderman,
         ]
     }
 
@@ -1423,6 +1488,11 @@ mod tests {
             (Species::Ace, BehaviorState::Hiken),
             (Species::Ace, BehaviorState::MeraMera),
             (Species::Ace, BehaviorState::HatBow),
+            (Species::Spiderman, BehaviorState::Pose),
+            (Species::Spiderman, BehaviorState::WebShoot),
+            (Species::Spiderman, BehaviorState::ClimbWall),
+            (Species::Spiderman, BehaviorState::WebSwing),
+            (Species::Spiderman, BehaviorState::HangUpsideDown),
         ];
         for (species, state) in expected {
             assert!(
@@ -1561,6 +1631,11 @@ mod tests {
                         | BehaviorState::Shambles
                         | BehaviorState::Dragged
                         | BehaviorState::Falling
+                        // Spiderman's wall/swing/hang frames attach to the wall
+                        // side or the web line at the top edge, not the floor.
+                        | BehaviorState::ClimbWall
+                        | BehaviorState::WebSwing
+                        | BehaviorState::HangUpsideDown
                 ) {
                     continue;
                 }

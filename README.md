@@ -59,7 +59,8 @@ carpeta de instalación y la carpeta de accesos directos.
 
 Este es un proyecto de fans, sin fines de lucro y sin afiliación ni respaldo de
 los titulares de derechos. One Piece (Eiichiro Oda / Shueisha / Toei Animation),
-Kamisama Hajimemashita (Julietta Suzuki / Hakusensha) y sus personajes
+Kamisama Hajimemashita (Julietta Suzuki / Hakusensha), Spiderman (Marvel) y sus
+personajes
 pertenecen a sus dueños. Lionel Messi, Cristiano Ronaldo y Charles Leclerc son
 personas reales representadas como caricaturas sin afiliación, y los nombres y
 uniformes de selecciones y equipos pertenecen a sus dueños. Si algún titular de
@@ -97,6 +98,7 @@ cargo run --release -- --pet gato,perro,vaca,caballo,pollo,luffy,zoro
 cargo run --release -- --pet sanji,tomoe,law,messi,cristiano,leclerc
 cargo run --release -- --pet pato
 cargo run --release -- --pet ace
+cargo run --release -- --pet spiderman
 cargo run --release -- --pet gato,pato,duck
 cargo run --release -- --check-update
 cargo run --release -- --version
@@ -112,7 +114,8 @@ Opciones:
 - `--pet LISTA` — muestra exactamente las especies indicadas, separadas por
   coma: `gato`, `perro`, `vaca`, `caballo`, `pollo`, `luffy`, `zoro`, `sanji`,
   `tomoe`, `law`, `messi`, `cristiano` (alias `ronaldo`), `leclerc`, `pato`
-  (alias `duck`) y `ace` (también se aceptan los alias en inglés `cat`, `dog`, `cow`,
+  (alias `duck`), `ace` y `spiderman` (alias `spidey`) (también se aceptan los
+  alias en inglés `cat`, `dog`, `cow`,
   `horse`, `chicken`). No distingue mayúsculas y permite repetidas, por
   ejemplo `--pet gato,gato,pollo` o `--pet luffy,zoro`. No abre el selector ni
   modifica la selección guardada. No se puede combinar con `--count` ni con
@@ -138,7 +141,7 @@ Opciones:
 
 Especies disponibles: **Gato**, **Perro**, **Vaca**, **Caballo**, **Pollo**,
 **Luffy**, **Zoro**, **Sanji**, **Tomoe**, **Law**, **Messi**, **Cristiano**,
-**Leclerc**, **Pato** y **Ace**. Todas tienen arte pixel art propio; salvo el Pato, que
+**Leclerc**, **Pato**, **Ace** y **Spiderman**. Todas tienen arte pixel art propio; salvo el Pato, que
 es un pato de goma quietecito con animaciones en el lugar, todas tienen
 animaciones para reposo, caminata, ser arrastradas y caer. Los animales (Gato, Perro, Vaca, Caballo y
 Pollo) se dibujan en 32×32 píxeles lógicos escalados ×3 y además se sientan;
@@ -158,8 +161,8 @@ siempre del mismo lado del cuerpo: no se intercambian cuando el personaje mira
 hacia la izquierda, y las katanas de Zoro van bien pegadas a la cadera y al
 haramaki con las vainas junto a la pierna en todos sus estados.
 
-Los otros siete personajes (Sanji, Tomoe, Law, Messi, Cristiano, Leclerc y Ace)
-comparten ese mismo estilo chibi de 64×64 píxeles lógicos escalados ×2 y tampoco
+Los otros ocho personajes (Sanji, Tomoe, Law, Messi, Cristiano, Leclerc, Ace y
+Spiderman) comparten ese mismo estilo chibi de 64×64 píxeles lógicos escalados ×2 y tampoco
 se sientan ni se duermen: cada uno tiene sus propios comportamientos
 característicos, se puede arrastrar y cae con gravedad como el resto.
 
@@ -233,6 +236,24 @@ escalados ×2.
   levantados.
 - Saludo con el sombrero: se saca el sombrero, hace una reverencia y se lo
   vuelve a poner.
+
+**Spiderman** (`--pet spiderman`, alias `spidey`)
+
+El héroe arácnido con su traje clásico rojo y azul: máscara roja con líneas de
+telara negras y grandes lentes blancos con borde negro, torso rojo con telaraña
+negra y el emblema de la araña en el pecho, costados y piernas azules y botas
+rojas. Se dibuja en 64×64 píxeles lógicos escalados ×2, y el emblema del pecho
+queda siempre del mismo lado cuando mira hacia la izquierda.
+
+- Reposo y caminata como el resto de los personajes.
+- Pose de Spiderman: se agacha en la pose clásica de cuclillas con una mano
+  apoyada en el piso y vuelve a levantarse.
+- Tirar telaraña: extiende el brazo y dispara un hilo de telaraña hacia
+  adelante con fotogramas anchos, mantiene la telaraña extendida un instante y
+  la recoge; el cuerpo visible queda siempre dentro de la pantalla.
+- Próximamente: sus movimientos especiales de trepar por el borde de la
+  pantalla, columpiarse con la telaraña y colgarse de cabeza; los fotogramas de
+  esas animaciones ya están dibujados.
 
 **Pato** (`--pet pato`, alias `duck`)
 
@@ -308,9 +329,9 @@ extra de compilación.
 El selector se abre al iniciar cuando la app no recibe argumentos de línea de
 comandos, y desde **Elegir mascotas…** en el menú de la bandeja. Es una ventana
 fija titulada "Mascota virtual — Elegí tus mascotas" con una grilla de 15
-tarjetas sin barra de desplazamiento, en tres filas de cinco (5 + 5 + 5) para
+tarjetas sin barra de desplazamiento, en tres filas (6 + 5 + 5) para
 Gato, Perro, Vaca, Caballo, Pollo, Luffy, Zoro, Sanji, Tomoe, Law, Messi,
-Cristiano, Leclerc, Pato y Ace. Cada
+Cristiano, Leclerc, Pato, Ace y Spiderman. Cada
 tarjeta muestra una vista previa animada grande, el nombre de la especie y un
 control `−` / cantidad / `+`. Cada especie admite entre 0 y 10 mascotas y el
 total está limitado a 32.
@@ -384,7 +405,7 @@ configuración.
 ## Comportamientos de Luffy y Zoro
 
 Luffy y Zoro nunca se sientan ni se duermen como los animales (igual que Sanji,
-Tomoe, Law, Messi, Cristiano, Leclerc y Ace): cada uno tiene su propio conjunto de
+Tomoe, Law, Messi, Cristiano, Leclerc, Ace y Spiderman): cada uno tiene su propio conjunto de
 comportamientos característicos, también elegidos al azar. Caminan hasta
 20 s (normalmente entre 8 y 20 s), descansan 2-5 s y cada 25-40 s hacen uno
 de sus gestos.

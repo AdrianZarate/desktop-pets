@@ -1192,6 +1192,7 @@ mod tests {
         let seeded = config::Selection {
             pato: 1,
             ace: 0,
+            spiderman: 0,
             duck_positions: vec![config::DuckPosition { x: 10, y: 20 }],
             ..Default::default()
         };
@@ -1433,6 +1434,38 @@ mod tests {
     }
 
     #[test]
+    fn spiderman_has_images_with_wide_web_shoot_frames() {
+        let spiderman = PetImages::build(Species::Spiderman);
+        assert_eq!(
+            (spiderman.width, spiderman.height),
+            (128, 128),
+            "64x64 at scale 2"
+        );
+        assert_eq!(spiderman.frame_count(BehaviorState::Idle), 3);
+        assert_eq!(spiderman.frame_count(BehaviorState::Walk), 4);
+        assert_eq!(spiderman.frame_count(BehaviorState::Sit), 0);
+        assert_eq!(spiderman.frame_count(BehaviorState::Sleep), 0);
+        for state in [
+            BehaviorState::Pose,
+            BehaviorState::WebShoot,
+            BehaviorState::ClimbWall,
+            BehaviorState::WebSwing,
+            BehaviorState::HangUpsideDown,
+        ] {
+            let count = spiderman.frame_count(state);
+            assert!((3..=5).contains(&count), "{state:?} frames: {count}");
+        }
+        let shoot_widths: Vec<u32> = (0..spiderman.frame_count(BehaviorState::WebShoot))
+            .map(|frame| spiderman.image(BehaviorState::WebShoot, false, frame).width)
+            .collect();
+        assert!(
+            shoot_widths.iter().any(|&width| width > 128),
+            "WebShoot web line must extend beyond the base box: {shoot_widths:?}"
+        );
+        assert!(shoot_widths.iter().all(|&width| width % 2 == 0));
+    }
+
+    #[test]
     fn duck_images_use_in_place_frames_with_bubble_headroom() {
         let duck = PetImages::build(Species::Duck);
         assert_eq!((duck.width, duck.height), (128, 128), "64x64 at scale 2");
@@ -1486,6 +1519,7 @@ mod tests {
             (Species::Messi, BehaviorState::Shot),
             (Species::Duck, BehaviorState::DuckThink),
             (Species::Ace, BehaviorState::Hiken),
+            (Species::Spiderman, BehaviorState::WebShoot),
         ] {
             let images = PetImages::build(species);
             let pet_w = images.width as i32;
@@ -1514,7 +1548,7 @@ mod tests {
     }
 
     #[test]
-    fn random_species_covers_all_fifteen_including_the_new_characters() {
+    fn random_species_covers_all_sixteen_including_the_new_characters() {
         let mut rng = Xorshift64::new(0x5EED_1234_5678_9ABC);
         let mut seen = vec![0usize; Species::ALL.len()];
         for _ in 0..2000 {
@@ -1529,6 +1563,7 @@ mod tests {
             Species::Cristiano,
             Species::Leclerc,
             Species::Ace,
+            Species::Spiderman,
         ] {
             assert!(
                 seen[species.index()] > 0,

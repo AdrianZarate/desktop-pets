@@ -13,10 +13,11 @@ Opciones:
                selector de mascotas.
   --pet LISTA  Especies a mostrar separadas por coma: gato, perro, vaca,
                caballo, pollo, luffy, zoro, sanji, tomoe, law, messi,
-               cristiano (alias ronaldo), leclerc, pato (alias duck) y ace
-               (también se aceptan cat, dog, cow, horse, chicken; sin
-               distinguir mayúsculas; se permiten repetidas). No abre el
-               selector ni modifica la selección guardada.
+               cristiano (alias ronaldo), leclerc, pato (alias duck), ace y
+               spiderman (alias spidey) (también se aceptan cat, dog, cow,
+               horse, chicken; sin distinguir mayúsculas; se permiten
+               repetidas). No abre el selector ni modifica la selección
+               guardada.
   --selector   Abre directamente la ventana para elegir mascotas
   --autostart  (interno) Inicia con Windows: restaura tu selección guardada
                sin abrir el selector
@@ -35,7 +36,7 @@ Opciones:
 ";
 
 const SPECIES_HELP: &str =
-    "gato, perro, vaca, caballo, pollo, luffy, zoro, sanji, tomoe, law, messi, cristiano, leclerc, pato, ace";
+    "gato, perro, vaca, caballo, pollo, luffy, zoro, sanji, tomoe, law, messi, cristiano, leclerc, pato, ace, spiderman";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum CliAction {
@@ -386,8 +387,33 @@ mod tests {
     }
 
     #[test]
+    fn parses_spiderman_and_spidey_alias_case_insensitively() {
+        let valid = "gato, perro, vaca, caballo, pollo, luffy, zoro, sanji, tomoe, law, messi, cristiano, leclerc, pato, ace, spiderman";
+        assert_eq!(SPECIES_HELP, valid);
+        for raw in ["Spiderman", "SPIDERMAN", "spiderman", "Spidey", "spidey"] {
+            let action = parse(&["--pet", raw]).unwrap_or_else(|error| panic!("{raw}: {error}"));
+            let CliAction::Run {
+                pets: Some(pets), ..
+            } = action
+            else {
+                panic!("expected --pet run action for {raw}");
+            };
+            assert_eq!(pets, vec![Species::Spiderman], "{raw}");
+        }
+        assert_eq!(Species::Spiderman.keyword(), "spiderman");
+        assert_eq!(Species::Spiderman.label(), "Spiderman");
+        assert_eq!(
+            parse(&["--pet", "gato,SPIDEY,spiderman"]),
+            Ok(CliAction::Run {
+                count: None,
+                pets: Some(vec![Species::Cat, Species::Spiderman, Species::Spiderman]),
+            })
+        );
+    }
+
+    #[test]
     fn rejects_unknown_species_with_exact_message() {
-        let valid = "gato, perro, vaca, caballo, pollo, luffy, zoro, sanji, tomoe, law, messi, cristiano, leclerc, pato, ace";
+        let valid = "gato, perro, vaca, caballo, pollo, luffy, zoro, sanji, tomoe, law, messi, cristiano, leclerc, pato, ace, spiderman";
         assert_eq!(
             parse(&["--pet", "unicorn"]),
             Err(format!(
@@ -404,7 +430,7 @@ mod tests {
 
     #[test]
     fn rejects_empty_or_malformed_pet_list() {
-        let valid = "gato, perro, vaca, caballo, pollo, luffy, zoro, sanji, tomoe, law, messi, cristiano, leclerc, pato, ace";
+        let valid = "gato, perro, vaca, caballo, pollo, luffy, zoro, sanji, tomoe, law, messi, cristiano, leclerc, pato, ace, spiderman";
         assert_eq!(
             parse(&["--pet", ""]),
             Err(format!(
@@ -514,6 +540,8 @@ mod tests {
             "pato",
             "duck",
             "ace",
+            "spiderman",
+            "spidey",
         ] {
             assert!(USAGE.contains(name), "usage must list {name}");
         }

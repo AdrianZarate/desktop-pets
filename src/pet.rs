@@ -771,7 +771,10 @@ fn animation_frame_inner(
         | BehaviorState::Quack
         | BehaviorState::DuckThink
         | BehaviorState::DuckReminder
-        | BehaviorState::MeraMera => cyclic,
+        | BehaviorState::MeraMera
+        | BehaviorState::ClimbWall
+        | BehaviorState::WebSwing
+        | BehaviorState::HangUpsideDown => cyclic,
         BehaviorState::Celebrate => match species {
             Some(Species::Leclerc) => oneshot_frame(state, tick, frame_count),
             _ => cyclic,
@@ -790,7 +793,9 @@ fn animation_frame_inner(
         | BehaviorState::Siuuu
         | BehaviorState::Squash
         | BehaviorState::Hiken
-        | BehaviorState::HatBow => oneshot_frame(state, tick, frame_count),
+        | BehaviorState::HatBow
+        | BehaviorState::Pose
+        | BehaviorState::WebShoot => oneshot_frame(state, tick, frame_count),
     }
 }
 
@@ -2234,7 +2239,7 @@ mod tests {
         }
     }
 
-    fn every_species() -> [Species; 15] {
+    fn every_species() -> [Species; 16] {
         [
             Species::Cat,
             Species::Dog,
@@ -2251,7 +2256,22 @@ mod tests {
             Species::Leclerc,
             Species::Duck,
             Species::Ace,
+            Species::Spiderman,
         ]
+    }
+
+    /// Spiderman's wall/swing/hang animations are drawn, but the movement
+    /// loop that drives them is wired in a later step, so for now the pet can
+    /// never enter them on its own.
+    fn pending_movement_states(species: Species) -> &'static [BehaviorState] {
+        match species {
+            Species::Spiderman => &[
+                BehaviorState::ClimbWall,
+                BehaviorState::WebSwing,
+                BehaviorState::HangUpsideDown,
+            ],
+            _ => &[],
+        }
     }
 
     fn one_shot_states(species: Species) -> &'static [BehaviorState] {
@@ -2265,6 +2285,7 @@ mod tests {
             Species::Cristiano => &[FreeKickStance, Shot, Siuuu],
             Species::Leclerc => &[Celebrate],
             Species::Ace => &[Hiken, HatBow],
+            Species::Spiderman => &[Pose, WebShoot],
             _ => &[],
         }
     }
@@ -2425,6 +2446,9 @@ mod tests {
                 if one_shot_states(species).contains(&state) {
                     continue;
                 }
+                if pending_movement_states(species).contains(&state) {
+                    continue;
+                }
                 let frame_count = crate::sprite::frames_for(species, state).len();
                 assert!(frame_count >= 2, "{species:?} {state:?} needs frames");
                 let records = record_state_frames(species, state, frame_count, 1000, true);
@@ -2523,6 +2547,55 @@ mod tests {
             1 % reminder_count,
             "DuckReminder must keep its attention loop animating"
         );
+    }
+
+    #[test]
+    fn spiderman_states_follow_the_s35_state_clock_classification() {
+        // One-shot in-place gestures hold their final pose instead of wrapping.
+        for state in [BehaviorState::Pose, BehaviorState::WebShoot] {
+            assert_eq!(
+                animation_frame(state, 0, 4),
+                0,
+                "{state:?} opens on frame 0"
+            );
+            assert_eq!(
+                animation_frame(state, ANIMATION_INTERVAL_TICKS, 4),
+                1,
+                "{state:?} advances on its state clock"
+            );
+            assert_eq!(
+                animation_frame(state, ANIMATION_INTERVAL_TICKS * 3, 4),
+                3,
+                "{state:?} reaches its final pose"
+            );
+            assert_eq!(
+                animation_frame(state, ANIMATION_INTERVAL_TICKS * 20, 4),
+                3,
+                "{state:?} must hold its final pose, never wrap"
+            );
+        }
+        // Movement cycles loop but start on frame 0 when entered.
+        for state in [
+            BehaviorState::ClimbWall,
+            BehaviorState::WebSwing,
+            BehaviorState::HangUpsideDown,
+        ] {
+            assert_eq!(
+                animation_frame(state, 0, 4),
+                0,
+                "{state:?} opens on frame 0"
+            );
+            assert_eq!(
+                animation_frame(state, ANIMATION_INTERVAL_TICKS, 4),
+                1,
+                "{state:?} advances on its state clock"
+            );
+            assert_eq!(
+                animation_frame(state, ANIMATION_INTERVAL_TICKS * 4, 4),
+                0,
+                "{state:?} loops its cycle"
+            );
+        }
     }
 
     #[test]
