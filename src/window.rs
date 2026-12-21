@@ -3,7 +3,10 @@ use std::ffi::c_void;
 use std::mem::size_of;
 
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM};
+use windows::Win32::Foundation::{
+    GetLastError, SetLastError, COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, SIZE,
+    WIN32_ERROR, WPARAM,
+};
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject,
     AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS,
@@ -207,6 +210,13 @@ fn web_click_through(
         return false;
     };
     mask.contains(cursor_x, cursor_y) && !mask.is_sprite_pixel(cursor_x, cursor_y)
+}
+
+/// Whether `SetWindowLongPtrW` actually changed the window style: it returns
+/// 0 both on failure and when the previous value was 0, so a zero return is
+/// only a failure when the thread's last error was set.
+fn window_long_write_succeeded(previous: isize, last_error: u32) -> bool {
+    previous != 0 || last_error == 0
 }
 
 fn push_input_event(event: PetInputEvent) {
@@ -507,7 +517,12 @@ impl PetWindow {
                 ex_style & !flag
             };
             if new_style != ex_style {
-                let _ = SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, new_style);
+                SetLastError(WIN32_ERROR(0));
+                let previous = SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, new_style);
+                let last_error = GetLastError();
+                if !window_long_write_succeeded(previous, last_error.0) {
+                    return;
+                }
                 let _ = SetWindowPos(
                     self.hwnd,
                     HWND_TOPMOST,
@@ -708,6 +723,22 @@ mod tests {
         assert!(next_frame.needs_update(&relocated));
         let moved_only = LayeredFrame::new(261, 200, BehaviorState::Shambles, false, 2, &image);
         assert!(moved_only.needs_update(&relocated));
+    }
+
+    #[test]
+    fn click_through_state_only_follows_a_successful_style_write() {
+        assert!(
+            window_long_write_succeeded(1, 5),
+            "a non-zero return means the style write succeeded"
+        );
+        assert!(
+            window_long_write_succeeded(0, 0),
+            "a zero return without a last error changed a zero style"
+        );
+        assert!(
+            !window_long_write_succeeded(0, 5),
+            "a zero return with a last error is a failed style write"
+        );
     }
 
     #[test]

@@ -150,8 +150,8 @@ struct PetInstance {
 }
 
 /// Inputs that determine the composed web frame pixels: the sprite position
-/// inside the work area, the displayed frame and the expanded web box with its
-/// anchor point.
+/// inside the work area, the displayed frame, the expanded web box with its
+/// anchor point, and the sprite images revision.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct WebFrameInputs {
     pet_x: i32,
@@ -160,6 +160,7 @@ struct WebFrameInputs {
     facing_left: bool,
     frame: usize,
     web: pet::WebFrame,
+    revision: u32,
 }
 
 /// Whether the runtime web frame must be recomposed and uploaded this tick.
@@ -628,6 +629,7 @@ fn run(
                     facing_left,
                     frame,
                     web,
+                    revision: instance.images.revision,
                 };
                 if web_frame_needs_recompose(instance.web_inputs.as_ref(), &inputs) {
                     let sprite_image = instance.images.image(state, facing_left, frame);
@@ -1262,6 +1264,7 @@ mod tests {
             facing_left: false,
             frame: 1,
             web,
+            revision: 3,
         };
         assert!(
             web_frame_needs_recompose(None, &base),
@@ -1310,6 +1313,10 @@ mod tests {
             },
             WebFrameInputs {
                 web: pet::WebFrame { height: 961, ..web },
+                ..base
+            },
+            WebFrameInputs {
+                revision: 4,
                 ..base
             },
         ];
