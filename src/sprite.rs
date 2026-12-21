@@ -1,5 +1,7 @@
 #[path = "sprite/ace.rs"]
 mod ace;
+#[path = "sprite/arbolito.rs"]
+mod arbolito;
 #[path = "sprite/cat.rs"]
 mod cat;
 #[path = "sprite/chicken.rs"]
@@ -65,12 +67,13 @@ pub enum Species {
     Duck,
     Ace,
     Spiderman,
+    Arbolito,
 }
 
 impl Species {
     /// Number of species, also the length of the per-species arrays in the
     /// config selection diff.
-    pub const COUNT: usize = 16;
+    pub const COUNT: usize = 17;
 
     pub const ALL: [Species; Species::COUNT] = [
         Species::Cat,
@@ -89,6 +92,7 @@ impl Species {
         Species::Duck,
         Species::Ace,
         Species::Spiderman,
+        Species::Arbolito,
     ];
 
     pub fn label(self) -> &'static str {
@@ -109,6 +113,7 @@ impl Species {
             Species::Duck => "Pato",
             Species::Ace => "Ace",
             Species::Spiderman => "Spiderman",
+            Species::Arbolito => "Arbolito",
         }
     }
 
@@ -130,6 +135,7 @@ impl Species {
             Species::Duck => "pato",
             Species::Ace => "ace",
             Species::Spiderman => "spiderman",
+            Species::Arbolito => "arbolito",
         }
     }
 
@@ -151,6 +157,7 @@ impl Species {
             "pato" | "duck" => Some(Species::Duck),
             "ace" => Some(Species::Ace),
             "spiderman" | "spidey" => Some(Species::Spiderman),
+            "arbolito" | "arbol" | "tree" => Some(Species::Arbolito),
             _ => None,
         }
     }
@@ -173,6 +180,7 @@ impl Species {
             Species::Duck => 13,
             Species::Ace => 14,
             Species::Spiderman => 15,
+            Species::Arbolito => 16,
         }
     }
 
@@ -191,7 +199,8 @@ impl Species {
             | Species::Leclerc
             | Species::Duck
             | Species::Ace
-            | Species::Spiderman => (CHARACTER_SPRITE_SIZE, CHARACTER_SPRITE_SIZE),
+            | Species::Spiderman
+            | Species::Arbolito => (CHARACTER_SPRITE_SIZE, CHARACTER_SPRITE_SIZE),
             _ => (SPRITE_WIDTH, SPRITE_HEIGHT),
         }
     }
@@ -209,7 +218,8 @@ impl Species {
             | Species::Leclerc
             | Species::Duck
             | Species::Ace
-            | Species::Spiderman => CHARACTER_SPRITE_SCALE,
+            | Species::Spiderman
+            | Species::Arbolito => CHARACTER_SPRITE_SCALE,
             _ => SPRITE_SCALE,
         }
     }
@@ -230,6 +240,7 @@ impl Species {
             Species::Duck => &BehaviorState::DUCK_STATES,
             Species::Ace => &BehaviorState::ACE_STATES,
             Species::Spiderman => &BehaviorState::SPIDERMAN_STATES,
+            Species::Arbolito => &BehaviorState::ARBOLITO_STATES,
             Species::Cat => &BehaviorState::CAT_STATES,
             Species::Dog => &BehaviorState::DOG_STATES,
             Species::Cow => &BehaviorState::COW_STATES,
@@ -967,6 +978,7 @@ pub fn frames_for(species: Species, state: BehaviorState) -> Vec<Sprite> {
         Species::Duck => duck::frames(state),
         Species::Ace => ace::frames(state),
         Species::Spiderman => spiderman::frames(state),
+        Species::Arbolito => arbolito::frames(state),
     }
 }
 
@@ -974,6 +986,32 @@ pub fn frames_for(species: Species, state: BehaviorState) -> Vec<Sprite> {
 /// under an unmirrored bubble sized so `text` fits inside the frame.
 pub fn duck_reminder_frames(text: &str) -> Vec<Sprite> {
     duck::reminder_frames(text)
+}
+
+/// Number of light patterns Arbolito cycles through.
+#[allow(dead_code)]
+pub const ARBOLITO_PATTERN_COUNT: usize = arbolito::PATTERN_COUNT;
+
+/// Deterministic light pattern index for a state-clock tick count.
+#[allow(dead_code)]
+pub fn arbolito_pattern_at(state_ticks: u32) -> usize {
+    arbolito::pattern_at(state_ticks)
+}
+
+/// The four animation frames of one light pattern.
+#[allow(dead_code)]
+pub fn arbolito_pattern_frames(pattern: usize) -> Vec<Sprite> {
+    arbolito::pattern_frames(pattern)
+}
+
+/// Frame index inside `frames_for(Species::Arbolito, state)` for the current
+/// state clock.
+pub fn arbolito_frame_index(
+    state: BehaviorState,
+    state_ticks: u32,
+    frame_count: usize,
+) -> usize {
+    arbolito::frame_index(state, state_ticks, frame_count)
 }
 
 #[cfg(test)]
@@ -1057,7 +1095,8 @@ mod tests {
                 "Leclerc",
                 "Pato",
                 "Ace",
-                "Spiderman"
+                "Spiderman",
+                "Arbolito"
             ]
         );
     }
@@ -1070,7 +1109,7 @@ mod tests {
         assert_eq!(zoro.keyword(), "zoro");
         assert_eq!(luffy.label(), "Luffy");
         assert_eq!(zoro.label(), "Zoro");
-        assert_eq!(Species::ALL.len(), 16);
+        assert_eq!(Species::ALL.len(), 17);
         assert_eq!(Species::ALL.get(5), Some(&luffy));
         assert_eq!(Species::ALL.get(6), Some(&zoro));
         assert_eq!(luffy.index(), 5);
@@ -1534,7 +1573,8 @@ mod tests {
                 | Species::Leclerc
                 | Species::Duck
                 | Species::Ace
-                | Species::Spiderman => {
+                | Species::Spiderman
+                | Species::Arbolito => {
                     assert_eq!((width, height, scale), (64, 64, 2), "{species:?}");
                 }
             }
@@ -1719,6 +1759,9 @@ mod tests {
             if species == Species::Duck {
                 assert!(frames_for(species, BehaviorState::Walk).is_empty());
                 assert!(frames_for(species, BehaviorState::Falling).is_empty());
+            } else if species == Species::Arbolito {
+                assert!(frames_for(species, BehaviorState::Walk).is_empty());
+                assert!(frames_for(species, BehaviorState::Falling).len() >= 2);
             } else {
                 assert_eq!(frames_for(species, BehaviorState::Walk).len(), 4);
                 assert!(frames_for(species, BehaviorState::Falling).len() >= 2);
@@ -2759,4 +2802,85 @@ mod tests {
         let offset = (36 * 96 + 48) * 4;
         assert_eq!(&image.bgra[offset..offset + 4], &[74, 164, 242, 255]);
     }
+    #[test]
+    fn arbolito_species_parses_keyword_aliases_label_canvas_and_states() {
+        for raw in ["arbolito", "ARBOLITO", " Arbolito ", "arbol", "ARBOL", "tree", "Tree"] {
+            assert_eq!(
+                Species::from_keyword(raw),
+                Some(Species::Arbolito),
+                "keyword {raw:?}"
+            );
+        }
+        assert_eq!(Species::Arbolito.keyword(), "arbolito");
+        assert_eq!(Species::Arbolito.label(), "Arbolito");
+        assert_eq!(Species::Arbolito.index(), 16);
+        assert_eq!(Species::ALL[16], Species::Arbolito);
+        assert_eq!(Species::Arbolito.canvas_size(), (64, 64));
+        assert_eq!(Species::Arbolito.scale(), 2);
+        for state in [
+            BehaviorState::Idle,
+            BehaviorState::Dragged,
+            BehaviorState::Falling,
+            BehaviorState::Shake,
+        ] {
+            assert!(
+                Species::Arbolito.states().contains(&state),
+                "Arbolito needs {state:?}"
+            );
+        }
+        assert_eq!(Species::Arbolito.states().len(), 4);
+        for absent in [
+            BehaviorState::Walk,
+            BehaviorState::Sit,
+            BehaviorState::Sleep,
+            BehaviorState::GomuPistol,
+            BehaviorState::Quack,
+        ] {
+            assert!(
+                !Species::Arbolito.states().contains(&absent),
+                "Arbolito must not own {absent:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn existing_sixteen_species_stay_registered_unchanged() {
+        let expected = [
+            (Species::Cat, "Gato", "gato"),
+            (Species::Dog, "Perro", "perro"),
+            (Species::Cow, "Vaca", "vaca"),
+            (Species::Horse, "Caballo", "caballo"),
+            (Species::Chicken, "Pollo", "pollo"),
+            (Species::Luffy, "Luffy", "luffy"),
+            (Species::Zoro, "Zoro", "zoro"),
+            (Species::Sanji, "Sanji", "sanji"),
+            (Species::Tomoe, "Tomoe", "tomoe"),
+            (Species::Law, "Law", "law"),
+            (Species::Messi, "Messi", "messi"),
+            (Species::Cristiano, "Cristiano", "cristiano"),
+            (Species::Leclerc, "Leclerc", "leclerc"),
+            (Species::Duck, "Pato", "pato"),
+            (Species::Ace, "Ace", "ace"),
+            (Species::Spiderman, "Spiderman", "spiderman"),
+        ];
+        assert_eq!(Species::ALL.len(), 17);
+        for (index, (species, label, keyword)) in expected.into_iter().enumerate() {
+            assert_eq!(Species::ALL[index], species);
+            assert_eq!(species.index(), index);
+            assert_eq!(species.label(), label);
+            assert_eq!(species.keyword(), keyword);
+            assert_eq!(
+                Species::from_keyword(keyword),
+                Some(species),
+                "{keyword} keeps parsing"
+            );
+        }
+        assert_eq!(Species::Duck.states().len(), 9);
+        assert_eq!(Species::Spiderman.states().len(), 9);
+        assert_eq!(Species::Ace.states().len(), 7);
+        assert_eq!(frames_for(Species::Cat, BehaviorState::Walk).len(), 4);
+        assert_eq!(frames_for(Species::Duck, BehaviorState::Idle).len(), 4);
+        assert_eq!(frames_for(Species::Ace, BehaviorState::Idle).len(), 3);
+    }
+
 }

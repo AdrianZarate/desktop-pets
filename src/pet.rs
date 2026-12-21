@@ -497,6 +497,14 @@ impl Pet {
             self.state_ticks = 0;
             return false;
         }
+        if self.species == Species::Arbolito && allow_click && !self.drag_moved {
+            // Clicking the tree without dragging plays the short Shake in
+            // place; the pot stays planted on the floor.
+            self.vy = 0;
+            self.behavior.enter_shake();
+            self.state_ticks = 0;
+            return false;
+        }
         if let Some((clamped_x, _floor)) = resolve_floor(monitors, self.x, pet_w) {
             self.x = clamped_x;
         }
@@ -1102,6 +1110,8 @@ impl Pet {
             } else {
                 self.duck_phrase % frame_count
             }
+        } else if self.species == Species::Arbolito {
+            crate::sprite::arbolito_frame_index(state, self.state_ticks, frame_count)
         } else {
             // Every state animates from the ticks spent in that state, never
             // from the pet's global animation tick.
@@ -1220,7 +1230,8 @@ fn animation_frame_inner(
         | BehaviorState::MeraMera
         | BehaviorState::ClimbWall
         | BehaviorState::WebSwing
-        | BehaviorState::HangUpsideDown => cyclic,
+        | BehaviorState::HangUpsideDown
+        | BehaviorState::Shake => cyclic,
         BehaviorState::Celebrate => match species {
             Some(Species::Leclerc) => oneshot_frame(state, tick, frame_count),
             _ => cyclic,
@@ -2685,7 +2696,7 @@ mod tests {
         }
     }
 
-    fn every_species() -> [Species; 16] {
+    fn every_species() -> [Species; 17] {
         [
             Species::Cat,
             Species::Dog,
@@ -2703,6 +2714,7 @@ mod tests {
             Species::Duck,
             Species::Ace,
             Species::Spiderman,
+            Species::Arbolito,
         ]
     }
 
@@ -2872,7 +2884,12 @@ mod tests {
                         | BehaviorState::DuckReminder
                         | BehaviorState::DuckThink
                         | BehaviorState::Squash
-                ) {
+                        | BehaviorState::Shake
+                ) || (species == Species::Arbolito && state == BehaviorState::Idle)
+                {
+                    // Arbolito starts in Idle at global tick 0 and never
+                    // transitions back into it; its light loop is verified in
+                    // `arbolito_never_walks_and_stays_where_it_starts_on_the_floor`.
                     continue;
                 }
                 if one_shot_states(species).contains(&state) {
@@ -4070,4 +4087,154 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn arbolito_never_walks_and_stays_where_it_starts_on_the_floor() {
+        let monitors = [monitor(0, 1920, 1040)];
+        let pet_w = 128;
+        let pet_h = 128;
+        let start = (400, 1040 - pet_h);
+        let mut pet = Pet::new(start.0, start.1, Species::Arbolito, 42, false);
+        assert_eq!(pet.state(), BehaviorState::Idle);
+        let frame_count = crate::sprite::frames_for(Species::Arbolito, BehaviorState::Idle).len();
+        pet.update_frame(frame_count);
+        assert_eq!(pet.frame, 0, "Arbolito Idle opens on frame 0");
+        for _ in 0..ANIMATION_INTERVAL_TICKS {
+            pet.advance(&monitors, pet_w, pet_h);
+        }
+        pet.update_frame(frame_count);
+        assert_eq!(pet.frame, 1, "Arbolito lights advance on the state clock");
+        let start = (pet.x, pet.y);
+        for step in ANIMATION_INTERVAL_TICKS..60_000 {
+            pet.advance(&monitors, pet_w, pet_h);
+            let state = pet.state();
+            assert_eq!(
+                (pet.x, pet.y),
+                start,
+                "Arbolito moved at step {step} in state {state:?}"
+            );
+            assert!(
+                !matches!(
+                    state,
+                    BehaviorState::Walk
+                        | BehaviorState::Sit
+                        | BehaviorState::Sleep
+                        | BehaviorState::Falling
+                ),
+                "Arbolito entered {state:?} at step {step}"
+            );
+            assert_eq!(state, BehaviorState::Idle, "Arbolito idle step {step}");
+        }
+    }
+
+    #[test]
+    fn arbolito_drop_mid_screen_falls_to_that_monitors_floor() {
+        let monitors = [monitor(0, 1920, 1040), monitor(1920, 3200, 1000)];
+        let pet_w = 128;
+        let pet_h = 128;
+        let mut pet = Pet::new(1000, 200, Species::Arbolito, 42, false);
+        pet.begin_drag(1000, 200);
+        pet.drag_to(2300, 300);
+        pet.release_drag(&monitors, pet_w, pet_h);
+        assert_eq!(
+            pet.state(),
+            BehaviorState::Falling,
+            "a dropped Arbolito falls with gravity"
+        );
+        let mut landed = false;
+        for _ in 0..2000 {
+            pet.advance(&monitors, pet_w, pet_h);
+            if pet.state() != BehaviorState::Falling {
+                landed = true;
+                break;
+            }
+        }
+        assert!(landed, "Arbolito must land");
+        assert_eq!(pet.state(), BehaviorState::Idle);
+        assert_eq!(pet.x, 2300, "horizontal drop position is kept");
+        assert_eq!(
+            pet.y + pet_h,
+            1000,
+            "must land on the floor of the monitor it was dropped over"
+        );
+        let landed_at = (pet.x, pet.y);
+        for _ in 0..3000 {
+            pet.advance(&monitors, pet_w, pet_h);
+            assert_eq!((pet.x, pet.y), landed_at);
+            assert_eq!(pet.state(), BehaviorState::Idle);
+        }
+
+        let mut primary = Pet::new(900, 300, Species::Arbolito, 42, false);
+        primary.begin_drag(900, 300);
+        primary.drag_to(900, 400);
+        primary.release_drag(&monitors, pet_w, pet_h);
+        for _ in 0..2000 {
+            primary.advance(&monitors, pet_w, pet_h);
+            if primary.state() != BehaviorState::Falling {
+                break;
+            }
+        }
+        assert_eq!(primary.state(), BehaviorState::Idle);
+        assert_eq!(
+            primary.y + pet_h,
+            1040,
+            "dropped over the primary monitor lands on its floor"
+        );
+    }
+
+    #[test]
+    fn arbolito_click_plays_shake_then_returns_to_idle() {
+        let monitors = [monitor(0, 1920, 1040)];
+        let pet_w = 128;
+        let pet_h = 128;
+        let mut pet = Pet::new(500, 1040 - pet_h, Species::Arbolito, 42, false);
+        let frame_count = crate::sprite::frames_for(Species::Arbolito, BehaviorState::Shake).len();
+        assert_eq!(frame_count, 4, "Shake has four short sway frames");
+        pet.begin_drag(510, 920);
+        pet.release_drag(&monitors, pet_w, pet_h);
+        assert_eq!(
+            pet.state(),
+            BehaviorState::Shake,
+            "click without drag plays Shake"
+        );
+        assert_eq!(
+            (pet.x, pet.y),
+            (500, 1040 - pet_h),
+            "Shake stays in place"
+        );
+        pet.update_frame(frame_count);
+        let mut observed = vec![pet.frame];
+        let mut returned = false;
+        for _ in 0..600 {
+            pet.advance(&monitors, pet_w, pet_h);
+            pet.update_frame(frame_count);
+            assert_ne!(pet.state(), BehaviorState::Falling);
+            if pet.state() == BehaviorState::Shake {
+                assert_eq!((pet.x, pet.y), (500, 1040 - pet_h));
+                observed.push(pet.frame);
+            } else {
+                assert_eq!(pet.state(), BehaviorState::Idle);
+                returned = true;
+                break;
+            }
+        }
+        assert!(returned, "Shake must return to Idle");
+        assert_eq!(observed[0], 0, "Shake starts on frame 0");
+        for frame in 0..frame_count {
+            assert!(
+                observed.contains(&frame),
+                "Shake must play all frames 0..{frame_count}: {observed:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn arbolito_drag_release_falls_instead_of_staying_like_the_duck() {
+        let monitors = [monitor(0, 1920, 1040)];
+        let mut pet = Pet::new(500, 500, Species::Arbolito, 42, false);
+        pet.begin_drag(500, 500);
+        pet.drag_to(700, 300);
+        pet.release_drag(&monitors, 128, 128);
+        assert_eq!(pet.state(), BehaviorState::Falling);
+    }
+
 }

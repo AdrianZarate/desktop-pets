@@ -5,8 +5,9 @@ virtuales de pixel art dibujadas por código pasean por encima de todas las
 ventanas y de todos los monitores, caminan, se sientan, tienen sus
 comportamientos propios y se pueden arrastrar con el mouse; entre ellas hay un
 pato de goma que se queda quietecito donde lo dejes para acompañarte mientras
-trabajás. Incluye un selector nativo de mascotas y un ícono en la bandeja del
-sistema para controlar la app.
+trabajás y un arbolito de Navidad que vive en el piso con luces que titilan.
+Incluye un selector nativo de mascotas y un ícono en la bandeja del sistema
+para controlar la app.
 
 ## Descarga
 
@@ -97,6 +98,7 @@ cargo run --release -- --count 3
 cargo run --release -- --pet gato,perro,vaca,caballo,pollo,luffy,zoro
 cargo run --release -- --pet sanji,tomoe,law,messi,cristiano,leclerc
 cargo run --release -- --pet pato
+cargo run --release -- --pet arbolito
 cargo run --release -- --pet ace
 cargo run --release -- --pet spiderman
 cargo run --release -- --pet gato,pato,duck
@@ -114,8 +116,8 @@ Opciones:
 - `--pet LISTA` — muestra exactamente las especies indicadas, separadas por
   coma: `gato`, `perro`, `vaca`, `caballo`, `pollo`, `luffy`, `zoro`, `sanji`,
   `tomoe`, `law`, `messi`, `cristiano` (alias `ronaldo`), `leclerc`, `pato`
-  (alias `duck`), `ace` y `spiderman` (alias `spidey`) (también se aceptan los
-  alias en inglés `cat`, `dog`, `cow`,
+  (alias `duck`), `ace`, `spiderman` (alias `spidey`) y `arbolito` (alias
+  `arbol`, `tree`) (también se aceptan los alias en inglés `cat`, `dog`, `cow`,
   `horse`, `chicken`). No distingue mayúsculas y permite repetidas, por
   ejemplo `--pet gato,gato,pollo` o `--pet luffy,zoro`. No abre el selector ni
   modifica la selección guardada. No se puede combinar con `--count` ni con
@@ -141,9 +143,11 @@ Opciones:
 
 Especies disponibles: **Gato**, **Perro**, **Vaca**, **Caballo**, **Pollo**,
 **Luffy**, **Zoro**, **Sanji**, **Tomoe**, **Law**, **Messi**, **Cristiano**,
-**Leclerc**, **Pato**, **Ace** y **Spiderman**. Todas tienen arte pixel art propio; salvo el Pato, que
-es un pato de goma quietecito con animaciones en el lugar, todas tienen
-animaciones para reposo, caminata, ser arrastradas y caer. Los animales (Gato, Perro, Vaca, Caballo y
+**Leclerc**, **Pato**, **Ace**, **Spiderman** y **Arbolito**. Todas tienen arte
+pixel art propio; el Pato es un pato de goma quietecito con animaciones en el
+lugar, el Arbolito es un árbol de Navidad quietecito con luces que titilan y
+que cae al piso si lo soltás, y el resto tiene animaciones para reposo,
+caminata, ser arrastradas y caer. Los animales (Gato, Perro, Vaca, Caballo y
 Pollo) se dibujan en 32×32 píxeles lógicos escalados ×3 y además se sientan;
 solo el gato duerme (con la “z”), mientras que el perro ladra, la vaca y el
 caballo comen pasto y el pollo picotea maíz.
@@ -335,6 +339,31 @@ píxeles lógicos escalados ×2, igual que los personajes.
   recordatorios; si agregás un pato desde el selector, los plazos empiezan a
   contar desde ese momento.
 
+**Arbolito** (`--pet arbolito`, alias `arbol`, `tree`)
+
+Un arbolito de Navidad decorado, quietecito y sin sonido, pensado para
+acompañar las fiestas en el escritorio. Se dibuja en 64×64 píxeles lógicos
+escalados ×2, de la altura de los personajes: pino verde en capas con tronco
+marrón en una maceta roja, una estrella dorada arriba que destella suavemente,
+luces de colores (rojo, amarillo, azul, verde y blanco), esferas brillantes,
+una guirnalda de oropel y tres regalitos con moño al pie (siempre tres, sin
+variantes por fecha).
+
+- **Nunca camina, se sienta ni se duerme** y no hace gestos con el temporizador
+  de 25-40 s: se queda quietecito con sus luces animadas.
+- Las luces **parpadean suavemente** modulando el brillo (nunca se apagan de
+  golpe) y el patrón cambia cada 15 s del reloj del estado: todos titilan
+  despacio, una ola recorre las tiras de izquierda a derecha (*chase*) y dos
+  grupos de colores (cálidos y fríos) se alternan en brillo.
+- Si lo arrastrás y lo soltás, **cae con gravedad hasta el piso del monitor que
+  tenga debajo** y se queda ahí, con el mismo mecanismo de caída que el resto.
+  Al iniciar la app aparece apoyado en el piso.
+- Un **clic sin arrastrar** lo hace temblar un instante: se balancea, las
+  esferas se hamacan y todas las luces brillan fuerte un momento, y después
+  vuelve al reposo.
+- **No guarda su posición entre sesiones** (a diferencia del Pato): cada vez
+  que arranca vuelve a aparecer en el piso, en una posición nueva.
+
 ## Ícono de la aplicación
 
 El `.exe` lleva incrustado un ícono de varios tamaños (16, 24, 32, 48, 64 y
@@ -356,13 +385,12 @@ extra de compilación.
 
 El selector se abre al iniciar cuando la app no recibe argumentos de línea de
 comandos, y desde **Elegir mascotas…** en el menú de la bandeja. Es una ventana
-fija titulada "Mascota virtual — Elegí tus mascotas" con una grilla de 15
-tarjetas sin barra de desplazamiento, en tres filas (6 + 5 + 5) para
-Gato, Perro, Vaca, Caballo, Pollo, Luffy, Zoro, Sanji, Tomoe, Law, Messi,
-Cristiano, Leclerc, Pato, Ace y Spiderman. Cada
-tarjeta muestra una vista previa animada grande, el nombre de la especie y un
-control `−` / cantidad / `+`. Cada especie admite entre 0 y 10 mascotas y el
-total está limitado a 32.
+fija titulada "Mascota virtual — Elegí tus mascotas" con una grilla de 17
+tarjetas sin barra de desplazamiento, en tres filas (6 + 6 + 5) para Gato,
+Perro, Vaca, Caballo, Pollo, Luffy, Zoro, Sanji, Tomoe, Law, Messi, Cristiano,
+Leclerc, Pato, Ace, Spiderman y Arbolito. Cada tarjeta muestra una vista previa
+animada grande, el nombre de la especie y un control `−` / cantidad / `+`.
+Cada especie admite entre 0 y 10 mascotas y el total está limitado a 32.
 
 El botón **Soltar mascotas** aplica la selección: la app agrega o quita
 ventanas de mascotas para que las que están en pantalla coincidan exactamente
@@ -392,10 +420,11 @@ guarda la posición de los patos; si el archivo viene de una versión anterior y
 no tiene ese campo, se carga igual y el pato se ubica abajo a la derecha del
 área de trabajo principal. La posición de los patos solo se actualiza cuando
 las mascotas vienen de la selección guardada o cuando aplicás el selector: una
-ejecución suelta con `--count` o `--pets` no pisa las posiciones guardadas. Si
-el archivo no existe o
-está corrupto, se usa un Gato por defecto. Para pruebas o ejecuciones de humo,
-la variable de entorno `MASCOTA_VIRTUAL_CONFIG_DIR` reemplaza el directorio de
+ejecución suelta con `--count` o `--pets` no pisa las posiciones guardadas. La
+selección guarda la cantidad de arbolitos, pero **no** su posición: el Arbolito
+siempre aparece en el piso al arrancar. Si el archivo no existe o está
+corrupto, se usa un Gato por defecto. Para pruebas o ejecuciones de humo, la
+variable de entorno `MASCOTA_VIRTUAL_CONFIG_DIR` reemplaza el directorio de
 configuración.
 
 ## Usar las mascotas
@@ -406,7 +435,8 @@ configuración.
 - Soltá el mouse y la mascota cae con gravedad hasta el borde inferior del área
   de trabajo del monitor que tenga debajo. La excepción es el Pato: queda
   exactamente donde lo soltaste, siempre dentro del área de trabajo de algún
-  monitor, y recuerda ese lugar para la próxima vez.
+  monitor, y recuerda ese lugar para la próxima vez. El Arbolito sí cae al piso
+  del monitor y se queda ahí, pero no recuerda su posición.
 - Por su cuenta, todas las mascotas alternan caminatas largas (hasta 20 s,
   normalmente entre 8 y 20 s) con pausas cortas (2-5 s; reposo, o sentarse en
   los animales). Cada mascota tiene su propio reloj y cada 25-40 s (al azar,
@@ -419,7 +449,10 @@ configuración.
   toca el gesto. El Pato no camina ni se mueve solo: se queda donde lo dejaste,
   se balancea y parpadea en reposo, y cada 25-40 s hace su gesto en el lugar
   (inclinación de cabeza, saludo con la cabeza, acicalarse o una frase para
-  pensar). Un clic sin arrastrar lo aplasta con un globo de “¡Cuac!”.
+  pensar). Un clic sin arrastrar lo aplasta con un globo de “¡Cuac!”. El
+  Arbolito tampoco camina: se queda en el piso con sus luces titilando (el
+  patrón cambia cada 15 s) y un clic sin arrastrar lo hace temblar con las
+  luces encendidas un momento.
 - Podés arrastrar a tus mascotas con el mouse en cualquier momento.
 - Si cambiás la barra de tareas (mostrarla u ocultarla automáticamente, moverla
   o cambiar su tamaño), la resolución, el DPI o los monitores mientras la app

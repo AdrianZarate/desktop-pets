@@ -427,11 +427,10 @@ fn render_selector(
         .show(ctx, |ui| {
             let content_width = ui.available_width();
             ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-            // 16 cards in 3 rows (6 + 5 + 5), all visible without a
-            // scrollbar. The first row stacks the sixth column, the rest fit
-            // in five columns.
+            // 17 cards in 3 rows (6 + 6 + 5), all visible without a
+            // scrollbar. Six columns per row fit the fixed window width.
             let first_row = CARD_COLUMNS;
-            let second_row = first_row + CARD_COLUMNS - 1;
+            let second_row = first_row + CARD_COLUMNS;
             let rows: [&[Species]; 3] = [
                 &Species::ALL[..first_row],
                 &Species::ALL[first_row..second_row],
@@ -747,6 +746,7 @@ fn species_backdrop(species: Species) -> Color32 {
         Species::Duck => Color32::from_rgb(206, 240, 245),
         Species::Ace => Color32::from_rgb(255, 236, 200),
         Species::Spiderman => Color32::from_rgb(252, 224, 232),
+        Species::Arbolito => Color32::from_rgb(246, 234, 214),
     }
 }
 
@@ -808,7 +808,7 @@ mod tests {
             })
             .map(|(rect, _)| *rect)
             .collect();
-        assert_eq!(cards.len(), 16);
+        assert_eq!(cards.len(), 17);
         for card in &cards {
             assert!(
                 window.contains_rect(*card),
@@ -871,10 +871,11 @@ mod tests {
             Species::Duck,
             Species::Ace,
             Species::Spiderman,
+            Species::Arbolito,
         ] {
             assert_eq!(preview_scale(species), 2, "{species:?}");
         }
-        assert_eq!(Species::ALL.len(), 16);
+        assert_eq!(Species::ALL.len(), 17);
     }
 
     #[test]
@@ -905,7 +906,7 @@ mod tests {
     }
 
     #[test]
-    fn selector_renders_sixteen_cards_without_overlap_in_rows_6_5_5() {
+    fn selector_renders_seventeen_cards_without_overlap_in_rows_6_6_5() {
         let mut harness = HeadlessSelector::new();
         let mut selection = Selection::default();
         let (_, output) = harness.frame(&mut selection, Vec::new());
@@ -927,6 +928,7 @@ mod tests {
             "Pato",
             "Ace",
             "Spiderman",
+            "Arbolito",
         ] {
             assert!(
                 texts.iter().any(|(text, _)| text == label),
@@ -948,7 +950,7 @@ mod tests {
             })
             .map(|(rect, _)| rect)
             .collect();
-        assert_eq!(cards.len(), 16, "expected 16 species cards, got {cards:?}");
+        assert_eq!(cards.len(), 17, "expected 17 species cards, got {cards:?}");
         for (index, card) in cards.iter().enumerate() {
             assert!(
                 window.contains_rect(*card),
@@ -974,7 +976,7 @@ mod tests {
                 .expect("card row");
             per_row[row] += 1;
         }
-        assert_eq!(per_row, vec![6, 5, 5], "rows must be 6+5+5");
+        assert_eq!(per_row, vec![6, 6, 5], "rows must be 6+6+5");
     }
 
     #[test]
@@ -991,6 +993,7 @@ mod tests {
             Species::Duck,
             Species::Ace,
             Species::Spiderman,
+            Species::Arbolito,
         ] {
             let before = selection.count(species);
             assert!(!harness.click(&mut selection, species, "+"));
@@ -1329,6 +1332,7 @@ mod tests {
             pato: 0,
             ace: 0,
             spiderman: 0,
+            arbolito: 0,
             duck_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
@@ -1359,6 +1363,7 @@ mod tests {
             pato: 0,
             ace: 0,
             spiderman: 0,
+            arbolito: 0,
             duck_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
@@ -1396,6 +1401,7 @@ mod tests {
             pato: 0,
             ace: 0,
             spiderman: 0,
+            arbolito: 0,
             duck_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
@@ -1421,6 +1427,7 @@ mod tests {
                 pato: 0,
                 ace: 0,
                 spiderman: 0,
+                arbolito: 0,
                 duck_positions: Vec::new(),
                 install_prompt_declined_for: None,
             }

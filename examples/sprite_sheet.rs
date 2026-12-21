@@ -227,8 +227,18 @@ fn build_rows(options: &Options) -> Vec<Row> {
                 if !state_allowed(options, state) {
                     continue;
                 }
-                let frames = limit_frames(frames_for(species, state), options.limit);
-                groups.push((frames, pixel));
+                if species == Species::Arbolito && state == BehaviorState::Idle {
+                    for pattern in 0..sprite::ARBOLITO_PATTERN_COUNT {
+                        let frames = limit_frames(
+                            sprite::arbolito_pattern_frames(pattern),
+                            options.limit,
+                        );
+                        groups.push((frames, pixel));
+                    }
+                } else {
+                    let frames = limit_frames(frames_for(species, state), options.limit);
+                    groups.push((frames, pixel));
+                }
             }
             // Spiderman's runtime web line above WebSwing/HangUpsideDown is
             // drawn by the pet window at runtime, not baked into the 64x64

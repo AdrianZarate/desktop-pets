@@ -285,6 +285,7 @@ mod tests {
                 pato: 0,
                 ace: 0,
                 spiderman: 0,
+                arbolito: 0,
                 duck_positions: Vec::new(),
                 install_prompt_declined_for: None,
             },
@@ -443,4 +444,17 @@ mod tests {
         );
         assert_eq!(selector_show_mode(false, true), None);
     }
+    #[test]
+    fn apply_message_round_trips_arbolito_count() {
+        let mut selection = Selection::default();
+        assert!(selection.remove(Species::Cat));
+        assert!(selection.add(Species::Arbolito));
+        assert!(selection.add(Species::Arbolito));
+        let message = BridgeMessage::Apply { selection };
+        let bytes = encode_message(&message);
+        let json = std::str::from_utf8(&bytes).unwrap();
+        assert!(json.contains("\"arbolito\":2"), "json: {json}");
+        assert_eq!(decode_message(&bytes), Some(message));
+    }
+
 }

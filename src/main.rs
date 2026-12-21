@@ -355,6 +355,9 @@ fn run(
         (None, None) => saved_selection.species_list(),
     };
 
+    // Only the duck persists its dropped position. Arbolito is stationary
+    // too, but deliberately does not keep its x: it always spawns on the
+    // floor via spawn_position and falls back to the floor when dropped.
     let mut pets = Vec::with_capacity(initial_species.len());
     let (duck_w, duck_h) = species_pixel_size(Species::Duck);
     let mut duck_occupied: Vec<(i32, i32)> = Vec::new();
@@ -1370,6 +1373,7 @@ mod tests {
             pato: 1,
             ace: 0,
             spiderman: 0,
+            arbolito: 0,
             duck_positions: vec![config::DuckPosition { x: 10, y: 20 }],
             ..Default::default()
         };
@@ -1725,7 +1729,7 @@ mod tests {
     }
 
     #[test]
-    fn random_species_covers_all_sixteen_including_the_new_characters() {
+    fn random_species_covers_all_seventeen_including_the_new_characters() {
         let mut rng = Xorshift64::new(0x5EED_1234_5678_9ABC);
         let mut seen = vec![0usize; Species::ALL.len()];
         for _ in 0..2000 {
@@ -1741,6 +1745,7 @@ mod tests {
             Species::Leclerc,
             Species::Ace,
             Species::Spiderman,
+            Species::Arbolito,
         ] {
             assert!(
                 seen[species.index()] > 0,
@@ -1749,4 +1754,21 @@ mod tests {
         }
         assert!(seen.iter().all(|&count| count > 0), "{seen:?}");
     }
+    #[test]
+    fn arbolito_images_cover_all_light_patterns_and_states() {
+        let tree = PetImages::build(Species::Arbolito);
+        assert_eq!((tree.width, tree.height), (128, 128), "64x64 at scale 2");
+        assert_eq!(tree.frame_count(BehaviorState::Idle), 12);
+        assert_eq!(tree.frame_count(BehaviorState::Shake), 4);
+        assert_eq!(tree.frame_count(BehaviorState::Dragged), 2);
+        assert_eq!(tree.frame_count(BehaviorState::Falling), 2);
+        for absent in [
+            BehaviorState::Walk,
+            BehaviorState::Sit,
+            BehaviorState::Sleep,
+        ] {
+            assert_eq!(tree.frame_count(absent), 0, "Arbolito never uses {absent:?}");
+        }
+    }
+
 }

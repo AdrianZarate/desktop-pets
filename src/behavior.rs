@@ -97,11 +97,13 @@ pub enum BehaviorState {
     WebSwing,
     /// Spiderman: hangs upside down from a web line held by his feet.
     HangUpsideDown,
+    /// Arbolito: short click sway with all lights flashing bright.
+    Shake,
 }
 
 impl BehaviorState {
     /// Every state defined by the app (superset of any single species set).
-    pub const ALL: [BehaviorState; 46] = [
+    pub const ALL: [BehaviorState; 47] = [
         BehaviorState::Idle,
         BehaviorState::Walk,
         BehaviorState::Sit,
@@ -148,6 +150,7 @@ impl BehaviorState {
         BehaviorState::ClimbWall,
         BehaviorState::WebSwing,
         BehaviorState::HangUpsideDown,
+        BehaviorState::Shake,
     ];
 
     /// The cat is the only animal that still sleeps.
@@ -319,6 +322,16 @@ impl BehaviorState {
         BehaviorState::Falling,
     ];
 
+    /// Arbolito never walks, sits or sleeps: it stays still (idle lights),
+    /// can be dragged, falls to the floor when dropped, and plays Shake when
+    /// clicked without dragging.
+    pub const ARBOLITO_STATES: [BehaviorState; 4] = [
+        BehaviorState::Idle,
+        BehaviorState::Dragged,
+        BehaviorState::Falling,
+        BehaviorState::Shake,
+    ];
+
     pub fn index(self) -> usize {
         match self {
             BehaviorState::Idle => 0,
@@ -367,6 +380,7 @@ impl BehaviorState {
             BehaviorState::ClimbWall => 43,
             BehaviorState::WebSwing => 44,
             BehaviorState::HangUpsideDown => 45,
+            BehaviorState::Shake => 46,
         }
     }
 
@@ -433,6 +447,8 @@ impl BehaviorState {
             BehaviorState::ClimbWall => (56, 72),
             BehaviorState::WebSwing => (56, 72),
             BehaviorState::HangUpsideDown => (56, 72),
+            // Fixed one-shot shake: four 8-tick poses for a short click sway.
+            BehaviorState::Shake => (32, 32),
         }
     }
 }
@@ -554,6 +570,14 @@ impl Behavior {
         self.in_gesture = false;
     }
 
+    /// Enters Arbolito's click reaction: a short stationary shake whose
+    /// lights flash bright, then returns to the idle light loop.
+    pub fn enter_shake(&mut self) {
+        self.state = BehaviorState::Shake;
+        self.ticks_left = duration_range_for(self.species, BehaviorState::Shake).0;
+        self.in_gesture = false;
+    }
+
     /// Holds the duck in the pending health reminder attention animation. The
     /// behavior countdown (gestures and phrases) pauses until acknowledged.
     pub fn enter_reminder(&mut self) {
@@ -603,6 +627,27 @@ impl Behavior {
             BehaviorState::Dragged | BehaviorState::Falling | BehaviorState::DuckReminder
         ) {
             return None;
+        }
+
+        if self.species == Species::Arbolito {
+            return match self.state {
+                BehaviorState::Idle => None,
+                BehaviorState::Shake => {
+                    self.ticks_left = self.ticks_left.saturating_sub(1);
+                    if self.ticks_left > 0 {
+                        None
+                    } else {
+                        self.state = BehaviorState::Idle;
+                        self.ticks_left = pick_duration(self.species, self.state, &mut self.rng);
+                        Some(self.state)
+                    }
+                }
+                _ => {
+                    self.state = BehaviorState::Idle;
+                    self.ticks_left = pick_duration(self.species, self.state, &mut self.rng);
+                    Some(self.state)
+                }
+            };
         }
 
         if self.species == Species::Duck && self.state == BehaviorState::Squash {
@@ -699,6 +744,7 @@ fn gesture_states(species: Species) -> &'static [BehaviorState] {
         Species::Duck => &[HeadTilt, Nod, Preen, Quack, DuckThink],
         Species::Ace => &[Hiken, MeraMera, HatBow],
         Species::Spiderman => &[Pose, WebShoot, ClimbWall, WebSwing, HangUpsideDown],
+        Species::Arbolito => &[],
     }
 }
 
@@ -1281,7 +1327,7 @@ mod tests {
         }
     }
 
-    fn all_species() -> [Species; 16] {
+    fn all_species() -> [Species; 17] {
         [
             Species::Cat,
             Species::Dog,
@@ -1299,6 +1345,7 @@ mod tests {
             Species::Duck,
             Species::Ace,
             Species::Spiderman,
+            Species::Arbolito,
         ]
     }
 
@@ -1327,6 +1374,7 @@ mod tests {
             Species::Duck => &[HeadTilt, Nod, Preen, Quack, DuckThink],
             Species::Ace => &[Hiken, MeraMera, HatBow],
             Species::Spiderman => &[Pose, WebShoot, ClimbWall, WebSwing, HangUpsideDown],
+            Species::Arbolito => &[],
         }
     }
 
@@ -1344,6 +1392,18 @@ mod tests {
         let min_timer = GESTURE_TIMER_SECONDS.0 * tps;
         let max_timer = GESTURE_TIMER_SECONDS.1 * tps;
         for (index, species) in all_species().into_iter().enumerate() {
+            if species == Species::Arbolito {
+                let mut behavior = Behavior::new(species, 101);
+                for _ in 0..600 * tps {
+                    behavior.tick();
+                    assert_eq!(
+                        behavior.state(),
+                        BehaviorState::Idle,
+                        "Arbolito has no timer gestures and never leaves Idle"
+                    );
+                }
+                continue;
+            }
             let max_gesture_ticks = if species == Species::Cristiano {
                 duration_range_for(species, BehaviorState::FreeKickStance).1
                     + duration_range_for(species, BehaviorState::Shot).1
@@ -1395,9 +1455,10 @@ mod tests {
         let pause_low = PAUSE_DURATION_SECONDS.0 * tps;
         let pause_high = PAUSE_DURATION_SECONDS.1 * tps;
         for (index, species) in all_species().into_iter().enumerate() {
-            if species == Species::Duck {
-                // The duck never walks; its stationary idle loop is covered by
-                // `duck_never_walks_and_gestures_only_on_the_timer`.
+            if matches!(species, Species::Duck | Species::Arbolito) {
+                // Stationary species never walk; the duck is covered by
+                // `duck_never_walks_and_gestures_only_on_the_timer` and the
+                // tree by `arbolito_never_walks_and_shake_returns_to_idle`.
                 continue;
             }
             let seed = 211 + (index as u64 + 1) * 7919;
@@ -1459,6 +1520,14 @@ mod tests {
         let min_timer = GESTURE_TIMER_SECONDS.0 * tps;
         let max_timer = GESTURE_TIMER_SECONDS.1 * tps;
         for (index, species) in all_species().into_iter().enumerate() {
+            if species == Species::Arbolito {
+                let mut behavior = Behavior::new(species, 331);
+                for _ in 0..180 * tps {
+                    behavior.tick();
+                    assert_eq!(behavior.state(), BehaviorState::Idle);
+                }
+                continue;
+            }
             let seed = 331 + (index as u64 + 1) * 7919;
             let mut behavior = Behavior::new(species, seed);
             let mut previous = behavior.state();
@@ -1561,6 +1630,9 @@ mod tests {
     fn pets_with_different_seeds_do_not_sync_their_gestures() {
         let tps = TICKS_PER_SECOND;
         for (index, species) in all_species().into_iter().enumerate() {
+            if species == Species::Arbolito {
+                continue;
+            }
             let base = 557 + (index as u64 + 1) * 7919;
             let mut starts = [Vec::new(), Vec::new()];
             for (pet_index, seed) in [base, base + 1].into_iter().enumerate() {
@@ -1883,4 +1955,32 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn arbolito_never_walks_and_shake_returns_to_idle() {
+        use BehaviorState::*;
+        let mut behavior = Behavior::new(Species::Arbolito, 42);
+        assert_eq!(behavior.state(), Idle);
+        for step in 0..60_000 {
+            assert_eq!(behavior.tick(), None, "Arbolito idle timer step {step}");
+            assert_eq!(behavior.state(), Idle, "Arbolito must stay Idle");
+        }
+        behavior.enter_shake();
+        assert_eq!(behavior.state(), Shake);
+        let (min, max) = duration_range_for(Species::Arbolito, Shake);
+        assert_eq!(min, max, "Shake has a fixed short duration");
+        assert!(max > 0 && max <= 2 * TICKS_PER_SECOND, "Shake is short: {max} ticks");
+        let mut elapsed = 0u32;
+        loop {
+            elapsed += 1;
+            if let Some(next) = behavior.tick() {
+                assert_eq!(next, Idle, "Shake must return to Idle");
+                break;
+            }
+            assert!(elapsed <= max + 1);
+        }
+        assert_eq!(elapsed, max, "Shake lasts its full duration");
+        assert_eq!(behavior.state(), Idle);
+        assert!(gesture_states(Species::Arbolito).is_empty());
+    }
+
 }
