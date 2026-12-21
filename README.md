@@ -60,8 +60,8 @@ carpeta de instalación y la carpeta de accesos directos.
 
 Este es un proyecto de fans, sin fines de lucro y sin afiliación ni respaldo de
 los titulares de derechos. One Piece (Eiichiro Oda / Shueisha / Toei Animation),
-Kamisama Hajimemashita (Julietta Suzuki / Hakusensha), Spiderman (Marvel) y sus
-personajes
+Black Clover (Yūki Tabata / Shueisha), Kamisama Hajimemashita (Julietta Suzuki /
+Hakusensha), Spiderman (Marvel) y sus personajes
 pertenecen a sus dueños. Lionel Messi, Cristiano Ronaldo y Charles Leclerc son
 personas reales representadas como caricaturas sin afiliación, y los nombres y
 uniformes de selecciones y equipos pertenecen a sus dueños. Si algún titular de
@@ -101,6 +101,7 @@ cargo run --release -- --pet pato
 cargo run --release -- --pet arbolito
 cargo run --release -- --pet ace
 cargo run --release -- --pet spiderman
+cargo run --release -- --pet asta
 cargo run --release -- --pet gato,pato,duck
 cargo run --release -- --check-update
 cargo run --release -- --version
@@ -116,9 +117,9 @@ Opciones:
 - `--pet LISTA` — muestra exactamente las especies indicadas, separadas por
   coma: `gato`, `perro`, `vaca`, `caballo`, `pollo`, `luffy`, `zoro`, `sanji`,
   `tomoe`, `law`, `messi`, `cristiano` (alias `ronaldo`), `leclerc`, `pato`
-  (alias `duck`), `ace`, `spiderman` (alias `spidey`) y `arbolito` (alias
-  `arbol`, `tree`) (también se aceptan los alias en inglés `cat`, `dog`, `cow`,
-  `horse`, `chicken`). No distingue mayúsculas y permite repetidas, por
+  (alias `duck`), `ace`, `spiderman` (alias `spidey`), `arbolito` (alias
+  `arbol`, `tree`) y `asta` (también se aceptan los alias en inglés `cat`, `dog`,
+  `cow`, `horse`, `chicken`). No distingue mayúsculas y permite repetidas, por
   ejemplo `--pet gato,gato,pollo` o `--pet luffy,zoro`. No abre el selector ni
   modifica la selección guardada. No se puede combinar con `--count` ni con
   `--selector`.
@@ -143,8 +144,8 @@ Opciones:
 
 Especies disponibles: **Gato**, **Perro**, **Vaca**, **Caballo**, **Pollo**,
 **Luffy**, **Zoro**, **Sanji**, **Tomoe**, **Law**, **Messi**, **Cristiano**,
-**Leclerc**, **Pato**, **Ace**, **Spiderman** y **Arbolito**. Todas tienen arte
-pixel art propio; el Pato es un pato de goma quietecito con animaciones en el
+**Leclerc**, **Pato**, **Ace**, **Spiderman**, **Arbolito** y **Asta**. Todas tienen
+arte pixel art propio; el Pato es un pato de goma quietecito con animaciones en el
 lugar, el Arbolito es un árbol de Navidad quietecito con luces que titilan y
 que cae al piso si lo soltás, y el resto tiene animaciones para reposo,
 caminata, ser arrastradas y caer. Los animales (Gato, Perro, Vaca, Caballo y
@@ -165,10 +166,11 @@ siempre del mismo lado del cuerpo: no se intercambian cuando el personaje mira
 hacia la izquierda, y las katanas de Zoro van bien pegadas a la cadera y al
 haramaki con las vainas junto a la pierna en todos sus estados.
 
-Los otros ocho personajes (Sanji, Tomoe, Law, Messi, Cristiano, Leclerc, Ace y
-Spiderman) comparten ese mismo estilo chibi de 64×64 píxeles lógicos escalados ×2 y tampoco
-se sientan ni se duermen: cada uno tiene sus propios comportamientos
-característicos, se puede arrastrar y cae con gravedad como el resto.
+Los otros nueve personajes (Sanji, Tomoe, Law, Messi, Cristiano, Leclerc, Ace,
+Spiderman y Asta) comparten ese mismo estilo chibi de 64×64 píxeles lógicos
+escalados ×2 y tampoco se sientan ni se duermen: cada uno tiene sus propios
+comportamientos característicos, se puede arrastrar y cae con gravedad como el
+resto.
 
 **Sanji** (`--pet sanji`)
 
@@ -287,6 +289,24 @@ lado cuando mira hacia la izquierda.
   mitad de un movimiento, también se cancela y cae al piso nuevo. Todas las
   posiciones quedan siempre dentro del área de trabajo del monitor.
 
+**Asta** (`--pet asta`)
+
+Asta de Black Clover, fan art chibi dibujado por código: pelo gris ceniza
+despeinado y parado, cinta en la frente con la marca del Toro Negro, túnica
+negra con cuello blanco, ribetes y faja dorados, botas pesadas y la enorme
+espada mata demonios (Demon-Slayer) siempre a su lado. Se dibuja en 64×64
+píxeles lógicos escalados ×2.
+
+- Reposo y caminata como el resto de los personajes, con la espada gigante
+  apoyada a un costado o levantada al caminar.
+- Tajo de anti-magia: blande la enorme espada en un arco con una estela roja y
+  negra de anti-magia.
+- Forma oscura: se envuelve en un aura roja y negra de anti-magia con alas
+  oscuras que se agitan detrás de su silueta.
+- Grito de batalla: levanta el puño y grita con energía, con destellos dorados.
+- Se puede arrastrar y cae con gravedad hasta el piso como el resto; nunca se
+  sienta ni se duerme.
+
 **Pato** (`--pet pato`, alias `duck`)
 
 Un pato de goma clásico, amarillo con pico naranja y brillito plástico, pensado
@@ -385,11 +405,11 @@ extra de compilación.
 
 El selector se abre al iniciar cuando la app no recibe argumentos de línea de
 comandos, y desde **Elegir mascotas…** en el menú de la bandeja. Es una ventana
-fija titulada "Mascota virtual — Elegí tus mascotas" con una grilla de 17
-tarjetas sin barra de desplazamiento, en tres filas (6 + 6 + 5) para Gato,
+fija titulada "Mascota virtual — Elegí tus mascotas" con una grilla de 18
+tarjetas sin barra de desplazamiento, en tres filas (6 + 6 + 6) para Gato,
 Perro, Vaca, Caballo, Pollo, Luffy, Zoro, Sanji, Tomoe, Law, Messi, Cristiano,
-Leclerc, Pato, Ace, Spiderman y Arbolito. Cada tarjeta muestra una vista previa
-animada grande, el nombre de la especie y un control `−` / cantidad / `+`.
+Leclerc, Pato, Ace, Spiderman, Arbolito y Asta. Cada tarjeta muestra una vista
+previa animada grande, el nombre de la especie y un control `−` / cantidad / `+`.
 Cada especie admite entre 0 y 10 mascotas y el total está limitado a 32.
 
 El botón **Soltar mascotas** aplica la selección: la app agrega o quita
@@ -466,8 +486,8 @@ configuración.
 ## Comportamientos de Luffy y Zoro
 
 Luffy y Zoro nunca se sientan ni se duermen como los animales (igual que Sanji,
-Tomoe, Law, Messi, Cristiano, Leclerc, Ace y Spiderman): cada uno tiene su propio conjunto de
-comportamientos característicos, también elegidos al azar. Caminan hasta
+Tomoe, Law, Messi, Cristiano, Leclerc, Ace, Spiderman y Asta): cada uno tiene su
+propio conjunto de comportamientos característicos, también elegidos al azar. Caminan hasta
 20 s (normalmente entre 8 y 20 s), descansan 2-5 s y cada 25-40 s hacen uno
 de sus gestos.
 

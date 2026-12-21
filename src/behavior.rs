@@ -99,11 +99,17 @@ pub enum BehaviorState {
     HangUpsideDown,
     /// Arbolito: short click sway with all lights flashing bright.
     Shake,
+    /// Asta: swings the oversized Demon-Slayer sword in an anti-magic slash.
+    AstaSlash,
+    /// Asta: powers up with a dark anti-magic aura.
+    AstaBlackForm,
+    /// Asta: throws his fist up and shouts with determined energy.
+    AstaShout,
 }
 
 impl BehaviorState {
     /// Every state defined by the app (superset of any single species set).
-    pub const ALL: [BehaviorState; 47] = [
+    pub const ALL: [BehaviorState; 50] = [
         BehaviorState::Idle,
         BehaviorState::Walk,
         BehaviorState::Sit,
@@ -151,6 +157,9 @@ impl BehaviorState {
         BehaviorState::WebSwing,
         BehaviorState::HangUpsideDown,
         BehaviorState::Shake,
+        BehaviorState::AstaSlash,
+        BehaviorState::AstaBlackForm,
+        BehaviorState::AstaShout,
     ];
 
     /// The cat is the only animal that still sleeps.
@@ -332,6 +341,17 @@ impl BehaviorState {
         BehaviorState::Shake,
     ];
 
+    /// Asta walks, rests, and uses three anti-magic gestures; he never sits or sleeps.
+    pub const ASTA_STATES: [BehaviorState; 7] = [
+        BehaviorState::Idle,
+        BehaviorState::Walk,
+        BehaviorState::AstaSlash,
+        BehaviorState::AstaBlackForm,
+        BehaviorState::AstaShout,
+        BehaviorState::Dragged,
+        BehaviorState::Falling,
+    ];
+
     pub fn index(self) -> usize {
         match self {
             BehaviorState::Idle => 0,
@@ -381,6 +401,9 @@ impl BehaviorState {
             BehaviorState::WebSwing => 44,
             BehaviorState::HangUpsideDown => 45,
             BehaviorState::Shake => 46,
+            BehaviorState::AstaSlash => 47,
+            BehaviorState::AstaBlackForm => 48,
+            BehaviorState::AstaShout => 49,
         }
     }
 
@@ -449,6 +472,9 @@ impl BehaviorState {
             BehaviorState::HangUpsideDown => (56, 72),
             // Fixed one-shot shake: four 8-tick poses for a short click sway.
             BehaviorState::Shake => (32, 32),
+            BehaviorState::AstaSlash => (64, 80),
+            BehaviorState::AstaBlackForm => (64, 80),
+            BehaviorState::AstaShout => (56, 72),
         }
     }
 }
@@ -747,6 +773,7 @@ fn gesture_states(species: Species) -> &'static [BehaviorState] {
         Species::Ace => &[Hiken, MeraMera, HatBow],
         Species::Spiderman => &[Pose, WebShoot, ClimbWall, WebSwing, HangUpsideDown],
         Species::Arbolito => &[],
+        Species::Asta => &[AstaSlash, AstaBlackForm, AstaShout],
     }
 }
 
@@ -1329,7 +1356,7 @@ mod tests {
         }
     }
 
-    fn all_species() -> [Species; 17] {
+    fn all_species() -> [Species; 18] {
         [
             Species::Cat,
             Species::Dog,
@@ -1348,6 +1375,7 @@ mod tests {
             Species::Ace,
             Species::Spiderman,
             Species::Arbolito,
+            Species::Asta,
         ]
     }
 
@@ -1377,6 +1405,7 @@ mod tests {
             Species::Ace => &[Hiken, MeraMera, HatBow],
             Species::Spiderman => &[Pose, WebShoot, ClimbWall, WebSwing, HangUpsideDown],
             Species::Arbolito => &[],
+            Species::Asta => &[AstaSlash, AstaBlackForm, AstaShout],
         }
     }
 
@@ -1864,6 +1893,24 @@ mod tests {
                 max <= 4 * tps,
                 "{gesture:?} must stay within 4 seconds, got {max}"
             );
+        }
+    }
+
+    #[test]
+    fn asta_uses_only_its_three_characteristic_gestures() {
+        use BehaviorState::*;
+        let expected = [AstaSlash, AstaBlackForm, AstaShout];
+        assert_eq!(gesture_states(Species::Asta), &expected);
+        assert_eq!(expected_gesture_states(Species::Asta), &expected);
+        let mut behavior = Behavior::new(Species::Asta, 41);
+        for _ in 0..600 * TICKS_PER_SECOND {
+            behavior.tick();
+            assert!(Species::Asta.states().contains(&behavior.state()));
+            assert!(!matches!(behavior.state(), Sit | Sleep));
+        }
+        for state in expected {
+            let (min, max) = duration_range_for(Species::Asta, state);
+            assert!(min > 0 && max >= min, "{state:?}: {min}..={max}");
         }
     }
 

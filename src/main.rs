@@ -1374,6 +1374,7 @@ mod tests {
             ace: 0,
             spiderman: 0,
             arbolito: 0,
+            asta: 0,
             duck_positions: vec![config::DuckPosition { x: 10, y: 20 }],
             ..Default::default()
         };
@@ -1729,7 +1730,7 @@ mod tests {
     }
 
     #[test]
-    fn random_species_covers_all_seventeen_including_the_new_characters() {
+    fn random_species_covers_all_eighteen_species() {
         let mut rng = Xorshift64::new(0x5EED_1234_5678_9ABC);
         let mut seen = vec![0usize; Species::ALL.len()];
         for _ in 0..2000 {
@@ -1746,6 +1747,7 @@ mod tests {
             Species::Ace,
             Species::Spiderman,
             Species::Arbolito,
+            Species::Asta,
         ] {
             assert!(
                 seen[species.index()] > 0,

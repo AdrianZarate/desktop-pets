@@ -2,6 +2,8 @@
 mod ace;
 #[path = "sprite/arbolito.rs"]
 mod arbolito;
+#[path = "sprite/asta.rs"]
+mod asta;
 #[path = "sprite/cat.rs"]
 mod cat;
 #[path = "sprite/chicken.rs"]
@@ -43,7 +45,7 @@ pub const SPRITE_WIDTH: u32 = 32;
 pub const SPRITE_HEIGHT: u32 = 32;
 pub const SPRITE_SCALE: u32 = 3;
 
-/// Higher logical resolution used by the chibi characters (Luffy and Zoro).
+/// Higher logical resolution used by the chibi characters.
 pub const CHARACTER_SPRITE_SIZE: u32 = 64;
 pub const CHARACTER_SPRITE_SCALE: u32 = 2;
 
@@ -68,12 +70,13 @@ pub enum Species {
     Ace,
     Spiderman,
     Arbolito,
+    Asta,
 }
 
 impl Species {
     /// Number of species, also the length of the per-species arrays in the
     /// config selection diff.
-    pub const COUNT: usize = 17;
+    pub const COUNT: usize = 18;
 
     pub const ALL: [Species; Species::COUNT] = [
         Species::Cat,
@@ -93,6 +96,7 @@ impl Species {
         Species::Ace,
         Species::Spiderman,
         Species::Arbolito,
+        Species::Asta,
     ];
 
     pub fn label(self) -> &'static str {
@@ -114,6 +118,7 @@ impl Species {
             Species::Ace => "Ace",
             Species::Spiderman => "Spiderman",
             Species::Arbolito => "Arbolito",
+            Species::Asta => "Asta",
         }
     }
 
@@ -136,6 +141,7 @@ impl Species {
             Species::Ace => "ace",
             Species::Spiderman => "spiderman",
             Species::Arbolito => "arbolito",
+            Species::Asta => "asta",
         }
     }
 
@@ -158,6 +164,7 @@ impl Species {
             "ace" => Some(Species::Ace),
             "spiderman" | "spidey" => Some(Species::Spiderman),
             "arbolito" | "arbol" | "tree" => Some(Species::Arbolito),
+            "asta" => Some(Species::Asta),
             _ => None,
         }
     }
@@ -181,6 +188,7 @@ impl Species {
             Species::Ace => 14,
             Species::Spiderman => 15,
             Species::Arbolito => 16,
+            Species::Asta => 17,
         }
     }
 
@@ -200,7 +208,8 @@ impl Species {
             | Species::Duck
             | Species::Ace
             | Species::Spiderman
-            | Species::Arbolito => (CHARACTER_SPRITE_SIZE, CHARACTER_SPRITE_SIZE),
+            | Species::Arbolito
+            | Species::Asta => (CHARACTER_SPRITE_SIZE, CHARACTER_SPRITE_SIZE),
             _ => (SPRITE_WIDTH, SPRITE_HEIGHT),
         }
     }
@@ -219,7 +228,8 @@ impl Species {
             | Species::Duck
             | Species::Ace
             | Species::Spiderman
-            | Species::Arbolito => CHARACTER_SPRITE_SCALE,
+            | Species::Arbolito
+            | Species::Asta => CHARACTER_SPRITE_SCALE,
             _ => SPRITE_SCALE,
         }
     }
@@ -241,6 +251,7 @@ impl Species {
             Species::Ace => &BehaviorState::ACE_STATES,
             Species::Spiderman => &BehaviorState::SPIDERMAN_STATES,
             Species::Arbolito => &BehaviorState::ARBOLITO_STATES,
+            Species::Asta => &BehaviorState::ASTA_STATES,
             Species::Cat => &BehaviorState::CAT_STATES,
             Species::Dog => &BehaviorState::DOG_STATES,
             Species::Cow => &BehaviorState::COW_STATES,
@@ -979,6 +990,7 @@ pub fn frames_for(species: Species, state: BehaviorState) -> Vec<Sprite> {
         Species::Ace => ace::frames(state),
         Species::Spiderman => spiderman::frames(state),
         Species::Arbolito => arbolito::frames(state),
+        Species::Asta => asta::frames(state),
     }
 }
 
@@ -1097,7 +1109,8 @@ mod tests {
                 "Pato",
                 "Ace",
                 "Spiderman",
-                "Arbolito"
+                "Arbolito",
+                "Asta"
             ]
         );
     }
@@ -1110,9 +1123,10 @@ mod tests {
         assert_eq!(zoro.keyword(), "zoro");
         assert_eq!(luffy.label(), "Luffy");
         assert_eq!(zoro.label(), "Zoro");
-        assert_eq!(Species::ALL.len(), 17);
+        assert_eq!(Species::ALL.len(), 18);
         assert_eq!(Species::ALL.get(5), Some(&luffy));
         assert_eq!(Species::ALL.get(6), Some(&zoro));
+        assert_eq!(Species::ALL.get(17), Some(&Species::Asta));
         assert_eq!(luffy.index(), 5);
         assert_eq!(zoro.index(), 6);
     }
@@ -1575,14 +1589,15 @@ mod tests {
                 | Species::Duck
                 | Species::Ace
                 | Species::Spiderman
-                | Species::Arbolito => {
+                | Species::Arbolito
+                | Species::Asta => {
                     assert_eq!((width, height, scale), (64, 64, 2), "{species:?}");
                 }
             }
         }
     }
 
-    fn character_species() -> [Species; 10] {
+    fn character_species() -> [Species; 11] {
         [
             Species::Luffy,
             Species::Zoro,
@@ -1594,6 +1609,7 @@ mod tests {
             Species::Leclerc,
             Species::Ace,
             Species::Spiderman,
+            Species::Asta,
         ]
     }
 
@@ -2845,7 +2861,7 @@ mod tests {
     }
 
     #[test]
-    fn existing_sixteen_species_stay_registered_unchanged() {
+    fn existing_species_stay_registered_unchanged() {
         let expected = [
             (Species::Cat, "Gato", "gato"),
             (Species::Dog, "Perro", "perro"),
@@ -2864,7 +2880,15 @@ mod tests {
             (Species::Ace, "Ace", "ace"),
             (Species::Spiderman, "Spiderman", "spiderman"),
         ];
-        assert_eq!(Species::ALL.len(), 17);
+        assert_eq!(Species::ALL.len(), 18);
+        assert_eq!(Species::ALL[16], Species::Arbolito);
+        assert_eq!(Species::ALL[17], Species::Asta);
+        assert_eq!(Species::Asta.index(), 17);
+        assert_eq!(Species::Asta.label(), "Asta");
+        assert_eq!(Species::Asta.keyword(), "asta");
+        assert_eq!(Species::from_keyword("ASTA"), Some(Species::Asta));
+        assert_eq!(Species::Asta.canvas_size(), (64, 64));
+        assert_eq!(Species::Asta.scale(), 2);
         for (index, (species, label, keyword)) in expected.into_iter().enumerate() {
             assert_eq!(Species::ALL[index], species);
             assert_eq!(species.index(), index);
@@ -2879,6 +2903,9 @@ mod tests {
         assert_eq!(Species::Duck.states().len(), 9);
         assert_eq!(Species::Spiderman.states().len(), 9);
         assert_eq!(Species::Ace.states().len(), 7);
+        assert_eq!(Species::Asta.states().len(), 7);
+        assert_eq!(frames_for(Species::Asta, BehaviorState::Idle).len(), 3);
+        assert_eq!(frames_for(Species::Asta, BehaviorState::Walk).len(), 4);
         assert_eq!(frames_for(Species::Cat, BehaviorState::Walk).len(), 4);
         assert_eq!(frames_for(Species::Duck, BehaviorState::Idle).len(), 4);
         assert_eq!(frames_for(Species::Ace, BehaviorState::Idle).len(), 3);

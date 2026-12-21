@@ -1262,7 +1262,10 @@ fn animation_frame_inner(
         | BehaviorState::Hiken
         | BehaviorState::HatBow
         | BehaviorState::Pose
-        | BehaviorState::WebShoot => oneshot_frame(state, tick, frame_count),
+        | BehaviorState::WebShoot
+        | BehaviorState::AstaSlash
+        | BehaviorState::AstaBlackForm
+        | BehaviorState::AstaShout => oneshot_frame(state, tick, frame_count),
     }
 }
 
@@ -2706,7 +2709,7 @@ mod tests {
         }
     }
 
-    fn every_species() -> [Species; 17] {
+    fn every_species() -> [Species; 18] {
         [
             Species::Cat,
             Species::Dog,
@@ -2725,6 +2728,7 @@ mod tests {
             Species::Ace,
             Species::Spiderman,
             Species::Arbolito,
+            Species::Asta,
         ]
     }
 
@@ -2740,6 +2744,7 @@ mod tests {
             Species::Leclerc => &[Celebrate],
             Species::Ace => &[Hiken, HatBow],
             Species::Spiderman => &[Pose, WebShoot],
+            Species::Asta => &[AstaSlash, AstaBlackForm, AstaShout],
             _ => &[],
         }
     }

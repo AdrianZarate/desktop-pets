@@ -56,6 +56,8 @@ pub struct Selection {
     /// Arbolito count. Defaults to zero so older config files keep loading.
     #[serde(default, alias = "arbol", alias = "tree")]
     pub arbolito: usize,
+    #[serde(default)]
+    pub asta: usize,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub duck_positions: Vec<DuckPosition>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -88,6 +90,7 @@ impl Default for Selection {
             ace: 0,
             spiderman: 0,
             arbolito: 0,
+            asta: 0,
             duck_positions: Vec::new(),
             install_prompt_declined_for: None,
         }
@@ -114,6 +117,7 @@ impl Selection {
             Species::Ace => self.ace,
             Species::Spiderman => self.spiderman,
             Species::Arbolito => self.arbolito,
+            Species::Asta => self.asta,
         }
     }
 
@@ -136,6 +140,7 @@ impl Selection {
             Species::Ace => self.ace = value,
             Species::Spiderman => self.spiderman = value,
             Species::Arbolito => self.arbolito = value,
+            Species::Asta => self.asta = value,
         }
     }
 
@@ -190,6 +195,7 @@ impl Selection {
             ace: 0,
             spiderman: 0,
             arbolito: 0,
+            asta: 0,
             duck_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
@@ -516,6 +522,7 @@ mod tests {
             ace: 0,
             spiderman: 0,
             arbolito: 0,
+            asta: 0,
             duck_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
@@ -572,6 +579,7 @@ mod tests {
                 ace: 0,
                 spiderman: 0,
                 arbolito: 0,
+                asta: 0,
                 duck_positions: Vec::new(),
                 install_prompt_declined_for: None,
             }
@@ -600,6 +608,7 @@ mod tests {
             ace: 0,
             spiderman: 0,
             arbolito: 0,
+            asta: 0,
             duck_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
@@ -626,6 +635,7 @@ mod tests {
             ace: 0,
             spiderman: 0,
             arbolito: 0,
+            asta: 0,
             duck_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
@@ -662,6 +672,7 @@ mod tests {
             ace: 0,
             spiderman: 0,
             arbolito: 0,
+            asta: 0,
             duck_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
@@ -712,6 +723,7 @@ mod tests {
             ace: 0,
             spiderman: 0,
             arbolito: 0,
+            asta: 0,
             duck_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
@@ -739,6 +751,7 @@ mod tests {
             ace: 0,
             spiderman: 0,
             arbolito: 0,
+            asta: 0,
             duck_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
@@ -799,14 +812,15 @@ mod tests {
             ace: 0,
             spiderman: 0,
             arbolito: 0,
+            asta: 0,
             duck_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
         assert_eq!(
             diff_selection(&current, &desired),
             SelectionDiff {
-                remove: [1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-                spawn: [0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                remove: [1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                spawn: [0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
             }
         );
         let same = diff_selection(
@@ -829,6 +843,7 @@ mod tests {
                 ace: 0,
                 spiderman: 0,
                 arbolito: 0,
+                asta: 0,
                 duck_positions: Vec::new(),
                 install_prompt_declined_for: None,
             },
@@ -854,15 +869,16 @@ mod tests {
                 ace: 0,
                 spiderman: 0,
                 arbolito: 0,
+                asta: 0,
                 duck_positions: Vec::new(),
                 install_prompt_declined_for: None,
             },
         );
         assert_eq!(
             all_gone.remove,
-            [2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            [2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
         );
-        assert_eq!(all_gone.spawn, [0; 17]);
+        assert_eq!(all_gone.spawn, [0; 18]);
     }
 
     #[test]
@@ -892,6 +908,7 @@ mod tests {
             ace: 0,
             spiderman: 0,
             arbolito: 0,
+            asta: 0,
             duck_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
@@ -1190,7 +1207,7 @@ mod tests {
         assert_eq!(loaded.count(Species::Spiderman), 3);
     }
     #[test]
-    fn arbolito_key_round_trips_and_old_config_without_arbolito_keeps_loading() {
+    fn arbolito_and_asta_keys_round_trip_and_old_configs_keep_loading() {
         let temp = TempDir::new("arbolitoconfig");
         fs::write(
             temp.path().join(CONFIG_FILE_NAME),
@@ -1207,18 +1224,24 @@ mod tests {
             0,
             "old config without arbolito loads Arbolito as 0"
         );
+        assert_eq!(old.count(Species::Asta), 0, "old config defaults Asta to 0");
 
         let mut selection = Selection::default();
         assert!(selection.remove(Species::Cat));
         for _ in 0..3 {
             assert!(selection.add(Species::Arbolito));
         }
+        for _ in 0..2 {
+            assert!(selection.add(Species::Asta));
+        }
         save_to_dir(temp.path(), &selection).unwrap();
         let text = fs::read_to_string(temp.path().join(CONFIG_FILE_NAME)).unwrap();
         assert!(text.contains("\"arbolito\": 3"), "json: {text}");
+        assert!(text.contains("\"asta\": 2"), "json: {text}");
         let loaded = load_from_dir(temp.path());
         assert_eq!(loaded, selection);
         assert_eq!(loaded.count(Species::Arbolito), 3);
+        assert_eq!(loaded.count(Species::Asta), 2);
 
         for alias in ["arbol", "tree"] {
             fs::write(

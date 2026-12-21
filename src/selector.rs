@@ -427,7 +427,7 @@ fn render_selector(
         .show(ctx, |ui| {
             let content_width = ui.available_width();
             ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-            // 17 cards in 3 rows (6 + 6 + 5), all visible without a
+            // 18 cards in 3 rows (6 + 6 + 6), all visible without a
             // scrollbar. Six columns per row fit the fixed window width.
             let first_row = CARD_COLUMNS;
             let second_row = first_row + CARD_COLUMNS;
@@ -747,6 +747,7 @@ fn species_backdrop(species: Species) -> Color32 {
         Species::Ace => Color32::from_rgb(255, 236, 200),
         Species::Spiderman => Color32::from_rgb(252, 224, 232),
         Species::Arbolito => Color32::from_rgb(246, 234, 214),
+        Species::Asta => Color32::from_rgb(221, 229, 239),
     }
 }
 
@@ -808,7 +809,7 @@ mod tests {
             })
             .map(|(rect, _)| *rect)
             .collect();
-        assert_eq!(cards.len(), 17);
+        assert_eq!(cards.len(), 18);
         for card in &cards {
             assert!(
                 window.contains_rect(*card),
@@ -872,10 +873,11 @@ mod tests {
             Species::Ace,
             Species::Spiderman,
             Species::Arbolito,
+            Species::Asta,
         ] {
             assert_eq!(preview_scale(species), 2, "{species:?}");
         }
-        assert_eq!(Species::ALL.len(), 17);
+        assert_eq!(Species::ALL.len(), 18);
     }
 
     #[test]
@@ -906,7 +908,7 @@ mod tests {
     }
 
     #[test]
-    fn selector_renders_seventeen_cards_without_overlap_in_rows_6_6_5() {
+    fn selector_renders_eighteen_cards_without_overlap_in_rows_6_6_6() {
         let mut harness = HeadlessSelector::new();
         let mut selection = Selection::default();
         let (_, output) = harness.frame(&mut selection, Vec::new());
@@ -929,6 +931,7 @@ mod tests {
             "Ace",
             "Spiderman",
             "Arbolito",
+            "Asta",
         ] {
             assert!(
                 texts.iter().any(|(text, _)| text == label),
@@ -950,7 +953,7 @@ mod tests {
             })
             .map(|(rect, _)| rect)
             .collect();
-        assert_eq!(cards.len(), 17, "expected 17 species cards, got {cards:?}");
+        assert_eq!(cards.len(), 18, "expected 18 species cards, got {cards:?}");
         for (index, card) in cards.iter().enumerate() {
             assert!(
                 window.contains_rect(*card),
@@ -976,7 +979,7 @@ mod tests {
                 .expect("card row");
             per_row[row] += 1;
         }
-        assert_eq!(per_row, vec![6, 6, 5], "rows must be 6+6+5");
+        assert_eq!(per_row, vec![6, 6, 6], "rows must be 6+6+6");
     }
 
     #[test]
@@ -994,6 +997,7 @@ mod tests {
             Species::Ace,
             Species::Spiderman,
             Species::Arbolito,
+            Species::Asta,
         ] {
             let before = selection.count(species);
             assert!(!harness.click(&mut selection, species, "+"));
@@ -1333,6 +1337,7 @@ mod tests {
             ace: 0,
             spiderman: 0,
             arbolito: 0,
+            asta: 0,
             duck_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
@@ -1364,6 +1369,7 @@ mod tests {
             ace: 0,
             spiderman: 0,
             arbolito: 0,
+            asta: 0,
             duck_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
@@ -1402,6 +1408,7 @@ mod tests {
             ace: 0,
             spiderman: 0,
             arbolito: 0,
+            asta: 0,
             duck_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
@@ -1428,6 +1435,7 @@ mod tests {
                 ace: 0,
                 spiderman: 0,
                 arbolito: 0,
+                asta: 0,
                 duck_positions: Vec::new(),
                 install_prompt_declined_for: None,
             }

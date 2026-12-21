@@ -286,6 +286,7 @@ mod tests {
                 ace: 0,
                 spiderman: 0,
                 arbolito: 0,
+                asta: 0,
                 duck_positions: Vec::new(),
                 install_prompt_declined_for: None,
             },
