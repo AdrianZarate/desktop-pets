@@ -498,12 +498,17 @@ impl Pet {
             return false;
         }
         if self.species == Species::Arbolito && allow_click && !self.drag_moved {
-            // Clicking the tree without dragging plays the short Shake in
-            // place; the pot stays planted on the floor.
-            self.vy = 0;
-            self.behavior.enter_shake();
-            self.state_ticks = 0;
-            return false;
+            // Clicking the tree without dragging shakes it only while it is
+            // planted on a monitor floor; a mid-air click takes the normal
+            // fall path below.
+            let planted_on_floor = resolve_floor(monitors, self.x, pet_w)
+                .is_some_and(|(clamped_x, floor)| clamped_x == self.x && self.y + pet_h == floor);
+            if planted_on_floor {
+                self.vy = 0;
+                self.behavior.enter_shake();
+                self.state_ticks = 0;
+                return false;
+            }
         }
         if let Some((clamped_x, _floor)) = resolve_floor(monitors, self.x, pet_w) {
             self.x = clamped_x;
@@ -1111,7 +1116,12 @@ impl Pet {
                 self.duck_phrase % frame_count
             }
         } else if self.species == Species::Arbolito {
-            crate::sprite::arbolito_frame_index(state, self.state_ticks, frame_count)
+            crate::sprite::arbolito_frame_index(
+                state,
+                self.state_ticks,
+                self.tick,
+                frame_count,
+            )
         } else {
             // Every state animates from the ticks spent in that state, never
             // from the pet's global animation tick.
@@ -4102,7 +4112,7 @@ mod tests {
             pet.advance(&monitors, pet_w, pet_h);
         }
         pet.update_frame(frame_count);
-        assert_eq!(pet.frame, 1, "Arbolito lights advance on the state clock");
+        assert_eq!(pet.frame, 1, "Arbolito lights advance on the tree clock");
         let start = (pet.x, pet.y);
         for step in ANIMATION_INTERVAL_TICKS..60_000 {
             pet.advance(&monitors, pet_w, pet_h);
@@ -4235,6 +4245,119 @@ mod tests {
         pet.drag_to(700, 300);
         pet.release_drag(&monitors, 128, 128);
         assert_eq!(pet.state(), BehaviorState::Falling);
+    }
+
+    #[test]
+    fn arbolito_click_shakes_only_on_the_floor_and_air_click_lands() {
+        let monitors = [monitor(0, 1920, 1040)];
+        let pet_w = 128;
+        let pet_h = 128;
+        let floor_y = 1040;
+        let mut on_floor = Pet::new(500, floor_y - pet_h, Species::Arbolito, 42, false);
+        on_floor.begin_drag(510, 920);
+        on_floor.release_drag(&monitors, pet_w, pet_h);
+        assert_eq!(
+            on_floor.state(),
+            BehaviorState::Shake,
+            "a click on the floor makes Arbolito shake"
+        );
+
+        let mut falling = Pet::new(500, 200, Species::Arbolito, 42, false);
+        falling.begin_drag(500, 200);
+        falling.drag_to(700, 300);
+        falling.release_drag(&monitors, pet_w, pet_h);
+        assert_eq!(falling.state(), BehaviorState::Falling);
+        falling.advance(&monitors, pet_w, pet_h);
+        assert_eq!(falling.state(), BehaviorState::Falling);
+        assert!(
+            falling.y + pet_h < floor_y,
+            "tree must still be mid-air before the click"
+        );
+        let (air_x, air_y) = (falling.x, falling.y);
+        falling.begin_drag(air_x, air_y);
+        falling.release_drag(&monitors, pet_w, pet_h);
+        assert_eq!(
+            falling.state(),
+            BehaviorState::Falling,
+            "a click while mid-air must follow the normal fall path, not Shake"
+        );
+        let mut landed = false;
+        for _ in 0..2000 {
+            falling.advance(&monitors, pet_w, pet_h);
+            assert_ne!(
+                falling.state(),
+                BehaviorState::Shake,
+                "Arbolito must not shake while falling"
+            );
+            if falling.state() == BehaviorState::Idle {
+                landed = true;
+                break;
+            }
+        }
+        assert!(landed, "clicked mid-air Arbolito must land");
+        assert_eq!(
+            falling.y + pet_h,
+            floor_y,
+            "must end on the floor, never idle above it"
+        );
+    }
+
+    #[test]
+    fn arbolito_lights_keep_advancing_across_clicks_and_drops() {
+        use crate::behavior::TICKS_PER_SECOND;
+        let monitors = [monitor(0, 1920, 1040)];
+        let pet_w = 128;
+        let pet_h = 128;
+        let idle_frames =
+            crate::sprite::frames_for(Species::Arbolito, BehaviorState::Idle).len();
+        assert_eq!(idle_frames, 12, "three patterns of four twinkle phases");
+        let mut pet = Pet::new(500, 1040 - pet_h, Species::Arbolito, 42, false);
+        pet.update_frame(idle_frames);
+        let first_pattern = pet.frame / 4;
+        assert_eq!(first_pattern, 0, "lights start on the first pattern");
+
+        for _ in 0..5 * TICKS_PER_SECOND {
+            pet.advance(&monitors, pet_w, pet_h);
+        }
+        pet.begin_drag(pet.x + 10, pet.y + 10);
+        pet.release_drag(&monitors, pet_w, pet_h);
+        assert_eq!(pet.state(), BehaviorState::Shake);
+        let mut resumed = false;
+        for _ in 0..200 {
+            pet.advance(&monitors, pet_w, pet_h);
+            if pet.state() == BehaviorState::Idle {
+                resumed = true;
+                break;
+            }
+        }
+        assert!(resumed, "Shake returns to Idle");
+        pet.update_frame(idle_frames);
+        assert_ne!(
+            pet.frame, 0,
+            "twinkle phase continues across Idle->Shake->Idle instead of restarting"
+        );
+
+        while pet.tick < 10 * TICKS_PER_SECOND {
+            pet.advance(&monitors, pet_w, pet_h);
+        }
+        pet.begin_drag(pet.x, pet.y);
+        pet.drag_to(pet.x, 300);
+        pet.release_drag(&monitors, pet_w, pet_h);
+        assert_eq!(pet.state(), BehaviorState::Falling);
+        while pet.state() != BehaviorState::Idle {
+            pet.advance(&monitors, pet_w, pet_h);
+        }
+        assert_eq!(pet.y + pet_h, 1040, "drop lands on the floor");
+        while pet.tick < 20 * TICKS_PER_SECOND {
+            pet.advance(&monitors, pet_w, pet_h);
+        }
+        pet.update_frame(idle_frames);
+        let final_pattern = pet.frame / 4;
+        assert_eq!(
+            final_pattern, 1,
+            "20 s on the tree clock reaches the chase pattern"
+        );
+        assert_ne!(final_pattern, first_pattern);
     }
 
 }

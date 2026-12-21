@@ -992,10 +992,10 @@ pub fn duck_reminder_frames(text: &str) -> Vec<Sprite> {
 #[allow(dead_code)]
 pub const ARBOLITO_PATTERN_COUNT: usize = arbolito::PATTERN_COUNT;
 
-/// Deterministic light pattern index for a state-clock tick count.
+/// Deterministic light pattern index for a tree-lifetime tick count.
 #[allow(dead_code)]
-pub fn arbolito_pattern_at(state_ticks: u32) -> usize {
-    arbolito::pattern_at(state_ticks)
+pub fn arbolito_pattern_at(lifetime_ticks: u32) -> usize {
+    arbolito::pattern_at(lifetime_ticks)
 }
 
 /// The four animation frames of one light pattern.
@@ -1005,13 +1005,14 @@ pub fn arbolito_pattern_frames(pattern: usize) -> Vec<Sprite> {
 }
 
 /// Frame index inside `frames_for(Species::Arbolito, state)` for the current
-/// state clock.
+/// state clock and tree-lifetime clock (Idle lights follow the latter).
 pub fn arbolito_frame_index(
     state: BehaviorState,
     state_ticks: u32,
+    lifetime_ticks: u32,
     frame_count: usize,
 ) -> usize {
-    arbolito::frame_index(state, state_ticks, frame_count)
+    arbolito::frame_index(state, state_ticks, lifetime_ticks, frame_count)
 }
 
 #[cfg(test)]

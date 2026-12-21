@@ -631,7 +631,9 @@ impl Behavior {
 
         if self.species == Species::Arbolito {
             return match self.state {
-                BehaviorState::Idle => None,
+                BehaviorState::Idle
+                | BehaviorState::Dragged
+                | BehaviorState::Falling => None,
                 BehaviorState::Shake => {
                     self.ticks_left = self.ticks_left.saturating_sub(1);
                     if self.ticks_left > 0 {
@@ -1981,6 +1983,18 @@ mod tests {
         assert_eq!(elapsed, max, "Shake lasts its full duration");
         assert_eq!(behavior.state(), Idle);
         assert!(gesture_states(Species::Arbolito).is_empty());
+    }
+
+    #[test]
+    fn arbolito_tick_leaves_dragged_and_falling_untouched() {
+        use BehaviorState::*;
+        let mut behavior = Behavior::new(Species::Arbolito, 42);
+        behavior.enter_dragged();
+        assert_eq!(behavior.tick(), None);
+        assert_eq!(behavior.state(), Dragged);
+        behavior.enter_falling();
+        assert_eq!(behavior.tick(), None);
+        assert_eq!(behavior.state(), Falling);
     }
 
 }

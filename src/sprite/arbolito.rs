@@ -10,8 +10,10 @@
 //! - Chase: a brighter wave runs along each string left to right.
 //! - Alternate: warm and cool colour groups trade brightness smoothly.
 //!
-//! The pattern changes every 15 s of the state clock, deterministically for
-//! tests. Gifts are always the same three boxes (no date or clock input).
+//! The pattern and twinkle phase advance on the tree's lifetime clock, so
+//! state changes (click Shake, drag, fall) never restart the lights. The
+//! pattern changes every 15 s, deterministically for tests. Gifts are always
+//! the same three boxes (no date or clock input).
 
 use super::*;
 use crate::behavior::{BehaviorState, TICKS_PER_SECOND};
@@ -255,6 +257,7 @@ pub(super) fn pattern_frames(pattern: usize) -> Vec<Sprite> {
 pub(super) fn frame_index(
     state: BehaviorState,
     state_ticks: u32,
+    lifetime_ticks: u32,
     frame_count: usize,
 ) -> usize {
     if frame_count == 0 {
@@ -262,8 +265,8 @@ pub(super) fn frame_index(
     }
     let index = match state {
         BehaviorState::Idle => {
-            let pattern = pattern_at(state_ticks);
-            let phase = ((state_ticks / PHASE_TICKS) as usize) % PATTERN_PHASES;
+            let pattern = pattern_at(lifetime_ticks);
+            let phase = ((lifetime_ticks / PHASE_TICKS) as usize) % PATTERN_PHASES;
             pattern * PATTERN_PHASES + phase
         }
         BehaviorState::Shake => {
@@ -828,17 +831,21 @@ mod tests {
         assert_eq!(frames(BehaviorState::Shake).len(), SHAKE_FRAME_COUNT);
         assert_eq!(frames(BehaviorState::Dragged).len(), DRAGGED_FRAME_COUNT);
         assert_eq!(frames(BehaviorState::Falling).len(), FALLING_FRAME_COUNT);
-        assert_eq!(frame_index(BehaviorState::Idle, 0, IDLE_FRAME_COUNT), 0);
+        assert_eq!(frame_index(BehaviorState::Idle, 0, 0, IDLE_FRAME_COUNT), 0);
         assert_eq!(
-            frame_index(BehaviorState::Shake, 0, SHAKE_FRAME_COUNT),
+            frame_index(BehaviorState::Idle, 0, PATTERN_SECONDS * TICKS_PER_SECOND, IDLE_FRAME_COUNT),
+            PATTERN_PHASES
+        );
+        assert_eq!(
+            frame_index(BehaviorState::Shake, 0, 0, SHAKE_FRAME_COUNT),
             0
         );
         assert_eq!(
-            frame_index(BehaviorState::Dragged, 8, DRAGGED_FRAME_COUNT),
+            frame_index(BehaviorState::Dragged, 8, 0, DRAGGED_FRAME_COUNT),
             1
         );
         assert_eq!(
-            frame_index(BehaviorState::Falling, 4, FALLING_FRAME_COUNT),
+            frame_index(BehaviorState::Falling, 4, 0, FALLING_FRAME_COUNT),
             1
         );
     }
