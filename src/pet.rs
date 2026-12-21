@@ -28,10 +28,12 @@ pub const SPIDERMAN_SWING_TICKS: u32 = 72;
 /// Shortest and longest horizontal swing distance chosen by Spiderman.
 pub const SPIDERMAN_SWING_MIN_DISTANCE_PX: i32 = 120;
 pub const SPIDERMAN_SWING_MAX_DISTANCE_PX: i32 = 280;
-/// Phases of Spiderman's upside-down hang: rise, sway and lower back down.
-pub const SPIDERMAN_HANG_RISE_TICKS: u32 = 48;
+/// Durations of Spiderman's upside-down hang: zip up to the top on the
+/// upright web line, descend upside down, sway and climb back to the top.
+pub const SPIDERMAN_HANG_ZIP_TICKS: u32 = 48;
+pub const SPIDERMAN_HANG_DESCEND_TICKS: u32 = 32;
 pub const SPIDERMAN_HANG_HOLD_TICKS: u32 = 40;
-pub const SPIDERMAN_HANG_LOWER_TICKS: u32 = 48;
+pub const SPIDERMAN_HANG_CLIMB_TICKS: u32 = 32;
 /// Web anchor sits this far below the top edge of the work area.
 pub const SPIDERMAN_WEB_ANCHOR_MARGIN_PX: i32 = 4;
 /// Pet box top while hanging upside down, relative to the work-area top.
@@ -83,9 +85,9 @@ enum SpiderMove {
         total_ticks: u32,
     },
     Hang {
-        start_y: i32,
-        hang_y: i32,
         rest_y: i32,
+        top_y: i32,
+        hang_y: i32,
     },
 }
 
@@ -838,22 +840,22 @@ impl Pet {
                 self.state_ticks = 0;
             }
             BehaviorState::HangUpsideDown => {
+                let top_y = work.top;
                 let hang_y = (work.top + SPIDERMAN_HANG_TOP_OFFSET_PX)
                     .min(rest_y)
                     .max(work.top);
                 self.web_frame = Some(WebFrame {
                     left: self.x,
-                    top: anchor_y,
+                    top: work.top,
                     width: pet_w.max(1) as u32,
-                    height: (work.bottom - anchor_y).max(1) as u32,
+                    height: (work.bottom - work.top).max(1) as u32,
                     anchor: (self.x + pet_w / 2, anchor_y),
                 });
-                self.behavior
-                    .force_scripted_state(BehaviorState::HangUpsideDown);
+                self.behavior.force_scripted_state(BehaviorState::WebSwing);
                 self.spider_move = Some(SpiderMove::Hang {
-                    start_y: rest_y,
-                    hang_y,
                     rest_y,
+                    top_y,
+                    hang_y,
                 });
                 self.state_ticks = 0;
             }
@@ -967,28 +969,50 @@ impl Pet {
                 }
             }
             SpiderMove::Hang {
-                start_y,
-                hang_y,
                 rest_y,
+                top_y,
+                hang_y,
             } => {
-                let rise = SPIDERMAN_HANG_RISE_TICKS;
-                let hold = SPIDERMAN_HANG_HOLD_TICKS;
-                let lower = SPIDERMAN_HANG_LOWER_TICKS;
-                let total = rise + hold + lower;
-                let distance = (start_y - hang_y).max(0);
-                if self.state_ticks >= total {
-                    self.y = rest_y;
-                    let facing_left = self.facing_left;
-                    self.finish_spiderman_move_to_walk(facing_left);
-                } else if self.state_ticks <= rise {
-                    let t = self.state_ticks as f64 / rise as f64;
-                    self.y = start_y - (distance as f64 * t).round() as i32;
-                } else if self.state_ticks <= rise + hold {
-                    self.y = hang_y;
+                if self.behavior.state() == BehaviorState::WebSwing {
+                    // Zip up from the floor to the top anchor on the upright
+                    // web frame.
+                    let zip = SPIDERMAN_HANG_ZIP_TICKS;
+                    let t = (self.state_ticks.min(zip) as f64) / zip as f64;
+                    let distance = (rest_y - top_y).max(0);
+                    self.y = rest_y - (distance as f64 * t).round() as i32;
+                    if self.state_ticks >= zip {
+                        self.y = top_y;
+                        self.behavior
+                            .force_scripted_state(BehaviorState::HangUpsideDown);
+                        self.state_ticks = 0;
+                    }
                 } else {
-                    let k = self.state_ticks - rise - hold;
-                    let t = k as f64 / lower as f64;
-                    self.y = hang_y + (distance as f64 * t).round() as i32;
+                    // Descend upside down from the top anchor, sway at the
+                    // hang depth, then climb back up the line to the top.
+                    let descend = SPIDERMAN_HANG_DESCEND_TICKS;
+                    let hold = SPIDERMAN_HANG_HOLD_TICKS;
+                    let climb = SPIDERMAN_HANG_CLIMB_TICKS;
+                    let total = descend + hold + climb;
+                    let distance = (hang_y - top_y).max(0);
+                    let ticks = self.state_ticks;
+                    if ticks <= descend {
+                        let t = ticks as f64 / descend as f64;
+                        self.y = top_y + (distance as f64 * t).round() as i32;
+                    } else if ticks <= descend + hold {
+                        self.y = hang_y;
+                    } else if ticks <= total {
+                        let k = ticks - descend - hold;
+                        let t = k as f64 / climb as f64;
+                        self.y = hang_y - (distance as f64 * t).round() as i32;
+                    } else {
+                        // He lets go at the top and falls under normal gravity.
+                        self.y = top_y;
+                        self.vy = 0;
+                        self.spider_move = None;
+                        self.web_frame = None;
+                        self.behavior.enter_falling();
+                        self.state_ticks = 0;
+                    }
                 }
             }
         }
@@ -3459,59 +3483,160 @@ mod tests {
     }
 
     #[test]
-    fn spiderman_hang_upside_down_reaches_top_hangs_and_lowers_back() {
+    fn spiderman_hang_upside_down_zips_to_top_descends_hangs_climbs_up_and_falls() {
         use BehaviorState::*;
         let monitors = [monitor(0, 1000, 1000)];
         let pet_w = 128;
         let pet_h = 128;
         let rest_y = 1000 - pet_h;
+        let top_y = monitors[0].work.top;
         let seed = seed_reaching(Species::Spiderman, HangUpsideDown);
         let mut pet = Pet::new(400, rest_y, Species::Spiderman, seed, false);
         let count = crate::sprite::frames_for(Species::Spiderman, HangUpsideDown).len();
-        let mut entered_x = None;
-        let mut min_y = rest_y;
-        let mut hold = 0u32;
-        let mut max_hold = 0u32;
-        let mut returned = None;
+
+        // Zip up to the top on the upright web frame before hanging upside down.
+        let mut started = false;
         for _ in 0..20000 {
             pet.advance(&monitors, pet_w, pet_h);
             assert_box_inside_some_work_area(&monitors, pet.x, pet.y, pet_w, pet_h);
+            if matches!(pet.spider_move, Some(SpiderMove::Hang { .. })) {
+                started = true;
+                break;
+            }
+        }
+        assert!(started, "Spiderman never started HangUpsideDown");
+        assert_eq!(
+            pet.state(),
+            WebSwing,
+            "hang starts by zipping up on the upright web frame"
+        );
+        let anchor_x = pet.x;
+        assert!(
+            pet.web_frame().is_some(),
+            "the web line is drawn while zipping up"
+        );
+
+        let mut zip_min_y = pet.y;
+        let mut first_hang_y = None;
+        let mut max_hang_y = top_y;
+        let mut hold = 0u32;
+        let mut max_hold = 0u32;
+        let mut reached_top_after_hang = false;
+        let mut last_hang_y = top_y;
+        let mut release = None;
+        while release.is_none() {
             let state = pet.state();
-            if state == HangUpsideDown {
-                let x = *entered_x.get_or_insert(pet.x);
-                assert_eq!(pet.x, x, "HangUpsideDown stays above the same spot");
-                if pet.y < min_y {
-                    min_y = pet.y;
+            if state == WebSwing {
+                assert!(
+                    matches!(pet.spider_move, Some(SpiderMove::Hang { .. })),
+                    "zip up must keep the hang script active"
+                );
+                assert_eq!(pet.x, anchor_x);
+                assert!(pet.web_frame().is_some());
+                zip_min_y = zip_min_y.min(pet.y);
+            } else if state == HangUpsideDown {
+                assert_eq!(
+                    pet.x, anchor_x,
+                    "HangUpsideDown stays above the same spot"
+                );
+                assert!(
+                    pet.web_frame().is_some(),
+                    "the web line is drawn while hanging upside down"
+                );
+                first_hang_y.get_or_insert(pet.y);
+                if pet.y > max_hang_y {
+                    max_hang_y = pet.y;
                     hold = 1;
-                } else if pet.y == min_y {
+                } else if pet.y == max_hang_y {
                     hold += 1;
                 } else {
                     hold = 0;
                 }
                 max_hold = max_hold.max(hold);
+                if max_hang_y > top_y && pet.y == top_y {
+                    reached_top_after_hang = true;
+                }
+                last_hang_y = pet.y;
                 pet.update_frame(count);
                 assert_eq!(
                     pet.frame,
                     animation_frame(HangUpsideDown, pet.state_ticks, count),
                     "HangUpsideDown frame must come from its state clock"
                 );
-            } else if let Some(x) = entered_x {
-                returned = Some((state, pet.x, pet.y, x));
+            } else if state == Falling {
+                release = Some((pet.x, pet.y));
+                assert!(
+                    pet.web_frame().is_none(),
+                    "the web line disappears when he lets go"
+                );
                 break;
+            } else {
+                panic!("unexpected state {state:?} during the hang sequence");
             }
+            pet.advance(&monitors, pet_w, pet_h);
+            assert_box_inside_some_work_area(&monitors, pet.x, pet.y, pet_w, pet_h);
         }
-        let (state, x, y, entered_x) = returned.expect("HangUpsideDown must end");
-        assert_eq!(state, Walk, "HangUpsideDown must resume walking");
+
+        let (release_x, release_y) = release.expect("HangUpsideDown must end by letting go");
+        assert_eq!(release_x, anchor_x, "he falls from the same spot");
+        assert_eq!(release_y, top_y, "he lets go only after climbing back to the top");
         assert!(
-            min_y <= monitors[0].work.top + 64,
-            "HangUpsideDown must reach the top area, min y={min_y}"
+            zip_min_y > top_y,
+            "the zip up must move toward the top before hanging, min y={zip_min_y}"
+        );
+        assert_eq!(
+            first_hang_y,
+            Some(top_y),
+            "he reaches the top before turning upside down"
+        );
+        assert!(
+            max_hang_y > top_y && max_hang_y <= top_y + 64,
+            "he descends from the top to a hang depth in the upper area, depth y={max_hang_y}"
         );
         assert!(
             max_hold >= 20,
             "HangUpsideDown must hang a while, held {max_hold}"
         );
-        assert_eq!(x, entered_x, "HangUpsideDown returns to the same spot");
-        assert_eq!(y, rest_y, "HangUpsideDown returns to the floor");
+        assert!(
+            reached_top_after_hang,
+            "he climbs back up the line to the top after hanging"
+        );
+        assert_eq!(last_hang_y, top_y, "the last upside-down pose is at the top");
+
+        // Letting go enters the normal Falling state and lands on the floor.
+        let falling_count = crate::sprite::frames_for(Species::Spiderman, Falling).len();
+        let mut landed = false;
+        for _ in 0..500 {
+            pet.advance(&monitors, pet_w, pet_h);
+            assert_box_inside_some_work_area(&monitors, pet.x, pet.y, pet_w, pet_h);
+            if pet.state() == Falling {
+                pet.update_frame(falling_count);
+                assert_eq!(
+                    pet.frame,
+                    animation_frame(Falling, pet.state_ticks, falling_count),
+                    "Falling animates from its state clock"
+                );
+                assert!(pet.y >= top_y && pet.y <= rest_y);
+            } else {
+                assert_eq!(pet.state(), Idle, "falling lands into the idle pause");
+                assert_eq!(pet.x, anchor_x);
+                assert_eq!(pet.y, rest_y, "HangUpsideDown falls back to the floor");
+                landed = true;
+                break;
+            }
+        }
+        assert!(landed, "the release must fall to the floor");
+
+        let mut resumed = false;
+        for _ in 0..2000 {
+            pet.advance(&monitors, pet_w, pet_h);
+            assert_box_inside_some_work_area(&monitors, pet.x, pet.y, pet_w, pet_h);
+            if pet.state() == Walk {
+                resumed = true;
+                break;
+            }
+        }
+        assert!(resumed, "Spiderman must resume walking after landing");
     }
 
     #[test]
@@ -3601,7 +3726,9 @@ mod tests {
             let (cx, cy) = (pet.x + pet_w / 2, pet.y + pet_h / 2);
             pet.begin_drag(cx, cy);
             assert_eq!(pet.state(), Dragged);
-            pet.drag_to(cx + 150, cy - 200);
+            let drag_dx = if cx > 500 { -150 } else { 150 };
+            let drag_y = monitors[0].work.top + 8 + pet_h / 2;
+            pet.drag_to(cx + drag_dx, drag_y);
             let dragged = (pet.x, pet.y);
             pet.release_drag(&monitors, pet_w, pet_h);
             assert_eq!(
@@ -3609,7 +3736,11 @@ mod tests {
                 Falling,
                 "releasing a drag mid-{target:?} must fall like other pets"
             );
-            assert_eq!((pet.x, pet.y), dragged, "release starts the fall in place");
+            assert_eq!(
+                (pet.x, pet.y),
+                dragged,
+                "release starts the fall in place for {target:?}"
+            );
             for _ in 0..400 {
                 pet.advance(&monitors, pet_w, pet_h);
                 assert_box_inside_some_work_area(&monitors, pet.x, pet.y, pet_w, pet_h);
@@ -3687,9 +3818,14 @@ mod tests {
                 }
             }
             assert!(records.len() > 20, "{target:?} too short: {records:?}");
+            let expected_start_y = if target == HangUpsideDown {
+                monitors[0].work.top
+            } else {
+                rest_y
+            };
             assert_eq!(
                 records[0],
-                (0, 0, rest_y),
+                (0, 0, expected_start_y),
                 "{target:?} must start on frame 0"
             );
             for pair in records.windows(2) {

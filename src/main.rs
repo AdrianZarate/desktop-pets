@@ -141,9 +141,33 @@ struct PetInstance {
     rendered: LayeredFrame,
     /// Scratch bitmap for Spiderman's runtime web frames (pet + full web line).
     web_image: Image,
+    /// Inputs of the last composed web frame; unchanged inputs skip the
+    /// recompose and layered-window upload.
+    web_inputs: Option<WebFrameInputs>,
     /// Bumped on every web composite so LayeredFrame repaints even when the
     /// enlarged box position, state and frame index stay the same.
     web_revision: u32,
+}
+
+/// Inputs that determine the composed web frame pixels: the sprite position
+/// inside the work area, the displayed frame and the expanded web box with its
+/// anchor point.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct WebFrameInputs {
+    pet_x: i32,
+    pet_y: i32,
+    state: BehaviorState,
+    facing_left: bool,
+    frame: usize,
+    web: pet::WebFrame,
+}
+
+/// Whether the runtime web frame must be recomposed and uploaded this tick.
+fn web_frame_needs_recompose(
+    previous: Option<&WebFrameInputs>,
+    current: &WebFrameInputs,
+) -> bool {
+    previous != Some(current)
 }
 
 fn main() {
@@ -597,38 +621,56 @@ fn run(
             let facing_left = instance.pet.facing_left;
             let frame = instance.pet.frame;
             if let Some(web) = instance.pet.web_frame() {
-                let sprite_image = instance.images.image(state, facing_left, frame);
-                let (grip_dx, grip_dy) =
-                    sprite::spiderman_web_grip_offset(state, facing_left, frame)
-                        .unwrap_or((pet_width / 2, 0));
-                let grip = (instance.pet.x + grip_dx, instance.pet.y + grip_dy);
-                let anchor = (web.anchor.0 - web.left, web.anchor.1 - web.top);
-                let grip_in_frame = (grip.0 - web.left, grip.1 - web.top);
-                let sprite_position = (instance.pet.x - web.left, instance.pet.y - web.top);
-                sprite::compose_web_frame(
-                    &mut instance.web_image,
-                    web.width,
-                    web.height,
-                    sprite_image,
-                    sprite_position,
-                    anchor,
-                    grip_in_frame,
-                );
-                instance.web_revision = instance.web_revision.wrapping_add(1);
-                let key = LayeredFrame::new(
-                    web.left,
-                    web.top,
+                let inputs = WebFrameInputs {
+                    pet_x: instance.pet.x,
+                    pet_y: instance.pet.y,
                     state,
                     facing_left,
                     frame,
-                    &instance.web_image,
-                )
-                .with_revision(instance.images.revision ^ instance.web_revision);
-                if key.needs_update(&instance.rendered) {
-                    instance.window.update(key, &instance.web_image)?;
-                    instance.rendered = key;
+                    web,
+                };
+                if web_frame_needs_recompose(instance.web_inputs.as_ref(), &inputs) {
+                    let sprite_image = instance.images.image(state, facing_left, frame);
+                    let (grip_dx, grip_dy) =
+                        sprite::spiderman_web_grip_offset(state, facing_left, frame)
+                            .unwrap_or((pet_width / 2, 0));
+                    let grip = (instance.pet.x + grip_dx, instance.pet.y + grip_dy);
+                    let anchor = (web.anchor.0 - web.left, web.anchor.1 - web.top);
+                    let grip_in_frame = (grip.0 - web.left, grip.1 - web.top);
+                    let sprite_position =
+                        (instance.pet.x - web.left, instance.pet.y - web.top);
+                    sprite::compose_web_frame(
+                        &mut instance.web_image,
+                        web.width,
+                        web.height,
+                        sprite_image,
+                        sprite_position,
+                        anchor,
+                        grip_in_frame,
+                    );
+                    instance.web_revision = instance.web_revision.wrapping_add(1);
+                    let key = LayeredFrame::new(
+                        web.left,
+                        web.top,
+                        state,
+                        facing_left,
+                        frame,
+                        &instance.web_image,
+                    )
+                    .with_revision(instance.images.revision ^ instance.web_revision);
+                    if key.needs_update(&instance.rendered) {
+                        instance.window.update_with_sprite_hit(
+                            key,
+                            &instance.web_image,
+                            sprite_image,
+                            sprite_position,
+                        )?;
+                        instance.rendered = key;
+                    }
+                    instance.web_inputs = Some(inputs);
                 }
             } else {
+                instance.web_inputs = None;
                 let (raw_x, y) = instance.images.origin(
                     instance.pet.x,
                     instance.pet.y,
@@ -650,6 +692,10 @@ fn run(
                     instance.rendered = key;
                 }
             }
+            instance.window.sync_web_click_through(
+                instance.pet.web_frame().is_some(),
+                state == BehaviorState::Dragged,
+            );
             if just_landed
                 && should_reassert_topmost(
                     TopmostTrigger::Landed,
@@ -822,6 +868,7 @@ fn spawn_pet(
             height: 0,
             bgra: Vec::new(),
         },
+        web_inputs: None,
         web_revision: 0,
     })
 }
@@ -1196,6 +1243,81 @@ mod tests {
     impl Drop for TempDir {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn web_frame_recomposes_only_when_its_inputs_change() {
+        let web = pet::WebFrame {
+            left: 100,
+            top: 40,
+            width: 128,
+            height: 960,
+            anchor: (164, 44),
+        };
+        let base = WebFrameInputs {
+            pet_x: 100,
+            pet_y: 200,
+            state: BehaviorState::HangUpsideDown,
+            facing_left: false,
+            frame: 1,
+            web,
+        };
+        assert!(
+            web_frame_needs_recompose(None, &base),
+            "the first web frame must recompose"
+        );
+        assert!(
+            !web_frame_needs_recompose(Some(&base), &base),
+            "identical web frame inputs must not recompose or upload"
+        );
+        let changed = [
+            WebFrameInputs {
+                pet_x: 101,
+                ..base
+            },
+            WebFrameInputs {
+                pet_y: 201,
+                ..base
+            },
+            WebFrameInputs {
+                state: BehaviorState::WebSwing,
+                ..base
+            },
+            WebFrameInputs {
+                facing_left: true,
+                ..base
+            },
+            WebFrameInputs { frame: 2, ..base },
+            WebFrameInputs {
+                web: pet::WebFrame {
+                    anchor: (165, 44),
+                    ..web
+                },
+                ..base
+            },
+            WebFrameInputs {
+                web: pet::WebFrame { left: 99, ..web },
+                ..base
+            },
+            WebFrameInputs {
+                web: pet::WebFrame { top: 39, ..web },
+                ..base
+            },
+            WebFrameInputs {
+                web: pet::WebFrame { width: 129, ..web },
+                ..base
+            },
+            WebFrameInputs {
+                web: pet::WebFrame { height: 961, ..web },
+                ..base
+            },
+        ];
+        for next in changed {
+            assert!(
+                web_frame_needs_recompose(Some(&base), &next),
+                "a changed web frame input must recompose: {next:?}"
+            );
         }
     }
 

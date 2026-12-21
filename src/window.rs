@@ -13,10 +13,12 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW,
-    LoadCursorW, RegisterClassExW, SetWindowPos, ShowWindow, TranslateMessage, UpdateLayeredWindow,
-    HWND_TOPMOST, IDC_HAND, MSG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
+    GetWindowLongPtrW, LoadCursorW, RegisterClassExW, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    TranslateMessage, UpdateLayeredWindow, GWL_EXSTYLE, HWND_TOPMOST, IDC_HAND, MSG,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
     SW_SHOWNOACTIVATE, ULW_ALPHA, WM_CAPTURECHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+    WS_POPUP,
 };
 
 use crate::behavior::BehaviorState;
@@ -125,6 +127,88 @@ thread_local! {
     static INPUT_EVENTS: RefCell<Vec<PetInputEvent>> = const { RefCell::new(Vec::new()) };
 }
 
+/// Opaque sprite pixels of the current web frame, in screen coordinates: the
+/// silk line stays visible but click-through, so only the Spiderman sprite is
+/// grabbable.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SpriteHitMask {
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+    opaque: Vec<bool>,
+}
+
+impl SpriteHitMask {
+    fn from_sprite(
+        x: i32,
+        y: i32,
+        width: u32,
+        height: u32,
+        sprite: &Image,
+        sprite_position: (i32, i32),
+    ) -> Self {
+        let mut opaque = vec![false; (width * height) as usize];
+        for sy in 0..sprite.height {
+            for sx in 0..sprite.width {
+                let offset = ((sy * sprite.width + sx) * 4) as usize;
+                let alpha = sprite.bgra.get(offset + 3).copied().unwrap_or(0);
+                if alpha == 0 {
+                    continue;
+                }
+                let lx = sprite_position.0 + sx as i32;
+                let ly = sprite_position.1 + sy as i32;
+                if lx < 0 || ly < 0 || lx >= width as i32 || ly >= height as i32 {
+                    continue;
+                }
+                opaque[(ly as u32 * width + lx as u32) as usize] = true;
+            }
+        }
+        Self {
+            x,
+            y,
+            width,
+            height,
+            opaque,
+        }
+    }
+
+    fn contains(&self, screen_x: i32, screen_y: i32) -> bool {
+        let lx = screen_x - self.x;
+        let ly = screen_y - self.y;
+        lx >= 0 && ly >= 0 && lx < self.width as i32 && ly < self.height as i32
+    }
+
+    fn is_sprite_pixel(&self, screen_x: i32, screen_y: i32) -> bool {
+        if !self.contains(screen_x, screen_y) {
+            return false;
+        }
+        let lx = screen_x - self.x;
+        let ly = screen_y - self.y;
+        self.opaque[(ly as u32 * self.width + lx as u32) as usize]
+    }
+}
+
+/// Whether the pet window must be mouse-transparent (`WS_EX_TRANSPARENT`) for
+/// this tick: only when a web frame is shown, the cursor is inside its box but
+/// not over an opaque sprite pixel, and the pet is not being dragged.
+fn web_click_through(
+    web_mask: Option<&SpriteHitMask>,
+    cursor: Option<(i32, i32)>,
+    dragging: bool,
+) -> bool {
+    if dragging {
+        return false;
+    }
+    let Some(mask) = web_mask else {
+        return false;
+    };
+    let Some((cursor_x, cursor_y)) = cursor else {
+        return false;
+    };
+    mask.contains(cursor_x, cursor_y) && !mask.is_sprite_pixel(cursor_x, cursor_y)
+}
+
 fn push_input_event(event: PetInputEvent) {
     INPUT_EVENTS.with(|events| events.borrow_mut().push(event));
 }
@@ -227,6 +311,11 @@ pub struct PetWindow {
     bits: *mut u8,
     width: u32,
     height: u32,
+    /// Opacity mask of the sprite inside the current enlarged web frame, or
+    /// `None` for every non-web frame.
+    web_mask: Option<SpriteHitMask>,
+    /// Current `WS_EX_TRANSPARENT` state applied to the window.
+    click_through: bool,
 }
 
 unsafe fn create_dib_bitmap(
@@ -308,6 +397,8 @@ impl PetWindow {
                 bits,
                 width,
                 height,
+                web_mask: None,
+                click_through: false,
             };
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             Ok(window)
@@ -357,6 +448,86 @@ impl PetWindow {
     }
 
     pub fn update(&mut self, frame: LayeredFrame, image: &Image) -> Result<(), String> {
+        self.write_frame(frame, image)?;
+        self.web_mask = None;
+        self.set_click_through(false);
+        Ok(())
+    }
+
+    /// Updates the enlarged web frame and records the opaque sprite pixels so
+    /// the silk line can be made click-through while only the Spiderman sprite
+    /// stays grabbable.
+    pub fn update_with_sprite_hit(
+        &mut self,
+        frame: LayeredFrame,
+        image: &Image,
+        sprite: &Image,
+        sprite_position: (i32, i32),
+    ) -> Result<(), String> {
+        self.write_frame(frame, image)?;
+        self.web_mask = Some(SpriteHitMask::from_sprite(
+            frame.x,
+            frame.y,
+            frame.width,
+            frame.height,
+            sprite,
+            sprite_position,
+        ));
+        Ok(())
+    }
+
+    /// Re-evaluates whether this window must let mouse clicks pass through to
+    /// windows under it (including other processes) using `WS_EX_TRANSPARENT`.
+    /// Called every tick so the decision follows the moving cursor while a web
+    /// frame is shown; clears the flag and the web mask as soon as the web
+    /// frame ends or a drag starts.
+    pub fn sync_web_click_through(&mut self, web_active: bool, dragging: bool) {
+        if !web_active {
+            self.web_mask = None;
+        }
+        let cursor = if web_active && self.web_mask.is_some() && !dragging {
+            unsafe { cursor_position() }
+        } else {
+            None
+        };
+        let transparent = web_click_through(self.web_mask.as_ref(), cursor, dragging);
+        self.set_click_through(transparent);
+    }
+
+    fn set_click_through(&mut self, transparent: bool) {
+        if self.click_through == transparent {
+            return;
+        }
+        unsafe {
+            let ex_style = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
+            let flag = WS_EX_TRANSPARENT.0 as isize;
+            let new_style = if transparent {
+                ex_style | flag
+            } else {
+                ex_style & !flag
+            };
+            if new_style != ex_style {
+                let _ = SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, new_style);
+                let _ = SetWindowPos(
+                    self.hwnd,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE
+                        | SWP_NOSIZE
+                        | SWP_NOZORDER
+                        | SWP_NOACTIVATE
+                        | SWP_NOOWNERZORDER
+                        | SWP_FRAMECHANGED,
+                );
+            }
+        }
+        self.click_through = transparent;
+    }
+
+    fn write_frame(&mut self, frame: LayeredFrame, image: &Image) -> Result<(), String> {
         if image.width != frame.width || image.height != frame.height {
             return Err("layered frame does not match its bitmap".to_string());
         }
@@ -436,6 +607,88 @@ where
 mod tests {
     use super::*;
     use windows::Win32::UI::WindowsAndMessaging::{GetClassLongPtrW, GCLP_HCURSOR};
+
+    #[test]
+    fn web_frame_hit_test_only_accepts_sprite_pixels_not_the_silk_line() {
+        let mut sprite = Image {
+            width: 1,
+            height: 1,
+            bgra: vec![10, 20, 30, 255],
+        };
+        let mut composed = Image {
+            width: 0,
+            height: 0,
+            bgra: Vec::new(),
+        };
+        let sprite_position = (5, 5);
+        crate::sprite::compose_web_frame(
+            &mut composed,
+            10,
+            10,
+            &sprite,
+            sprite_position,
+            (5, 0),
+            (5, 5),
+        );
+        assert_eq!(
+            composed.bgra[(2 * 10 + 5) * 4 + 3],
+            255,
+            "the silk line is visible in the composed frame"
+        );
+        let mask = SpriteHitMask::from_sprite(100, 50, 10, 10, &sprite, sprite_position);
+        assert!(
+            mask.is_sprite_pixel(100 + 5, 50 + 5),
+            "an opaque Spiderman sprite pixel is grabbable"
+        );
+        assert!(
+            !mask.is_sprite_pixel(100 + 5, 50 + 2),
+            "a silk line pixel is not part of the sprite mask"
+        );
+        assert!(
+            !mask.is_sprite_pixel(100 + 1, 50 + 1),
+            "a transparent sprite pixel is not part of the sprite mask"
+        );
+        assert!(!mask.is_sprite_pixel(100 - 1, 50 + 5));
+        assert!(
+            !web_click_through(Some(&mask), Some((100 + 5, 50 + 5)), false),
+            "the cursor over the opaque sprite keeps the window grabbable"
+        );
+        assert!(
+            web_click_through(Some(&mask), Some((100 + 5, 50 + 2)), false),
+            "the cursor over the silk line makes the window click-through"
+        );
+        assert!(
+            web_click_through(Some(&mask), Some((100 + 1, 50 + 1)), false),
+            "a transparent pixel inside the web box is click-through"
+        );
+        assert!(
+            !web_click_through(Some(&mask), Some((100 - 1, 50 + 5)), false),
+            "a cursor outside the web box clears click-through"
+        );
+        assert!(
+            !web_click_through(Some(&mask), Some((100 + 5, 50 + 2)), true),
+            "a dragging pet is never click-through"
+        );
+        assert!(
+            !web_click_through(None, Some((100 + 5, 50 + 2)), false),
+            "when the web frame ends click-through is cleared"
+        );
+        assert!(
+            !web_click_through(Some(&mask), None, false),
+            "without a cursor position the window stays grabbable"
+        );
+        sprite.bgra[3] = 0;
+        let transparent_sprite =
+            SpriteHitMask::from_sprite(100, 50, 10, 10, &sprite, sprite_position);
+        assert!(
+            web_click_through(
+                Some(&transparent_sprite),
+                Some((100 + 5, 50 + 5)),
+                false
+            ),
+            "a transparent sprite pixel lets clicks pass through"
+        );
+    }
 
     #[test]
     fn layered_frame_keeps_position_and_bitmap_in_one_update_key() {

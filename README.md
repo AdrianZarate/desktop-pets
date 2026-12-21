@@ -263,10 +263,14 @@ lado cuando mira hacia la izquierda.
 - Columpiarse con la telaraña: dispara la telaraña hacia un punto anclado cerca
   de arriba del área de trabajo y se columpia describiendo un arco suave hasta
   otro punto del piso del mismo monitor, donde aterriza y retoma la caminata.
-- Colgarse de cabeza: dispara la telaraña hacia arriba, sube, queda colgado de
-  cabeza meciéndose un rato y baja suavemente hasta el piso para seguir
-  caminando. La línea completa de la telaraña, desde su mano o pies hasta el
-  ancla, se dibuja en tiempo real dentro de la ventana de la mascota.
+- Colgarse de cabeza: dispara la telaraña hacia arriba y sube de un tirón
+  desde el piso hasta lo alto del área de trabajo; desde el ancla baja cabeza
+  abajo hasta quedarse colgando en la parte superior, se mece un rato, vuelve a
+  trepar por la línea hasta arriba y se suelta para caer al piso con la
+  gravedad normal antes de retomar la caminata. La línea completa de la
+  telaraña, desde su mano o pies hasta el ancla, se dibuja en tiempo real dentro
+  de la ventana de la mascota, y sus píxeles dejan pasar los clics: solo el
+  cuerpo de Spiderman se puede agarrar.
 - Todos sus gestos (Pose, Tirar telaraña, Trepar, Columpiarse y Colgarse de
   cabeza) se eligen con el mismo temporizador de 25-40 s del resto de los
   personajes. Si lo agarrás con el mouse en medio de un movimiento, se cancela
