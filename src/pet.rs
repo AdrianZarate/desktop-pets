@@ -2526,6 +2526,37 @@ mod tests {
     }
 
     #[test]
+    fn cancel_drag_resumes_on_frame_zero_at_a_large_global_tick() {
+        let monitors = [monitor(0, 6000, 1040)];
+        let mut pet = Pet::new(2500, 992, Species::Cat, 42, false);
+        for _ in 0..1100 {
+            pet.advance(&monitors, 48, 48);
+        }
+        assert!(
+            pet.tick >= 1000,
+            "cancel must happen at a large global tick"
+        );
+        let (px, py) = (pet.x, pet.y);
+        pet.begin_drag(px, py);
+        assert_eq!(pet.state(), BehaviorState::Dragged);
+        for _ in 0..ANIMATION_INTERVAL_TICKS + 4 {
+            pet.advance(&monitors, 48, 48);
+        }
+        assert_eq!(pet.state(), BehaviorState::Dragged);
+        assert!(pet.state_ticks > 0, "drag must advance the state clock");
+
+        pet.cancel_drag(&monitors, 48, 48);
+        assert_eq!(pet.state(), BehaviorState::Falling);
+        let falling_frames = crate::sprite::frames_for(Species::Cat, BehaviorState::Falling).len();
+        pet.update_frame(falling_frames);
+        assert_eq!(
+            (pet.state_ticks, pet.frame),
+            (0, 0),
+            "cancel_drag must restart the resumed state on frame 0"
+        );
+    }
+
+    #[test]
     fn duck_think_keeps_its_chosen_phrase_frame_per_occurrence() {
         let frame_count = crate::sprite::frames_for(Species::Duck, BehaviorState::DuckThink).len();
         let records = record_state_frames(
