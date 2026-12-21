@@ -271,6 +271,11 @@ lado cuando mira hacia la izquierda.
   telaraña, desde su mano o pies hasta el ancla, se dibuja en tiempo real dentro
   de la ventana de la mascota, y sus píxeles dejan pasar los clics: solo el
   cuerpo de Spiderman se puede agarrar.
+- Al caer al piso (al soltarlo después de arrastrarlo, al soltarse de la
+  telaraña o si un cambio de monitores lo hace caer al piso), hace la Pose de
+  Spiderman como aterrizaje desde el primer fotograma y después retoma su
+  comportamiento normal; no cuenta como gesto ni altera el temporizador de
+  gestos.
 - Todos sus gestos (Pose, Tirar telaraña, Trepar, Columpiarse y Colgarse de
   cabeza) se eligen con el mismo temporizador de 25-40 s del resto de los
   personajes. Si lo agarrás con el mouse en medio de un movimiento, se cancela

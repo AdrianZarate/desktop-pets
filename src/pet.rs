@@ -2979,6 +2979,161 @@ mod tests {
     }
 
     #[test]
+    fn spiderman_lands_in_pose_after_release_and_resumes_after_the_pose() {
+        use BehaviorState::*;
+        let monitors = [monitor(0, 1920, 1040)];
+        let pet_w = 128;
+        let pet_h = 128;
+        let mut pet = Pet::new(300, 300, Species::Spiderman, 7919, false);
+        let gesture_before = pet.behavior.gesture_ticks_remaining();
+        pet.begin_drag(360, 360);
+        pet.drag_to(900, 320);
+        pet.release_drag(&monitors, pet_w, pet_h);
+        assert_eq!(pet.state(), Falling);
+        for _ in 0..200 {
+            pet.advance(&monitors, pet_w, pet_h);
+            if pet.state() != Falling {
+                break;
+            }
+        }
+        assert_eq!(pet.state(), Pose, "mid-air release must land in the crouch Pose");
+        assert_eq!(pet.state_ticks, 0, "the landing Pose starts its clock at 0");
+        assert_eq!(pet.y + pet_h, 1040, "he lands on the floor");
+        assert_eq!(pet.vy, 0);
+        assert_eq!(
+            pet.behavior.gesture_ticks_remaining(),
+            gesture_before,
+            "landing must not change the gesture timer"
+        );
+        let pose_count = crate::sprite::frames_for(Species::Spiderman, Pose).len();
+        pet.update_frame(pose_count);
+        assert_eq!(pet.frame, 0, "the landing Pose starts on frame 0");
+        let pose_ticks = Pose.duration_range();
+        let mut ticks = 0u32;
+        while pet.state() == Pose {
+            pet.advance(&monitors, pet_w, pet_h);
+            ticks += 1;
+            assert!(
+                ticks <= pose_ticks.1,
+                "Pose must end within its duration {pose_ticks:?}"
+            );
+            if pet.state() == Pose {
+                pet.update_frame(pose_count);
+                assert_eq!(pet.frame, animation_frame(Pose, pet.state_ticks, pose_count));
+            }
+        }
+        assert!(
+            (pose_ticks.0..=pose_ticks.1).contains(&ticks),
+            "landing Pose lasted {ticks} ticks, expected {pose_ticks:?}"
+        );
+        assert!(
+            matches!(pet.state(), Idle | Walk),
+            "must resume normal behavior after the Pose, got {:?}",
+            pet.state()
+        );
+        assert_eq!(
+            pet.behavior.gesture_ticks_remaining(),
+            gesture_before - ticks,
+            "the landing Pose must not reset or shorten the gesture timer"
+        );
+    }
+
+    #[test]
+    fn spiderman_lands_in_pose_after_hang_upside_down_release() {
+        use BehaviorState::*;
+        let monitors = [monitor(0, 1000, 1000)];
+        let pet_w = 128;
+        let pet_h = 128;
+        let rest_y = 1000 - pet_h;
+        let seed = seed_reaching(Species::Spiderman, HangUpsideDown);
+        let mut pet = Pet::new(400, rest_y, Species::Spiderman, seed, false);
+        let mut released = false;
+        let mut gesture_at_release = 0;
+        for _ in 0..20000 {
+            pet.advance(&monitors, pet_w, pet_h);
+            if pet.state() == Falling {
+                released = true;
+                gesture_at_release = pet.behavior.gesture_ticks_remaining();
+                assert!(
+                    pet.web_frame().is_none(),
+                    "the web frame is dropped when he lets go"
+                );
+                break;
+            }
+        }
+        assert!(
+            released,
+            "HangUpsideDown must end by letting go into Falling"
+        );
+        let mut landed = false;
+        for _ in 0..500 {
+            pet.advance(&monitors, pet_w, pet_h);
+            if pet.state() != Falling {
+                landed = true;
+                break;
+            }
+        }
+        assert!(landed, "the release from the hang must land");
+        assert_eq!(pet.state(), Pose, "letting go at the top must land in Pose");
+        assert_eq!(pet.state_ticks, 0);
+        assert_eq!(pet.y + pet_h, 1000);
+        assert_eq!(
+            pet.behavior.gesture_ticks_remaining(),
+            gesture_at_release,
+            "the hang landing must not change the gesture timer"
+        );
+        let pose_count = crate::sprite::frames_for(Species::Spiderman, Pose).len();
+        pet.update_frame(pose_count);
+        assert_eq!(pet.frame, 0, "hang landing Pose starts on frame 0");
+        let pose_ticks = Pose.duration_range();
+        let mut ticks = 0u32;
+        while pet.state() == Pose {
+            pet.advance(&monitors, pet_w, pet_h);
+            ticks += 1;
+            assert!(ticks <= pose_ticks.1);
+        }
+        assert!((pose_ticks.0..=pose_ticks.1).contains(&ticks));
+        assert!(
+            matches!(pet.state(), Idle | Walk),
+            "must resume normal behavior after the hang landing Pose, got {:?}",
+            pet.state()
+        );
+    }
+
+    #[test]
+    fn non_spiderman_species_still_land_in_idle_without_pose() {
+        use BehaviorState::*;
+        let monitors = [monitor(0, 1920, 1040)];
+        for species in [Species::Cat, Species::Dog, Species::Ace] {
+            let pet_w = species.canvas_size().0 as i32 * species.scale() as i32;
+            let pet_h = species.canvas_size().1 as i32 * species.scale() as i32;
+            let mut pet = Pet::new(300, 300, species, 42, false);
+            pet.begin_drag(360, 360);
+            pet.drag_to(600, 320);
+            let gesture_before = pet.behavior.gesture_ticks_remaining();
+            pet.release_drag(&monitors, pet_w, pet_h);
+            assert_eq!(pet.state(), Falling);
+            let mut never_pose = true;
+            for _ in 0..200 {
+                pet.advance(&monitors, pet_w, pet_h);
+                if pet.state() == Pose {
+                    never_pose = false;
+                }
+                if pet.state() != Falling {
+                    break;
+                }
+            }
+            assert_eq!(pet.state(), Idle, "{species:?} must still land in Idle");
+            assert!(never_pose, "{species:?} must never land in Pose");
+            assert_eq!(
+                pet.behavior.gesture_ticks_remaining(),
+                gesture_before,
+                "{species:?} landing must keep its gesture timer"
+            );
+        }
+    }
+
+    #[test]
     fn spiderman_states_follow_the_s35_state_clock_classification() {
         // One-shot in-place gestures hold their final pose instead of wrapping.
         for state in [BehaviorState::Pose, BehaviorState::WebShoot] {
@@ -3605,8 +3760,7 @@ mod tests {
 
         // Letting go enters the normal Falling state and lands on the floor.
         let falling_count = crate::sprite::frames_for(Species::Spiderman, Falling).len();
-        let mut landed = false;
-        for _ in 0..500 {
+        let mut landed = false;        for _ in 0..500 {
             pet.advance(&monitors, pet_w, pet_h);
             assert_box_inside_some_work_area(&monitors, pet.x, pet.y, pet_w, pet_h);
             if pet.state() == Falling {
@@ -3618,7 +3772,7 @@ mod tests {
                 );
                 assert!(pet.y >= top_y && pet.y <= rest_y);
             } else {
-                assert_eq!(pet.state(), Idle, "falling lands into the idle pause");
+                assert_eq!(pet.state(), Pose, "falling lands into the landing Pose");
                 assert_eq!(pet.x, anchor_x);
                 assert_eq!(pet.y, rest_y, "HangUpsideDown falls back to the floor");
                 landed = true;
@@ -3744,11 +3898,11 @@ mod tests {
             for _ in 0..400 {
                 pet.advance(&monitors, pet_w, pet_h);
                 assert_box_inside_some_work_area(&monitors, pet.x, pet.y, pet_w, pet_h);
-                if pet.state() == Idle {
+                if pet.state() == Pose {
                     break;
                 }
             }
-            assert_eq!(pet.state(), Idle);
+            assert_eq!(pet.state(), Pose, "mid-{target:?} release must land in Pose");
             assert_eq!(pet.y + pet_h, 1000, "lands on the floor");
             assert_eq!(pet.vy, 0);
         }
@@ -3768,7 +3922,7 @@ mod tests {
             let mut airborne = false;
             for _ in 0..20000 {
                 pet.advance(&old, pet_w, pet_h);
-                if pet.state() == target && pet.y < rest_y - 16 {
+                if pet.state() == target && pet.y + pet_h < 1000 {
                     airborne = true;
                     break;
                 }
@@ -3784,11 +3938,11 @@ mod tests {
             for _ in 0..500 {
                 pet.advance(&new, pet_w, pet_h);
                 assert_box_inside_some_work_area(&new, pet.x, pet.y, pet_w, pet_h);
-                if pet.state() == Idle {
+                if pet.state() == Pose {
                     break;
                 }
             }
-            assert_eq!(pet.state(), Idle);
+            assert_eq!(pet.state(), Pose, "aborted {target:?} must land in Pose");
             assert_eq!(pet.y + pet_h, 1000, "aborted move lands on the new floor");
             assert!(pet.x >= 0 && pet.x + pet_w <= 1280);
         }

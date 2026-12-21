@@ -532,10 +532,17 @@ impl Behavior {
     }
 
     /// Lands from falling and starts a fresh Idle pause without resetting the
-    /// gesture timer.
+    /// gesture timer. Spiderman instead plays his one-shot landing Pose from
+    /// frame 0, then resumes the normal loop with the same untouched gesture
+    /// timer.
     pub fn land(&mut self) {
-        self.state = BehaviorState::Idle;
-        self.ticks_left = pick_duration(self.species, BehaviorState::Idle, &mut self.rng);
+        if self.species == Species::Spiderman {
+            self.state = BehaviorState::Pose;
+            self.ticks_left = pick_duration(self.species, BehaviorState::Pose, &mut self.rng);
+        } else {
+            self.state = BehaviorState::Idle;
+            self.ticks_left = pick_duration(self.species, BehaviorState::Idle, &mut self.rng);
+        }
         self.in_gesture = false;
     }
 
@@ -1205,6 +1212,36 @@ mod tests {
         let (min, max) = duration_range_for(Species::Law, BehaviorState::Shambles);
         assert!(min >= 40, "Shambles must allow vanish and reappear: {min}");
         assert!(max >= min);
+    }
+
+    #[test]
+    fn spiderman_land_plays_pose_without_touching_the_gesture_timer() {
+        let mut behavior = Behavior::new(Species::Spiderman, 42);
+        for _ in 0..10 {
+            behavior.tick();
+        }
+        let gesture_remaining = behavior.gesture_ticks_remaining();
+        behavior.enter_dragged();
+        behavior.enter_falling();
+        assert_eq!(behavior.tick(), None);
+        assert_eq!(behavior.gesture_ticks_remaining(), gesture_remaining);
+
+        behavior.land();
+        assert_eq!(behavior.state(), BehaviorState::Pose);
+        assert_eq!(behavior.gesture_ticks_remaining(), gesture_remaining);
+        let (min, max) = duration_range_for(Species::Spiderman, BehaviorState::Pose);
+        assert!((min..=max).contains(&behavior.ticks_remaining()));
+        let duration = behavior.ticks_remaining();
+        for _ in 1..duration {
+            assert_eq!(behavior.tick(), None);
+            assert_eq!(behavior.state(), BehaviorState::Pose);
+        }
+        assert_eq!(behavior.tick(), Some(BehaviorState::Walk));
+        assert_eq!(
+            behavior.gesture_ticks_remaining(),
+            gesture_remaining - duration,
+            "the landing Pose must not reset or shorten the gesture timer"
+        );
     }
 
     #[test]
