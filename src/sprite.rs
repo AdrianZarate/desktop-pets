@@ -788,6 +788,167 @@ pub fn frame_origin(
     (x, y)
 }
 
+/// Screen-pixel offset from Spiderman's base-box top-left to the point where
+/// the runtime web line meets his hand (WebSwing) or feet (HangUpsideDown).
+pub fn spiderman_web_grip_offset(
+    state: BehaviorState,
+    facing_left: bool,
+    frame: usize,
+) -> Option<(i32, i32)> {
+    let (gx, gy) = spiderman::web_grip(state, frame)?;
+    let scale = Species::Spiderman.scale() as i32;
+    let (base_w, _) = Species::Spiderman.canvas_size();
+    let x = if facing_left {
+        base_w as i32 - 1 - gx
+    } else {
+        gx
+    };
+    Some((x * scale + scale / 2, gy * scale + scale / 2))
+}
+
+fn put_bgra_pixel(image: &mut Image, x: i32, y: i32, color: [u8; 4]) {
+    if x < 0 || y < 0 || x >= image.width as i32 || y >= image.height as i32 {
+        return;
+    }
+    let offset = ((y as u32 * image.width + x as u32) * 4) as usize;
+    image.bgra[offset..offset + 4].copy_from_slice(&color);
+}
+
+fn draw_web_line_image(image: &mut Image, from: (i32, i32), to: (i32, i32)) {
+    let shade = spiderman::SILK_SHADE.premultiplied_bgra();
+    let core = spiderman::SILK.premultiplied_bgra();
+    let steps = (to.0 - from.0).abs().max((to.1 - from.1).abs()).max(1);
+    for step in 0..=steps {
+        let x = from.0 + (to.0 - from.0) * step / steps;
+        let y = from.1 + (to.1 - from.1) * step / steps;
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                put_bgra_pixel(image, x + dx, y + dy, shade);
+            }
+        }
+    }
+    for step in 0..=steps {
+        let x = from.0 + (to.0 - from.0) * step / steps;
+        let y = from.1 + (to.1 - from.1) * step / steps;
+        put_bgra_pixel(image, x, y, core);
+    }
+}
+
+fn blit_image(dest: &mut Image, source: &Image, position: (i32, i32)) {
+    for sy in 0..source.height {
+        let dy = position.1 + sy as i32;
+        if dy < 0 || dy >= dest.height as i32 {
+            continue;
+        }
+        for sx in 0..source.width {
+            let dx = position.0 + sx as i32;
+            if dx < 0 || dx >= dest.width as i32 {
+                continue;
+            }
+            let source_offset = ((sy * source.width + sx) * 4) as usize;
+            let pixel = &source.bgra[source_offset..source_offset + 4];
+            if pixel[3] == 0 {
+                continue;
+            }
+            let dest_offset = ((dy as u32 * dest.width + dx as u32) * 4) as usize;
+            dest.bgra[dest_offset..dest_offset + 4].copy_from_slice(pixel);
+        }
+    }
+}
+
+/// Builds Spiderman's runtime web frame: a transparent `width` x `height`
+/// canvas with the full web line drawn from `anchor` to `grip` and the cached
+/// pet frame blitted at `sprite_position`. All coordinates are relative to the
+/// frame box. The caller sends the same box position and bitmap to the layered
+/// window in one atomic `LayeredFrame` update.
+pub fn compose_web_frame(
+    dest: &mut Image,
+    width: u32,
+    height: u32,
+    sprite: &Image,
+    sprite_position: (i32, i32),
+    anchor: (i32, i32),
+    grip: (i32, i32),
+) {
+    let expected = (width * height * 4) as usize;
+    if dest.width != width || dest.height != height || dest.bgra.len() != expected {
+        dest.width = width;
+        dest.height = height;
+        dest.bgra = vec![0; expected];
+    } else {
+        dest.bgra.fill(0);
+    }
+    draw_web_line_image(dest, anchor, grip);
+    blit_image(dest, sprite, sprite_position);
+}
+
+/// Preview sprite with a runtime web line above Spiderman's WebSwing or
+/// HangUpsideDown frame, used by the sprite sheet example. `line_extra` is the
+/// extra line length in logical sprite pixels.
+#[allow(dead_code)]
+pub fn spiderman_web_preview(
+    state: BehaviorState,
+    frame: usize,
+    facing_left: bool,
+    line_extra: u32,
+) -> Option<Sprite> {
+    let state_frames = spiderman::frames(state);
+    let base = state_frames.get(frame % state_frames.len().max(1))?;
+    let (gx, gy) = spiderman::web_grip(state, frame)?;
+    let sprite = if facing_left {
+        base.flip_horizontal()
+    } else {
+        base.clone()
+    };
+    let grip_x = if facing_left {
+        base.width() as i32 - 1 - gx
+    } else {
+        gx
+    };
+    let width = base.width();
+    let height = base.height() + line_extra;
+    let mut pixels = vec![Rgba::transparent(); (width * height) as usize];
+    let anchor = (width as i32 / 2, 0);
+    let grip = (grip_x, gy + line_extra as i32);
+    let steps = (grip.0 - anchor.0)
+        .abs()
+        .max((grip.1 - anchor.1).abs())
+        .max(1);
+    let mut plot = |x: i32, y: i32, color: Rgba| {
+        if x >= 0 && y >= 0 && x < width as i32 && y < height as i32 {
+            pixels[(y as u32 * width + x as u32) as usize] = color;
+        }
+    };
+    for step in 0..=steps {
+        let x = anchor.0 + (grip.0 - anchor.0) * step / steps;
+        let y = anchor.1 + (grip.1 - anchor.1) * step / steps;
+        for (dx, dy) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)] {
+            plot(x + dx, y + dy, spiderman::SILK_SHADE);
+        }
+    }
+    for step in 0..=steps {
+        let x = anchor.0 + (grip.0 - anchor.0) * step / steps;
+        let y = anchor.1 + (grip.1 - anchor.1) * step / steps;
+        plot(x, y, spiderman::SILK);
+    }
+    drop(plot);
+    for sy in 0..sprite.height() {
+        for sx in 0..sprite.width() {
+            let pixel = sprite.pixel(sx, sy);
+            if pixel.a != 0 {
+                pixels[((sy + line_extra) * width + sx) as usize] = pixel;
+            }
+        }
+    }
+    Some(Sprite {
+        width,
+        height,
+        pixels,
+        overlay: None,
+        details: None,
+    })
+}
+
 pub fn frames_for(species: Species, state: BehaviorState) -> Vec<Sprite> {
     match species {
         Species::Cat => cat::frames(state),
@@ -2510,6 +2671,77 @@ mod tests {
             }
             assert_ne!(flipped, frame, "{species:?} should be asymmetric");
             assert_eq!(flipped.flip_horizontal(), frame);
+        }
+    }
+
+    #[test]
+    fn spiderman_web_composite_draws_the_full_line_from_anchor_to_grip() {
+        for state in [BehaviorState::WebSwing, BehaviorState::HangUpsideDown] {
+            let scale = Species::Spiderman.scale();
+            let sprite = frames_for(Species::Spiderman, state)[0].render_premultiplied_bgra(scale);
+            let grip_offset = spiderman_web_grip_offset(state, false, 0).expect("web grip");
+            let mut image = Image {
+                width: 0,
+                height: 0,
+                bgra: Vec::new(),
+            };
+            let anchor = (40, 4);
+            let sprite_position = (20, 100);
+            let grip = (
+                sprite_position.0 + grip_offset.0,
+                sprite_position.1 + grip_offset.1,
+            );
+            compose_web_frame(&mut image, 200, 300, &sprite, sprite_position, anchor, grip);
+            assert_eq!((image.width, image.height), (200, 300));
+            let alpha_at = |x: i32, y: i32| {
+                let offset = ((y as u32 * image.width + x as u32) * 4) as usize;
+                image.bgra[offset + 3]
+            };
+            for step in 1..20 {
+                let t = step as f64 / 20.0;
+                let x = anchor.0 + ((grip.0 - anchor.0) as f64 * t).round() as i32;
+                let y = anchor.1 + ((grip.1 - anchor.1) as f64 * t).round() as i32;
+                assert_eq!(
+                    alpha_at(x, y),
+                    255,
+                    "{state:?} web line missing at ({x},{y})"
+                );
+            }
+            assert_eq!(
+                alpha_at(sprite_position.0 + 64, sprite_position.1 + 64),
+                255,
+                "{state:?} pet frame must be blitted into the web frame"
+            );
+            for (x, y) in [(0, 0), (199, 0), (0, 299), (199, 299)] {
+                assert_eq!(alpha_at(x, y), 0, "{state:?} corner ({x},{y})");
+            }
+        }
+    }
+
+    #[test]
+    fn spiderman_web_grip_mirrors_with_facing_and_web_preview_shows_the_line() {
+        for state in [BehaviorState::WebSwing, BehaviorState::HangUpsideDown] {
+            let right = spiderman_web_grip_offset(state, false, 0).expect("grip right");
+            let left = spiderman_web_grip_offset(state, true, 0).expect("grip left");
+            assert!(right.0 > 0 && right.0 < 128, "{state:?} grip inside frame");
+            assert_eq!(
+                right.0 + left.0,
+                128,
+                "{state:?} grip mirrors around centre"
+            );
+            assert_eq!(right.1, left.1);
+            for facing_left in [false, true] {
+                let preview =
+                    spiderman_web_preview(state, 0, facing_left, 28).expect("web preview sprite");
+                assert_eq!((preview.width(), preview.height()), (64, 92));
+                let silk = (0..preview.height())
+                    .flat_map(|y| (0..preview.width()).map(move |x| (x, y)))
+                    .filter(|&(x, y)| {
+                        matches!(preview.pixel(x, y), spiderman::SILK | spiderman::SILK_SHADE)
+                    })
+                    .count();
+                assert!(silk >= 30, "{state:?} preview needs the runtime web line");
+            }
         }
     }
 

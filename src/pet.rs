@@ -1,5 +1,5 @@
 use crate::behavior::{Behavior, BehaviorState, SHAMBLES_VANISH_FRAME};
-use crate::monitors::{self, MonitorInfo};
+use crate::monitors::{self, MonitorInfo, Rect};
 use crate::sprite::Species;
 
 pub const ANIMATION_INTERVAL_TICKS: u32 = 8;
@@ -19,6 +19,75 @@ pub const TERMINAL_VELOCITY: i32 = 30;
 /// Cursor movement below this many pixels while holding a pet counts as a
 /// click without drag (duck squash reaction).
 pub const CLICK_DRAG_THRESHOLD_PX: i32 = 3;
+/// Spiderman climbs the wall at this vertical speed (pixels per tick).
+pub const SPIDERMAN_CLIMB_SPEED_PX_PER_TICK: i32 = 12;
+/// Brief pause Spiderman holds at the top of the wall.
+pub const SPIDERMAN_CLIMB_PAUSE_TICKS: u32 = 15;
+/// Duration of Spiderman's web swing arc.
+pub const SPIDERMAN_SWING_TICKS: u32 = 72;
+/// Shortest and longest horizontal swing distance chosen by Spiderman.
+pub const SPIDERMAN_SWING_MIN_DISTANCE_PX: i32 = 120;
+pub const SPIDERMAN_SWING_MAX_DISTANCE_PX: i32 = 280;
+/// Phases of Spiderman's upside-down hang: rise, sway and lower back down.
+pub const SPIDERMAN_HANG_RISE_TICKS: u32 = 48;
+pub const SPIDERMAN_HANG_HOLD_TICKS: u32 = 40;
+pub const SPIDERMAN_HANG_LOWER_TICKS: u32 = 48;
+/// Web anchor sits this far below the top edge of the work area.
+pub const SPIDERMAN_WEB_ANCHOR_MARGIN_PX: i32 = 4;
+/// Pet box top while hanging upside down, relative to the work-area top.
+pub const SPIDERMAN_HANG_TOP_OFFSET_PX: i32 = 32;
+
+/// Screen-space box of the runtime web frame for Spiderman's WebSwing and
+/// HangUpsideDown moves: the pet window is enlarged to this box so it contains
+/// both the pet and the full web line up to `anchor`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WebFrame {
+    pub left: i32,
+    pub top: i32,
+    pub width: u32,
+    pub height: u32,
+    pub anchor: (i32, i32),
+}
+
+/// Scripted phases of Spiderman's movement gestures, driven by the pet from
+/// the gesture timer and the state clock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SpiderMove {
+    ClimbApproach {
+        target_x: i32,
+        edge_left: bool,
+        rest_y: i32,
+        top_y: i32,
+    },
+    ClimbUp {
+        edge_left: bool,
+        top_y: i32,
+        rest_y: i32,
+    },
+    ClimbPause {
+        edge_left: bool,
+        top_y: i32,
+        rest_y: i32,
+        ticks_left: u32,
+    },
+    ClimbDown {
+        edge_left: bool,
+        top_y: i32,
+        rest_y: i32,
+    },
+    Swing {
+        start_x: i32,
+        target_x: i32,
+        rest_y: i32,
+        arc_height: i32,
+        total_ticks: u32,
+    },
+    Hang {
+        start_y: i32,
+        hang_y: i32,
+        rest_y: i32,
+    },
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WalkStep {
@@ -294,6 +363,10 @@ pub struct Pet {
     /// Ticks spent in the current behavior state (0 on the tick it was
     /// entered), used as the relative clock for state-internal events.
     state_ticks: u32,
+    /// Active Spiderman movement script, if any.
+    spider_move: Option<SpiderMove>,
+    /// Enlarged web frame geometry while Spiderman swings or hangs.
+    web_frame: Option<WebFrame>,
 }
 
 impl Pet {
@@ -312,6 +385,8 @@ impl Pet {
             drag_moved: false,
             duck_phrase: 0,
             state_ticks: 0,
+            spider_move: None,
+            web_frame: None,
         }
     }
 
@@ -325,8 +400,18 @@ impl Pet {
         self.drag_start_cursor = (cursor_x, cursor_y);
         self.drag_moved = false;
         self.vy = 0;
+        // Grabbing Spiderman mid-move aborts the move; on release he falls
+        // to the floor like every other pet.
+        self.spider_move = None;
+        self.web_frame = None;
         self.behavior.enter_dragged();
         self.state_ticks = 0;
+    }
+
+    /// Enlarged web frame geometry for the current WebSwing/HangUpsideDown
+    /// tick, or None for every other state.
+    pub fn web_frame(&self) -> Option<WebFrame> {
+        self.web_frame
     }
 
     /// Moves the pet with the cursor while preserving the grab offset.
@@ -466,6 +551,22 @@ impl Pet {
             self.sync_duck_facing(new_monitors, pet_w);
             return;
         }
+        if self.species == Species::Spiderman
+            && (self.spider_move.is_some()
+                || matches!(
+                    self.behavior.state(),
+                    BehaviorState::ClimbWall
+                        | BehaviorState::WebSwing
+                        | BehaviorState::HangUpsideDown
+                ))
+        {
+            // A monitor change aborts any move in progress; the normal
+            // reconciliation below then drops him to the new floor.
+            self.spider_move = None;
+            self.web_frame = None;
+            self.behavior.force_scripted_state(BehaviorState::Idle);
+            self.state_ticks = 0;
+        }
         let dragged = self.behavior.state() == BehaviorState::Dragged;
         let adjustment = adjust_for_monitors(
             old_monitors,
@@ -537,6 +638,11 @@ impl Pet {
             return;
         }
 
+        if self.species == Species::Spiderman && self.spider_move.is_some() {
+            self.advance_spiderman_move();
+            return;
+        }
+
         // A pet positioned above its floor (spawn or external move) falls.
         if self.is_above_floor(monitors, pet_w, pet_h) {
             self.vy = 0;
@@ -551,6 +657,10 @@ impl Pet {
 
         let previous_state = self.behavior.state();
         if let Some(next_state) = self.behavior.tick() {
+            if self.species == Species::Spiderman && is_spiderman_move_state(next_state) {
+                self.begin_spiderman_move(next_state, monitors, pet_w, pet_h);
+                return;
+            }
             // After looking around, Zoro turns around and walks the other way.
             if previous_state == BehaviorState::Lost && next_state == BehaviorState::Walk {
                 self.facing_left = !self.facing_left;
@@ -612,6 +722,284 @@ impl Pet {
                 self.state_ticks = 0;
             }
         }
+    }
+
+    /// Starts one of Spiderman's scripted movement moves chosen by the gesture
+    /// timer: ClimbWall walks to the nearest work-area edge first when needed,
+    /// WebSwing picks a target on the same monitor, and HangUpsideDown anchors
+    /// its web above his current spot.
+    fn begin_spiderman_move(
+        &mut self,
+        state: BehaviorState,
+        monitors: &[MonitorInfo],
+        pet_w: i32,
+        pet_h: i32,
+    ) {
+        self.web_frame = None;
+        let Some(work) = spiderman_work_area(monitors, self.x, pet_w) else {
+            self.spider_move = None;
+            self.behavior.force_scripted_state(BehaviorState::Walk);
+            self.state_ticks = 0;
+            return;
+        };
+        let max_x = (work.right - pet_w).max(work.left);
+        let rest_y = (work.bottom - pet_h).max(work.top);
+        self.x = self.x.clamp(work.left, max_x);
+        self.y = rest_y;
+        let anchor_y = (work.top + SPIDERMAN_WEB_ANCHOR_MARGIN_PX).min(rest_y);
+        match state {
+            BehaviorState::ClimbWall => {
+                let left_distance = self.x - work.left;
+                let right_distance = max_x - self.x;
+                let edge_left = if left_distance < right_distance {
+                    true
+                } else if right_distance < left_distance {
+                    false
+                } else {
+                    self.facing_left
+                };
+                let target_x = if edge_left { work.left } else { max_x };
+                if self.x == target_x {
+                    self.facing_left = edge_left;
+                    self.behavior.force_scripted_state(BehaviorState::ClimbWall);
+                    self.spider_move = Some(SpiderMove::ClimbUp {
+                        edge_left,
+                        top_y: work.top,
+                        rest_y,
+                    });
+                } else {
+                    self.facing_left = edge_left;
+                    self.behavior.force_scripted_state(BehaviorState::Walk);
+                    self.spider_move = Some(SpiderMove::ClimbApproach {
+                        target_x,
+                        edge_left,
+                        rest_y,
+                        top_y: work.top,
+                    });
+                }
+                self.state_ticks = 0;
+            }
+            BehaviorState::WebSwing => {
+                let span = max_x - work.left;
+                if span <= 0 {
+                    self.spider_move = None;
+                    self.behavior.force_scripted_state(BehaviorState::Walk);
+                    self.state_ticks = 0;
+                    return;
+                }
+                let magnitude_range =
+                    (SPIDERMAN_SWING_MAX_DISTANCE_PX - SPIDERMAN_SWING_MIN_DISTANCE_PX + 1) as u64;
+                let magnitude = (SPIDERMAN_SWING_MIN_DISTANCE_PX
+                    + (self.behavior.random_u64() % magnitude_range) as i32)
+                    .clamp(1, span);
+                let preferred_sign = if self.facing_left { -1 } else { 1 };
+                let start_x = self.x;
+                let mut target_x = (start_x + preferred_sign * magnitude).clamp(work.left, max_x);
+                if (target_x - start_x).abs() < 32 {
+                    target_x = (start_x - preferred_sign * magnitude).clamp(work.left, max_x);
+                }
+                if target_x == start_x {
+                    let other = if start_x == work.left {
+                        max_x
+                    } else {
+                        work.left
+                    };
+                    if other != start_x {
+                        target_x = other;
+                    }
+                }
+                if target_x == start_x {
+                    self.spider_move = None;
+                    self.behavior.force_scripted_state(BehaviorState::Walk);
+                    self.state_ticks = 0;
+                    return;
+                }
+                self.facing_left = target_x < start_x;
+                let anchor_x = (start_x + target_x) / 2 + pet_w / 2;
+                let available = (rest_y - anchor_y).max(0);
+                let arc_height = (available * 3 / 4).max(0);
+                let left = start_x.min(target_x);
+                let right = start_x.max(target_x) + pet_w;
+                self.web_frame = Some(WebFrame {
+                    left,
+                    top: anchor_y,
+                    width: (right - left).max(1) as u32,
+                    height: (work.bottom - anchor_y).max(1) as u32,
+                    anchor: (anchor_x, anchor_y),
+                });
+                self.behavior.force_scripted_state(BehaviorState::WebSwing);
+                self.spider_move = Some(SpiderMove::Swing {
+                    start_x,
+                    target_x,
+                    rest_y,
+                    arc_height,
+                    total_ticks: SPIDERMAN_SWING_TICKS,
+                });
+                self.state_ticks = 0;
+            }
+            BehaviorState::HangUpsideDown => {
+                let hang_y = (work.top + SPIDERMAN_HANG_TOP_OFFSET_PX)
+                    .min(rest_y)
+                    .max(work.top);
+                self.web_frame = Some(WebFrame {
+                    left: self.x,
+                    top: anchor_y,
+                    width: pet_w.max(1) as u32,
+                    height: (work.bottom - anchor_y).max(1) as u32,
+                    anchor: (self.x + pet_w / 2, anchor_y),
+                });
+                self.behavior
+                    .force_scripted_state(BehaviorState::HangUpsideDown);
+                self.spider_move = Some(SpiderMove::Hang {
+                    start_y: rest_y,
+                    hang_y,
+                    rest_y,
+                });
+                self.state_ticks = 0;
+            }
+            _ => {}
+        }
+    }
+
+    /// Advances one tick of the active Spiderman movement script.
+    fn advance_spiderman_move(&mut self) {
+        let Some(movement) = self.spider_move else {
+            return;
+        };
+        self.state_ticks = self.state_ticks.wrapping_add(1);
+        match movement {
+            SpiderMove::ClimbApproach {
+                target_x,
+                edge_left,
+                rest_y,
+                top_y,
+            } => {
+                self.y = rest_y;
+                let direction = if edge_left { -1 } else { 1 };
+                let next_x = self.x + direction * WALK_SPEED_PX_PER_TICK;
+                let arrived = if edge_left {
+                    next_x <= target_x
+                } else {
+                    next_x >= target_x
+                };
+                if arrived {
+                    self.x = target_x;
+                    self.facing_left = edge_left;
+                    self.behavior.force_scripted_state(BehaviorState::ClimbWall);
+                    self.spider_move = Some(SpiderMove::ClimbUp {
+                        edge_left,
+                        top_y,
+                        rest_y,
+                    });
+                    self.state_ticks = 0;
+                } else {
+                    self.x = next_x;
+                    self.facing_left = edge_left;
+                }
+            }
+            SpiderMove::ClimbUp {
+                edge_left,
+                top_y,
+                rest_y,
+            } => {
+                self.y = (self.y - SPIDERMAN_CLIMB_SPEED_PX_PER_TICK).max(top_y);
+                if self.y <= top_y {
+                    self.y = top_y;
+                    self.spider_move = Some(SpiderMove::ClimbPause {
+                        edge_left,
+                        top_y,
+                        rest_y,
+                        ticks_left: SPIDERMAN_CLIMB_PAUSE_TICKS,
+                    });
+                }
+            }
+            SpiderMove::ClimbPause {
+                edge_left,
+                top_y,
+                rest_y,
+                ticks_left,
+            } => {
+                self.y = top_y;
+                if ticks_left <= 1 {
+                    self.spider_move = Some(SpiderMove::ClimbDown {
+                        edge_left,
+                        top_y,
+                        rest_y,
+                    });
+                } else {
+                    self.spider_move = Some(SpiderMove::ClimbPause {
+                        edge_left,
+                        top_y,
+                        rest_y,
+                        ticks_left: ticks_left - 1,
+                    });
+                }
+            }
+            SpiderMove::ClimbDown {
+                edge_left,
+                top_y,
+                rest_y,
+            } => {
+                let _ = top_y;
+                self.y = (self.y + SPIDERMAN_CLIMB_SPEED_PX_PER_TICK).min(rest_y);
+                if self.y >= rest_y {
+                    self.y = rest_y;
+                    self.finish_spiderman_move_to_walk(!edge_left);
+                }
+            }
+            SpiderMove::Swing {
+                start_x,
+                target_x,
+                rest_y,
+                arc_height,
+                total_ticks,
+            } => {
+                if self.state_ticks >= total_ticks {
+                    self.x = target_x;
+                    self.y = rest_y;
+                    self.finish_spiderman_move_to_walk(target_x < start_x);
+                } else {
+                    let t = self.state_ticks as f64 / total_ticks as f64;
+                    self.x = start_x + ((target_x - start_x) as f64 * t).round() as i32;
+                    self.y = rest_y
+                        - ((std::f64::consts::PI * t).sin() * arc_height as f64).round() as i32;
+                    self.facing_left = target_x < start_x;
+                }
+            }
+            SpiderMove::Hang {
+                start_y,
+                hang_y,
+                rest_y,
+            } => {
+                let rise = SPIDERMAN_HANG_RISE_TICKS;
+                let hold = SPIDERMAN_HANG_HOLD_TICKS;
+                let lower = SPIDERMAN_HANG_LOWER_TICKS;
+                let total = rise + hold + lower;
+                let distance = (start_y - hang_y).max(0);
+                if self.state_ticks >= total {
+                    self.y = rest_y;
+                    let facing_left = self.facing_left;
+                    self.finish_spiderman_move_to_walk(facing_left);
+                } else if self.state_ticks <= rise {
+                    let t = self.state_ticks as f64 / rise as f64;
+                    self.y = start_y - (distance as f64 * t).round() as i32;
+                } else if self.state_ticks <= rise + hold {
+                    self.y = hang_y;
+                } else {
+                    let k = self.state_ticks - rise - hold;
+                    let t = k as f64 / lower as f64;
+                    self.y = hang_y + (distance as f64 * t).round() as i32;
+                }
+            }
+        }
+    }
+
+    fn finish_spiderman_move_to_walk(&mut self, facing_left: bool) {
+        self.facing_left = facing_left;
+        self.spider_move = None;
+        self.web_frame = None;
+        self.behavior.force_scripted_state(BehaviorState::Walk);
+        self.state_ticks = 0;
     }
 
     /// Keeps Leclerc's state coherent with his movement direction: Drive only
@@ -676,6 +1064,12 @@ impl Pet {
         let state = self.behavior.state();
         self.frame = if state == BehaviorState::Shambles {
             shambles_frame(self.state_ticks, frame_count)
+        } else if self.species == Species::Spiderman && state == BehaviorState::ClimbWall {
+            climb_wall_frame(
+                self.state_ticks,
+                frame_count,
+                matches!(self.spider_move, Some(SpiderMove::ClimbDown { .. })),
+            )
         } else if state == BehaviorState::DuckThink {
             if frame_count == 0 {
                 0
@@ -687,6 +1081,32 @@ impl Pet {
             // from the pet's global animation tick.
             animation_frame_inner(Some(self.species), state, self.state_ticks, frame_count)
         };
+    }
+}
+
+/// Work area of the monitor Spiderman currently stands on.
+fn spiderman_work_area(monitors: &[MonitorInfo], x: i32, pet_w: i32) -> Option<Rect> {
+    monitors::work_area_at_x(monitors, x + pet_w / 2)
+}
+
+fn is_spiderman_move_state(state: BehaviorState) -> bool {
+    matches!(
+        state,
+        BehaviorState::ClimbWall | BehaviorState::WebSwing | BehaviorState::HangUpsideDown
+    )
+}
+
+/// ClimbWall frame from the state clock: ascending plays the 4-frame cycle
+/// forward, descending plays the same cycle reversed.
+fn climb_wall_frame(state_ticks: u32, frame_count: usize, descending: bool) -> usize {
+    if frame_count == 0 {
+        return 0;
+    }
+    let phase = (state_ticks / ANIMATION_INTERVAL_TICKS) as usize % frame_count;
+    if descending {
+        (frame_count - phase) % frame_count
+    } else {
+        phase
     }
 }
 
@@ -2260,20 +2680,6 @@ mod tests {
         ]
     }
 
-    /// Spiderman's wall/swing/hang animations are drawn, but the movement
-    /// loop that drives them is wired in a later step, so for now the pet can
-    /// never enter them on its own.
-    fn pending_movement_states(species: Species) -> &'static [BehaviorState] {
-        match species {
-            Species::Spiderman => &[
-                BehaviorState::ClimbWall,
-                BehaviorState::WebSwing,
-                BehaviorState::HangUpsideDown,
-            ],
-            _ => &[],
-        }
-    }
-
     fn one_shot_states(species: Species) -> &'static [BehaviorState] {
         use BehaviorState::*;
         match species {
@@ -2444,9 +2850,6 @@ mod tests {
                     continue;
                 }
                 if one_shot_states(species).contains(&state) {
-                    continue;
-                }
-                if pending_movement_states(species).contains(&state) {
                     continue;
                 }
                 let frame_count = crate::sprite::frames_for(species, state).len();
@@ -2832,6 +3235,493 @@ mod tests {
         assert!(cat_left.facing_left);
         cat_left.cancel_drag(&monitors, 48, 48);
         assert!(cat_left.facing_left);
+    }
+
+    fn assert_box_inside_some_work_area(
+        monitors: &[MonitorInfo],
+        x: i32,
+        y: i32,
+        pet_w: i32,
+        pet_h: i32,
+    ) {
+        let inside = monitors.iter().any(|m| {
+            let work = m.work;
+            x >= work.left && y >= work.top && x + pet_w <= work.right && y + pet_h <= work.bottom
+        });
+        assert!(
+            inside,
+            "pet box [{x},{y} {pet_w}x{pet_h}] outside every work area: {monitors:?}"
+        );
+    }
+
+    #[test]
+    fn spiderman_movement_moves_only_start_from_the_gesture_timer() {
+        use BehaviorState::*;
+        let monitors = [monitor(0, 1920, 1040)];
+        let pet_w = 128;
+        let pet_h = 128;
+        let min_timer =
+            crate::behavior::GESTURE_TIMER_SECONDS.0 * crate::behavior::TICKS_PER_SECOND;
+        let max_timer =
+            crate::behavior::GESTURE_TIMER_SECONDS.1 * crate::behavior::TICKS_PER_SECOND;
+        for target in [ClimbWall, WebSwing, HangUpsideDown] {
+            let seed = seed_reaching(Species::Spiderman, target);
+            let mut pet = Pet::new(600, 1040 - pet_h, Species::Spiderman, seed, false);
+            let mut first_movement = None;
+            for _ in 0..max_timer + 2500 {
+                pet.advance(&monitors, pet_w, pet_h);
+                if matches!(pet.state(), ClimbWall | WebSwing | HangUpsideDown) {
+                    first_movement = Some((pet.tick, pet.state()));
+                    break;
+                }
+            }
+            let (tick, state) =
+                first_movement.unwrap_or_else(|| panic!("Spiderman never started {target:?}"));
+            assert!(
+                tick >= min_timer,
+                "{state:?} started at tick {tick}, before the 25 s gesture timer ({min_timer})"
+            );
+            assert!(
+                tick <= max_timer + 2000,
+                "{state:?} started too late at tick {tick}"
+            );
+        }
+    }
+
+    #[test]
+    fn spiderman_climb_wall_reaches_top_pauses_and_returns_to_floor() {
+        use BehaviorState::*;
+        let monitors = [monitor(0, 1000, 1000)];
+        let pet_w = 128;
+        let pet_h = 128;
+        let rest_y = 1000 - pet_h;
+        let top_y = monitors[0].work.top;
+        let max_x = 1000 - pet_w;
+        let count = crate::sprite::frames_for(Species::Spiderman, ClimbWall).len();
+        let mut verified = [false, false];
+        for seed in 1..=80u64 {
+            let mut pet = Pet::new(400, rest_y, Species::Spiderman, seed, false);
+            let mut entered = false;
+            let mut edge_x = 0;
+            for _ in 0..20000 {
+                pet.advance(&monitors, pet_w, pet_h);
+                assert_box_inside_some_work_area(&monitors, pet.x, pet.y, pet_w, pet_h);
+                if pet.state() == ClimbWall {
+                    entered = true;
+                    edge_x = pet.x;
+                    break;
+                }
+            }
+            if !entered {
+                continue;
+            }
+            assert!(
+                edge_x == 0 || edge_x == max_x,
+                "ClimbWall must start at a work-area edge, got x={edge_x}"
+            );
+            let side = if edge_x == 0 { 0 } else { 1 };
+            if verified[side] {
+                continue;
+            }
+            let mut saw_top = false;
+            let mut hold = 0u32;
+            let mut max_hold = 0u32;
+            let mut returned_walk = false;
+            let mut min_y = rest_y;
+            let mut records = Vec::new();
+            let mut check = |pet: &mut Pet| -> bool {
+                assert_box_inside_some_work_area(&monitors, pet.x, pet.y, pet_w, pet_h);
+                if pet.state() == ClimbWall {
+                    assert_eq!(pet.x, edge_x, "climb stays on the wall edge");
+                    if edge_x == 0 {
+                        assert!(pet.facing_left, "left wall flips the sprite");
+                    } else {
+                        assert!(!pet.facing_left, "right wall keeps the sprite unflipped");
+                    }
+                    min_y = min_y.min(pet.y);
+                    if pet.y == top_y {
+                        saw_top = true;
+                        hold += 1;
+                        max_hold = max_hold.max(hold);
+                    } else {
+                        hold = 0;
+                    }
+                    pet.update_frame(count);
+                    records.push((pet.state_ticks, pet.frame, pet.y));
+                    false
+                } else {
+                    assert_eq!(pet.state(), Walk, "climb must resume walking");
+                    assert_eq!(pet.x, edge_x, "climb ends back at the wall edge");
+                    assert_eq!(pet.y, rest_y, "climb ends on the floor");
+                    returned_walk = true;
+                    true
+                }
+            };
+            let _ = check(&mut pet);
+            for _ in 0..20000 {
+                pet.advance(&monitors, pet_w, pet_h);
+                if check(&mut pet) {
+                    break;
+                }
+            }
+            assert!(saw_top, "ClimbWall must reach the top of the work area");
+            assert!(min_y <= top_y + 8, "climb top {min_y} vs work top {top_y}");
+            assert!(
+                max_hold >= 5,
+                "ClimbWall must pause at the top, held {max_hold}"
+            );
+            assert!(returned_walk, "ClimbWall must return to the floor and walk");
+            assert_eq!(records.first().copied(), Some((0, 0, rest_y)));
+            assert!(
+                records.windows(2).all(|pair| pair[0].0 < pair[1].0),
+                "ClimbWall state clock must advance every tick"
+            );
+            verified[side] = true;
+            if verified.iter().all(|&done| done) {
+                break;
+            }
+        }
+        assert!(
+            verified.iter().all(|&done| done),
+            "ClimbWall must work on both the left and right walls: {verified:?}"
+        );
+
+        // Starting mid-screen he walks to the nearest edge before climbing.
+        let seed = seed_reaching(Species::Spiderman, ClimbWall);
+        let mut pet = Pet::new(400, rest_y, Species::Spiderman, seed, false);
+        let mut edge = None;
+        for _ in 0..20000 {
+            pet.advance(&monitors, pet_w, pet_h);
+            assert_box_inside_some_work_area(&monitors, pet.x, pet.y, pet_w, pet_h);
+            if pet.state() == ClimbWall {
+                edge = Some(pet.x);
+                break;
+            }
+        }
+        let edge = edge.expect("Spiderman must reach a wall edge and climb");
+        assert!(
+            edge == 0 || edge == 1000 - pet_w,
+            "ClimbWall must start at a work-area edge, got x={edge}"
+        );
+    }
+
+    #[test]
+    fn spiderman_web_swing_arcs_and_lands_on_same_monitor_at_a_different_x() {
+        use BehaviorState::*;
+        let monitors = [monitor(0, 1000, 1000)];
+        let pet_w = 128;
+        let pet_h = 128;
+        let rest_y = 1000 - pet_h;
+        let seed = seed_reaching(Species::Spiderman, WebSwing);
+        let mut pet = Pet::new(400, rest_y, Species::Spiderman, seed, false);
+        let count = crate::sprite::frames_for(Species::Spiderman, WebSwing).len();
+        let mut start = None;
+        let mut saw_air = false;
+        let mut left = None;
+        for _ in 0..20000 {
+            pet.advance(&monitors, pet_w, pet_h);
+            assert_box_inside_some_work_area(&monitors, pet.x, pet.y, pet_w, pet_h);
+            let state = pet.state();
+            if state == WebSwing {
+                if start.is_none() {
+                    start = Some(pet.x);
+                }
+                if pet.y < rest_y {
+                    saw_air = true;
+                }
+                pet.update_frame(count);
+                assert_eq!(
+                    pet.frame,
+                    animation_frame(WebSwing, pet.state_ticks, count),
+                    "WebSwing frame must come from its state clock"
+                );
+            } else if let Some(start_x) = start {
+                left = Some((state, pet.x, pet.y, start_x));
+                break;
+            }
+        }
+        let (state, x, y, start_x) = left.expect("WebSwing must end");
+        assert_eq!(state, Walk, "WebSwing must resume walking");
+        assert!(saw_air, "WebSwing must rise off the floor along an arc");
+        assert_eq!(y, rest_y, "WebSwing must land on the floor");
+        assert_ne!(x, start_x, "WebSwing must land at a different floor spot");
+        assert!(
+            x >= 0 && x + pet_w <= 1000,
+            "WebSwing must stay on the same monitor, landed at x={x}"
+        );
+        assert_eq!(
+            pet.facing_left,
+            x < start_x,
+            "WebSwing faces the direction of travel"
+        );
+    }
+
+    #[test]
+    fn spiderman_hang_upside_down_reaches_top_hangs_and_lowers_back() {
+        use BehaviorState::*;
+        let monitors = [monitor(0, 1000, 1000)];
+        let pet_w = 128;
+        let pet_h = 128;
+        let rest_y = 1000 - pet_h;
+        let seed = seed_reaching(Species::Spiderman, HangUpsideDown);
+        let mut pet = Pet::new(400, rest_y, Species::Spiderman, seed, false);
+        let count = crate::sprite::frames_for(Species::Spiderman, HangUpsideDown).len();
+        let mut entered_x = None;
+        let mut min_y = rest_y;
+        let mut hold = 0u32;
+        let mut max_hold = 0u32;
+        let mut returned = None;
+        for _ in 0..20000 {
+            pet.advance(&monitors, pet_w, pet_h);
+            assert_box_inside_some_work_area(&monitors, pet.x, pet.y, pet_w, pet_h);
+            let state = pet.state();
+            if state == HangUpsideDown {
+                let x = *entered_x.get_or_insert(pet.x);
+                assert_eq!(pet.x, x, "HangUpsideDown stays above the same spot");
+                if pet.y < min_y {
+                    min_y = pet.y;
+                    hold = 1;
+                } else if pet.y == min_y {
+                    hold += 1;
+                } else {
+                    hold = 0;
+                }
+                max_hold = max_hold.max(hold);
+                pet.update_frame(count);
+                assert_eq!(
+                    pet.frame,
+                    animation_frame(HangUpsideDown, pet.state_ticks, count),
+                    "HangUpsideDown frame must come from its state clock"
+                );
+            } else if let Some(x) = entered_x {
+                returned = Some((state, pet.x, pet.y, x));
+                break;
+            }
+        }
+        let (state, x, y, entered_x) = returned.expect("HangUpsideDown must end");
+        assert_eq!(state, Walk, "HangUpsideDown must resume walking");
+        assert!(
+            min_y <= monitors[0].work.top + 64,
+            "HangUpsideDown must reach the top area, min y={min_y}"
+        );
+        assert!(
+            max_hold >= 20,
+            "HangUpsideDown must hang a while, held {max_hold}"
+        );
+        assert_eq!(x, entered_x, "HangUpsideDown returns to the same spot");
+        assert_eq!(y, rest_y, "HangUpsideDown returns to the floor");
+    }
+
+    #[test]
+    fn spiderman_moves_stay_inside_work_area_on_single_dual_and_negative_origin_layouts() {
+        use BehaviorState::*;
+        let single = [monitor(0, 1000, 1000)];
+        let dual = [monitor(-1280, 0, 1040), monitor(0, 1366, 1040)];
+        let dual_mixed = [monitor(-1280, 0, 1000), monitor(0, 1366, 1040)];
+        let pet_h = 128;
+        fn check_layout(monitors: &[MonitorInfo], starts: &[(i32, i32)]) {
+            let pet_w = 128;
+            let pet_h = 128;
+            for &(sx, sy) in starts {
+                for target in [ClimbWall, WebSwing, HangUpsideDown] {
+                    let seed = seed_reaching(Species::Spiderman, target);
+                    let mut pet = Pet::new(sx, sy, Species::Spiderman, seed, false);
+                    let mut saw_move = false;
+                    for _ in 0..15000 {
+                        pet.advance(monitors, pet_w, pet_h);
+                        let inside_desktop = crate::monitors::desktop_uncovered_width(
+                            monitors,
+                            pet.x,
+                            pet.x + pet_w,
+                        ) == 0;
+                        assert!(
+                            inside_desktop,
+                            "pet box x=[{}, {}) leaves the desktop: {monitors:?}",
+                            pet.x,
+                            pet.x + pet_w
+                        );
+                        if matches!(pet.state(), ClimbWall | WebSwing | HangUpsideDown) {
+                            saw_move = true;
+                            assert_box_inside_some_work_area(monitors, pet.x, pet.y, pet_w, pet_h);
+                        }
+                        if let Some(web) = pet.web_frame() {
+                            let web_right = web.left + web.width as i32;
+                            let web_bottom = web.top + web.height as i32;
+                            assert!(web.anchor.0 >= web.left && web.anchor.0 < web_right);
+                            assert!(web.anchor.1 >= web.top && web.anchor.1 < web_bottom);
+                            assert!(pet.x >= web.left && pet.x + pet_w <= web_right);
+                            assert!(pet.y >= web.top && pet.y + pet_h <= web_bottom);
+                            let inside_some_work = monitors.iter().any(|m| {
+                                let w = m.work;
+                                web.left >= w.left
+                                    && web.top >= w.top
+                                    && web_right <= w.right
+                                    && web_bottom <= w.bottom
+                            });
+                            assert!(
+                                inside_some_work,
+                                "web frame [{},{},{},{}) outside every work area: {monitors:?}",
+                                web.left, web.top, web_right, web_bottom
+                            );
+                        }
+                    }
+                    assert!(
+                        saw_move,
+                        "Spiderman at ({sx},{sy}) never performed {target:?}"
+                    );
+                }
+            }
+        }
+        check_layout(&single, &[(200, 1000 - pet_h), (700, 1000 - pet_h)]);
+        check_layout(&dual, &[(-600, 1040 - pet_h), (600, 1040 - pet_h)]);
+        check_layout(&dual_mixed, &[(-600, 1000 - pet_h), (600, 1040 - pet_h)]);
+    }
+
+    #[test]
+    fn spiderman_dragged_mid_move_falls_to_floor_like_other_pets() {
+        use BehaviorState::*;
+        let monitors = [monitor(0, 1000, 1000)];
+        let pet_w = 128;
+        let pet_h = 128;
+        let rest_y = 1000 - pet_h;
+        for target in [ClimbWall, WebSwing, HangUpsideDown] {
+            let seed = seed_reaching(Species::Spiderman, target);
+            let mut pet = Pet::new(400, rest_y, Species::Spiderman, seed, false);
+            let mut airborne = false;
+            for _ in 0..20000 {
+                pet.advance(&monitors, pet_w, pet_h);
+                if pet.state() == target && pet.y < rest_y - 16 {
+                    airborne = true;
+                    break;
+                }
+            }
+            assert!(airborne, "{target:?} never got airborne");
+            let (cx, cy) = (pet.x + pet_w / 2, pet.y + pet_h / 2);
+            pet.begin_drag(cx, cy);
+            assert_eq!(pet.state(), Dragged);
+            pet.drag_to(cx + 150, cy - 200);
+            let dragged = (pet.x, pet.y);
+            pet.release_drag(&monitors, pet_w, pet_h);
+            assert_eq!(
+                pet.state(),
+                Falling,
+                "releasing a drag mid-{target:?} must fall like other pets"
+            );
+            assert_eq!((pet.x, pet.y), dragged, "release starts the fall in place");
+            for _ in 0..400 {
+                pet.advance(&monitors, pet_w, pet_h);
+                assert_box_inside_some_work_area(&monitors, pet.x, pet.y, pet_w, pet_h);
+                if pet.state() == Idle {
+                    break;
+                }
+            }
+            assert_eq!(pet.state(), Idle);
+            assert_eq!(pet.y + pet_h, 1000, "lands on the floor");
+            assert_eq!(pet.vy, 0);
+        }
+    }
+
+    #[test]
+    fn spiderman_monitor_change_mid_move_aborts_to_the_floor() {
+        use BehaviorState::*;
+        let old = [monitor(0, 1920, 1040)];
+        let new = [monitor(0, 1280, 1000)];
+        let pet_w = 128;
+        let pet_h = 128;
+        let rest_y = 1040 - pet_h;
+        for target in [ClimbWall, WebSwing, HangUpsideDown] {
+            let seed = seed_reaching(Species::Spiderman, target);
+            let mut pet = Pet::new(800, rest_y, Species::Spiderman, seed, false);
+            let mut airborne = false;
+            for _ in 0..20000 {
+                pet.advance(&old, pet_w, pet_h);
+                if pet.state() == target && pet.y < rest_y - 16 {
+                    airborne = true;
+                    break;
+                }
+            }
+            assert!(airborne, "{target:?} never got airborne");
+            pet.adjust_to_monitors(&old, &new, pet_w, pet_h);
+            assert!(
+                !matches!(pet.state(), ClimbWall | WebSwing | HangUpsideDown),
+                "monitor change must abort {target:?}, got {:?}",
+                pet.state()
+            );
+            assert_box_inside_some_work_area(&new, pet.x, pet.y, pet_w, pet_h);
+            for _ in 0..500 {
+                pet.advance(&new, pet_w, pet_h);
+                assert_box_inside_some_work_area(&new, pet.x, pet.y, pet_w, pet_h);
+                if pet.state() == Idle {
+                    break;
+                }
+            }
+            assert_eq!(pet.state(), Idle);
+            assert_eq!(pet.y + pet_h, 1000, "aborted move lands on the new floor");
+            assert!(pet.x >= 0 && pet.x + pet_w <= 1280);
+        }
+    }
+
+    #[test]
+    fn spiderman_movement_frames_follow_the_state_clock() {
+        use BehaviorState::*;
+        let monitors = [monitor(0, 1000, 1000)];
+        let pet_w = 128;
+        let pet_h = 128;
+        let rest_y = 1000 - pet_h;
+        for target in [ClimbWall, WebSwing, HangUpsideDown] {
+            let seed = seed_reaching(Species::Spiderman, target);
+            let mut pet = Pet::new(400, rest_y, Species::Spiderman, seed, false);
+            let count = crate::sprite::frames_for(Species::Spiderman, target).len();
+            let mut records = Vec::new();
+            let mut entered = false;
+            for _ in 0..20000 {
+                pet.advance(&monitors, pet_w, pet_h);
+                if pet.state() == target {
+                    entered = true;
+                    pet.update_frame(count);
+                    records.push((pet.state_ticks, pet.frame, pet.y));
+                } else if entered {
+                    break;
+                }
+            }
+            assert!(records.len() > 20, "{target:?} too short: {records:?}");
+            assert_eq!(
+                records[0],
+                (0, 0, rest_y),
+                "{target:?} must start on frame 0"
+            );
+            for pair in records.windows(2) {
+                assert_eq!(
+                    pair[1].0,
+                    pair[0].0 + 1,
+                    "{target:?} state clock must advance every tick"
+                );
+            }
+            if target == ClimbWall {
+                let mut previous_y = records[0].2;
+                for &(state_tick, frame, y) in &records {
+                    let phase = (state_tick / ANIMATION_INTERVAL_TICKS) as usize % count;
+                    let expected = if y > previous_y {
+                        (count - phase) % count
+                    } else {
+                        phase
+                    };
+                    assert_eq!(
+                        frame, expected,
+                        "ClimbWall frame at state tick {state_tick} (y={y}, prev={previous_y})"
+                    );
+                    previous_y = y;
+                }
+            } else {
+                for &(state_tick, frame, _) in &records {
+                    assert_eq!(
+                        frame,
+                        animation_frame(target, state_tick, count),
+                        "{target:?} frame at state tick {state_tick}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

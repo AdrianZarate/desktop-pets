@@ -230,6 +230,20 @@ fn build_rows(options: &Options) -> Vec<Row> {
                 let frames = limit_frames(frames_for(species, state), options.limit);
                 groups.push((frames, pixel));
             }
+            // Spiderman's runtime web line above WebSwing/HangUpsideDown is
+            // drawn by the pet window at runtime, not baked into the 64x64
+            // frames: show previews with the full line to the anchor.
+            if species == Species::Spiderman {
+                for state in [BehaviorState::WebSwing, BehaviorState::HangUpsideDown] {
+                    let frames: Vec<Sprite> = [0usize, 2]
+                        .into_iter()
+                        .filter_map(|frame| sprite::spiderman_web_preview(state, frame, false, 24))
+                        .collect();
+                    if !frames.is_empty() {
+                        groups.push((frames, pixel));
+                    }
+                }
+            }
             // Duck health reminder bubbles are runtime overlays, not behavior
             // states: show each single reminder and the merged-bubble cases.
             if species == Species::Duck {

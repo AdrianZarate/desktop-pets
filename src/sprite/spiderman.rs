@@ -41,6 +41,21 @@ pub(super) fn frames(state: BehaviorState) -> Vec<Sprite> {
     }
 }
 
+/// Logical point inside the unflipped 64x64 frame where the runtime web line
+/// meets Spiderman's hand (WebSwing) or feet (HangUpsideDown).
+pub(super) fn web_grip(state: BehaviorState, frame: usize) -> Option<(i32, i32)> {
+    match state {
+        BehaviorState::WebSwing => Some(match frame % 4 {
+            0 => (30, 5),
+            1 => (31, 7),
+            2 => (33, 7),
+            _ => (34, 5),
+        }),
+        BehaviorState::HangUpsideDown => Some((32, 11)),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Lenses {
     Normal,
@@ -85,30 +100,38 @@ fn web_dot(canvas: &mut Canvas, x: i32, y: i32) {
     }
 }
 
-/// Radial rays plus concentric rings: the classic black web pattern of the
-/// red mask, clipped to the red pixels of the mask.
-fn draw_web_mask(canvas: &mut Canvas, cx: i32, cy: i32, radius: i32) {
-    let rays = 10;
+/// Sparse radial rays from `origin` (between the lenses) plus two concentric
+/// arcs, clipped to the red pixels of the mask so the face still reads clearly
+/// red instead of mostly black.
+fn draw_web_mask(canvas: &mut Canvas, origin: (i32, i32), rx: i32, ry: i32) {
+    let rays = 6;
     for k in 0..rays {
         let angle = std::f64::consts::TAU * (k as f64 + 0.5) / rays as f64;
         let (dx, dy) = (angle.cos(), angle.sin());
-        for step in 0..=radius * 2 {
-            let x = cx + (dx * step as f64 / 2.0).round() as i32;
-            let y = cy + (dy * step as f64 / 2.0).round() as i32;
+        let steps = (rx.max(ry) * 2).max(1);
+        for step in 1..=steps {
+            let t = step as f64 / steps as f64;
+            let x = origin.0 + (dx * rx as f64 * t).round() as i32;
+            let y = origin.1 + (dy * ry as f64 * t).round() as i32;
             web_dot(canvas, x, y);
         }
     }
-    for ring in [0.42, 0.72, 1.0] {
-        let rx = (radius as f64 * ring).round() as i32;
-        let ry = ((radius - 1) as f64 * ring).round() as i32;
-        if rx <= 1 || ry <= 1 {
+    for ring in [0.55, 0.85] {
+        let rrx = (rx as f64 * ring).round() as i32;
+        let rry = (ry as f64 * ring).round() as i32;
+        if rrx <= 1 || rry <= 1 {
             continue;
         }
-        let steps = 120;
+        // Short concentric arcs with gaps, one per ray sector.
+        let steps = 72;
         for step in 0..steps {
             let angle = std::f64::consts::TAU * step as f64 / steps as f64;
-            let x = cx + (angle.cos() * rx as f64).round() as i32;
-            let y = cy + (angle.sin() * ry as f64).round() as i32;
+            let sector = (angle * rays as f64 / std::f64::consts::TAU).fract();
+            if !(0.22..0.78).contains(&sector) {
+                continue;
+            }
+            let x = origin.0 + (angle.cos() * rrx as f64).round() as i32;
+            let y = origin.1 + (angle.sin() * rry as f64).round() as i32;
             web_dot(canvas, x, y);
         }
     }
@@ -138,23 +161,6 @@ fn draw_web_chest(canvas: &mut Canvas, cx: i32, top: i32, bottom: i32) {
     }
 }
 
-/// Narrower web pattern for the side-view climbing torso.
-fn draw_web_chest_narrow(canvas: &mut Canvas, cx: i32, top: i32, bottom: i32) {
-    if bottom <= top {
-        return;
-    }
-    let mid = (top + bottom) / 2;
-    for y in top..=bottom {
-        web_dot(canvas, cx, y);
-    }
-    for &row in &[top + 1, mid + 3, bottom - 1] {
-        for dx in -5..=5i32 {
-            let bow = (dx * dx) / 30;
-            web_dot(canvas, cx + dx, row + bow);
-        }
-    }
-}
-
 /// Spiderman's mask: a red head with black web lines and two big white
 /// teardrop lenses ringed in black. `inverted` shifts the lenses down so the
 /// face reads as upside down when hanging from his feet.
@@ -162,22 +168,10 @@ fn draw_head(canvas: &mut Canvas, cx: i32, cy: i32, lenses: Lenses, inverted: bo
     canvas.fill_ellipse(cx, cy, 12, 11, SUIT_RED);
     canvas.fill_ellipse(cx - 3, cy - 4, 7, 5, SUIT_RED_LIGHT);
     canvas.fill_ellipse(cx + 4, cy + 5, 6, 4, SUIT_RED_DARK);
-    let web_cy = if inverted { cy - 3 } else { cy + 3 };
-    draw_web_mask(canvas, cx, web_cy, 12);
     let eye_y = if inverted { cy + 2 } else { cy - 1 };
+    draw_web_mask(canvas, (cx, eye_y), 12, 11);
     draw_lens(canvas, cx - 6, eye_y, -1, lenses);
     draw_lens(canvas, cx + 6, eye_y, 1, lenses);
-}
-
-/// Side-view mask used while climbing: a narrower red head with one big white
-/// lens facing the wall.
-fn draw_side_head(canvas: &mut Canvas, cx: i32, cy: i32) {
-    canvas.fill_ellipse(cx, cy, 10, 11, SUIT_RED);
-    canvas.fill_ellipse(cx - 2, cy - 4, 6, 5, SUIT_RED_LIGHT);
-    canvas.fill_ellipse(cx + 3, cy + 5, 5, 4, SUIT_RED_DARK);
-    draw_web_mask(canvas, cx + 1, cy + 2, 10);
-    canvas.fill_ellipse(cx + 4, cy - 1, 4, 6, LENS_RIM);
-    canvas.fill_ellipse(cx + 5, cy - 1, 2, 4, LENS);
 }
 
 fn draw_lens(canvas: &mut Canvas, ex: i32, ey: i32, side: i32, lenses: Lenses) {
@@ -579,89 +573,106 @@ fn web_shoot(index: usize) -> Sprite {
     finish_layered(canvas, None, Some((details, BODY_CX)), |_| {})
 }
 
-/// Side view of Spiderman climbing a vertical wall drawn on the right edge of
-/// the frame (flipping the sprite puts it on the left wall). His limbs grip
-/// the wall side in a four-frame alternating cycle; the frame uses the base
-/// 64x64 box at full height, anchored to the wall side rather than the floor.
+/// Spiderman climbing a vertical wall drawn on the right edge of the frame
+/// (flipping the sprite puts it on the left wall). Keeps the same chibi
+/// proportions as Idle: a big round head with the sparse mask web and one big
+/// white lens toward the wall, the red chest torso with blue sides, one arm
+/// reaching up with a flat hand on the wall and the other lower, one bent knee
+/// with its boot on the wall and the other leg extended down. The four-frame
+/// cycle alternates the arms and legs. The frame uses the base 64x64 box at
+/// full height, anchored to the wall side rather than the floor. Descending
+/// plays this same cycle reversed.
 fn climb_wall(index: usize) -> Sprite {
     let mut canvas = character_canvas();
     let mut details = character_canvas();
-    let (up_hand, low_hand, up_foot, low_foot) = match index % 4 {
-        0 => (18, 32, 42, 56),
-        1 => (22, 30, 45, 54),
-        2 => (20, 34, 43, 57),
-        _ => (24, 31, 47, 55),
+    let (hand_upper, hand_lower, foot_left, foot_right) = match index % 4 {
+        0 => (9, 22, 34, 54),
+        1 => (12, 18, 38, 52),
+        2 => (21, 10, 53, 35),
+        _ => (17, 13, 51, 40),
     };
-    let wall_x = 58;
-    let cx = 24;
-    draw_wall_leg(
-        &mut canvas,
-        (cx + 4, 46),
-        (44, up_foot - 3),
-        (wall_x, up_foot),
-    );
-    draw_wall_leg(
-        &mut canvas,
-        (cx + 4, 48),
-        (44, low_foot - 3),
-        (wall_x, low_foot),
-    );
-    let top = 28;
-    let bottom = 50;
-    draw_climb_torso(&mut canvas, cx, top, bottom);
-    canvas.fill_rect(cx - 3, 24, cx + 3, 30, SUIT_RED_DARK);
-    draw_side_head(&mut canvas, cx, 19);
-    draw_spider_emblem(&mut details, cx, (top + bottom) / 2);
-    draw_slim_arm(
-        &mut canvas,
-        (cx + 4, 30),
-        (44, up_hand + 4),
-        (wall_x, up_hand),
-    );
-    draw_slim_arm(
-        &mut canvas,
-        (cx + 4, 35),
-        (44, low_hand + 4),
-        (wall_x, low_hand),
-    );
+    let wall_x = 59;
+    let cx = 37;
+    // Legs behind the torso: the higher foot bends its knee, the lower foot
+    // extends down, and the cycle swaps them across the four frames.
+    draw_climb_leg(&mut canvas, (cx - 3, 44), foot_left, wall_x);
+    draw_climb_leg(&mut canvas, (cx + 3, 45), foot_right, wall_x);
+    // Same chibi red chest with blue sides as Idle.
+    draw_torso(&mut canvas, cx, 28, 47);
+    canvas.fill_rect(cx - 3, 25, cx + 3, 29, SUIT_RED_DARK);
+    // One arm reaches up and the other stays lower; both hands are flat on
+    // the wall.
+    draw_climb_arm(&mut canvas, (cx + 8, 30), hand_upper, wall_x);
+    draw_climb_arm(&mut canvas, (cx + 6, 35), hand_lower, wall_x);
+    draw_climb_head(&mut canvas, cx, 16);
+    draw_spider_emblem(&mut details, cx, 37);
     finish_layered(canvas, None, Some((details, cx)), |_| {})
 }
 
-/// Narrow side-view torso for the climbing pose.
-fn draw_climb_torso(canvas: &mut Canvas, cx: i32, top: i32, bottom: i32) {
-    let mid = (top + bottom) / 2;
-    let ry = ((bottom - top) / 2).max(3);
-    canvas.fill_rect(cx - 8, top + 1, cx + 8, bottom - 1, SUIT_BLUE);
-    canvas.fill_ellipse(cx, mid, 8, ry, SUIT_BLUE);
-    canvas.fill_rect(cx - 8, top + 2, cx - 7, bottom - 2, SUIT_BLUE_LIGHT);
-    canvas.fill_rect(cx + 7, top + 2, cx + 8, bottom - 2, SUIT_BLUE_DARK);
-    canvas.fill_rect(cx - 6, top, cx + 6, bottom, SUIT_RED);
-    canvas.fill_ellipse(cx, mid, 6, (ry - 1).max(2), SUIT_RED);
-    canvas.fill_rect(cx - 5, top + 2, cx - 3, top + 3, SUIT_RED_LIGHT);
-    canvas.fill_rect(cx + 4, top + 1, cx + 5, bottom - 1, SUIT_RED_DARK);
-    draw_web_chest_narrow(canvas, cx, top + 2, bottom - 2);
+/// Big round climbing mask, same size as the Idle head, with one big white
+/// lens facing the wall.
+fn draw_climb_head(canvas: &mut Canvas, cx: i32, cy: i32) {
+    canvas.fill_ellipse(cx, cy, 12, 11, SUIT_RED);
+    canvas.fill_ellipse(cx - 3, cy - 4, 7, 5, SUIT_RED_LIGHT);
+    canvas.fill_ellipse(cx + 4, cy + 5, 6, 4, SUIT_RED_DARK);
+    draw_web_mask(canvas, (cx + 1, cy - 1), 12, 11);
+    canvas.fill_ellipse(cx + 5, cy - 1, 5, 6, LENS_RIM);
+    canvas.fill_ellipse(cx + 6, cy - 1, 3, 5, LENS);
 }
 
-fn draw_wall_leg(canvas: &mut Canvas, hip: (i32, i32), knee: (i32, i32), foot: (i32, i32)) {
+fn draw_climb_arm(canvas: &mut Canvas, shoulder: (i32, i32), hand_y: i32, wall_x: i32) {
+    let hand = (wall_x, hand_y);
+    let elbow = (shoulder.0 + 6, (shoulder.1 + hand_y) / 2);
+    canvas.capsule_shaded(shoulder, elbow, 2, SUIT_RED, SUIT_RED_LIGHT, SUIT_RED_DARK);
+    canvas.capsule_shaded(elbow, hand, 2, SUIT_RED, SUIT_RED_LIGHT, SUIT_RED_DARK);
+    // Flat palm pressed against the wall.
+    canvas.fill_rect(wall_x - 3, hand_y - 2, wall_x + 2, hand_y + 2, SUIT_RED);
+    canvas.fill_rect(
+        wall_x - 3,
+        hand_y - 2,
+        wall_x + 2,
+        hand_y - 2,
+        SUIT_RED_LIGHT,
+    );
+    canvas.fill_rect(
+        wall_x - 3,
+        hand_y + 2,
+        wall_x + 2,
+        hand_y + 2,
+        SUIT_RED_DARK,
+    );
+    canvas.fill_rect(
+        wall_x - 1,
+        hand_y - 1,
+        wall_x - 1,
+        hand_y + 1,
+        SUIT_RED_DARK,
+    );
+}
+
+fn draw_climb_leg(canvas: &mut Canvas, hip: (i32, i32), foot_y: i32, wall_x: i32) {
+    let knee = (
+        hip.0 + 7,
+        if foot_y < hip.1 {
+            hip.1 + 3
+        } else {
+            (hip.1 + foot_y) / 2
+        },
+    );
+    let ankle = (wall_x - 2, foot_y);
     canvas.capsule_shaded(hip, knee, 3, SUIT_BLUE, SUIT_BLUE_LIGHT, SUIT_BLUE_DARK);
-    canvas.capsule_shaded(knee, foot, 2, SUIT_BLUE, SUIT_BLUE_LIGHT, SUIT_BLUE_DARK);
-    canvas.fill_rect(foot.0 - 2, foot.1 - 4, foot.0 + 3, foot.1, BOOT_RED);
-    canvas.fill_rect(
-        foot.0 - 2,
-        foot.1 - 4,
-        foot.0 + 3,
-        foot.1 - 4,
-        BOOT_RED_LIGHT,
-    );
-    canvas.fill_rect(foot.0 - 2, foot.1, foot.0 + 3, foot.1, BOOT_RED_DARK);
-    canvas.fill_rect(foot.0 - 2, foot.1 - 1, foot.0 + 3, foot.1 - 1, WEB_LINE);
-    canvas.fill_rect(
-        foot.0 + 2,
-        foot.1 - 3,
-        foot.0 + 3,
-        foot.1 - 2,
-        BOOT_RED_DARK,
-    );
+    canvas.capsule_shaded(knee, ankle, 2, SUIT_BLUE, SUIT_BLUE_LIGHT, SUIT_BLUE_DARK);
+    // Vertical red boot planted on the wall.
+    let left = wall_x - 4;
+    let right = wall_x + 3;
+    let top = foot_y - 5;
+    let bottom = foot_y + 1;
+    canvas.fill_rect(left, top, right, top, BOOT_RED_LIGHT);
+    canvas.fill_rect(left, top + 1, right, bottom - 1, BOOT_RED);
+    canvas.fill_rect(left, bottom, right, bottom, BOOT_RED_DARK);
+    canvas.fill_rect(right - 1, top + 1, right, bottom - 1, BOOT_RED_DARK);
+    canvas.fill_rect(left, top + 3, right, top + 3, WEB_LINE);
+    canvas.fill_rect(left + 2, top + 1, left + 2, top + 2, WEB_LINE);
 }
 
 /// Hanging from a web line above his hand, body arcing side to side. The web
@@ -734,71 +745,114 @@ fn web_swing(index: usize) -> Sprite {
     finish_layered(canvas, None, Some((details, torso_cx)), |_| {})
 }
 
-/// Upside down, hanging from a web line attached to his feet, with a small
-/// sway. The web stub leaves the frame through the top edge; the full line up
-/// to the anchor point is drawn at runtime.
+/// Classic upside-down hang: the web line comes down from the top edge to his
+/// two feet together at the top (soles up), his bent knees spread into a wide
+/// diamond around the line, and the line continues through that diamond to
+/// both hands gripping it together in front of his chest/belly. His torso and
+/// big round upside-down head hang below, with the lenses near the bottom. The
+/// web stub leaves through the top edge and the full line up to the anchor is
+/// drawn at runtime; the segment from the feet to the hands is drawn here.
 fn hang_upside_down(index: usize) -> Sprite {
     let mut canvas = character_canvas();
     let mut details = character_canvas();
-    let (feet_dx, hip_dx, head_dx) = match index % 4 {
-        0 => (-2, -1, 2),
-        1 => (-1, 0, 1),
-        2 => (1, 0, -1),
-        _ => (2, 1, -2),
+    let sway = match index % 4 {
+        0 => -2,
+        1 => -1,
+        2 => 1,
+        _ => 2,
     };
-    let feet_x = 32 + feet_dx;
-    let hip_x = 32 + hip_dx;
-    let head_x = 32 + head_dx;
-    draw_silk_line(&mut canvas, (32, 0), (feet_x, 11));
-    // Two separate red boots held up on the web line.
-    for side in [-1, 1] {
-        let foot_x = feet_x + side * 5;
-        draw_upside_boot(&mut canvas, foot_x, 11);
+    let torso_x = 32 + sway / 2;
+    let head_x = 32 + sway;
+    let hand_y = 32;
+    let left_hand = (30, hand_y);
+    let right_hand = (34, hand_y);
+
+    // Web line from the top edge down to the feet.
+    draw_silk_line(&mut canvas, (32, 0), (32, 11));
+
+    // Both feet together at the top, knees spread outward and hips back near
+    // the torso, forming the blue diamond/frog shape around the line.
+    let left_foot = (30, 7);
+    let right_foot = (34, 7);
+    let left_shin = (24, 16);
+    let right_shin = (40, 16);
+    let left_knee = (14 + sway, 22);
+    let right_knee = (50 + sway, 22);
+    let left_hip = (torso_x - 5, 29);
+    let right_hip = (torso_x + 5, 29);
+    for (foot, shin, knee, hip) in [
+        (left_foot, left_shin, left_knee, left_hip),
+        (right_foot, right_shin, right_knee, right_hip),
+    ] {
         canvas.capsule_shaded(
-            (foot_x, 16),
-            (hip_x + side * 4, 28),
+            (foot.0, foot.1 + 5),
+            knee,
             2,
             SUIT_BLUE,
             SUIT_BLUE_LIGHT,
             SUIT_BLUE_DARK,
         );
+        canvas.capsule_shaded(knee, hip, 3, SUIT_BLUE, SUIT_BLUE_LIGHT, SUIT_BLUE_DARK);
+        draw_hang_boot(&mut canvas, foot.0, foot.1, shin);
     }
-    // Torso hanging down from the hips to the shoulders.
-    canvas.capsule_shaded(
-        (hip_x, 28),
-        (hip_x, 40),
-        7,
-        SUIT_BLUE,
-        SUIT_BLUE_LIGHT,
-        SUIT_BLUE_DARK,
-    );
-    canvas.capsule_shaded(
-        (hip_x, 29),
-        (hip_x, 41),
-        5,
-        SUIT_RED,
-        SUIT_RED_LIGHT,
-        SUIT_RED_DARK,
-    );
-    draw_spider_emblem(&mut details, hip_x, 34);
-    // Arms dangle down beside the upside-down mask.
-    draw_slim_arm(
-        &mut canvas,
-        (hip_x - 8, 41),
-        (head_x - 15, 47),
-        (head_x - 16, 54),
-    );
-    draw_slim_arm(
-        &mut canvas,
-        (hip_x + 8, 41),
-        (head_x + 15, 47),
-        (head_x + 16, 54),
-    );
-    draw_head(&mut canvas, head_x, 51, Lenses::Normal, true);
-    finish_layered(canvas, None, Some((details, hip_x)), |_| {})
+
+    // Torso hanging below the hips, same red chest with blue sides as Idle.
+    draw_torso(&mut canvas, torso_x, 28, 42);
+    canvas.fill_rect(torso_x - 3, 39, torso_x + 3, 43, SUIT_RED_DARK);
+
+    // Bent arms with red forearms reaching in to grip the line together.
+    let left_shoulder = (torso_x - 8, 39);
+    let right_shoulder = (torso_x + 8, 39);
+    let left_elbow = (torso_x - 13, 35);
+    let right_elbow = (torso_x + 13, 35);
+    for (shoulder, elbow, hand) in [
+        (left_shoulder, left_elbow, left_hand),
+        (right_shoulder, right_elbow, right_hand),
+    ] {
+        draw_hang_arm(&mut canvas, shoulder, elbow, hand);
+    }
+
+    // Big round head at the bottom, upside down with the lenses near the bottom.
+    draw_head(&mut canvas, head_x, 52, Lenses::Normal, true);
+
+    // The web line runs through the middle of the diamond to his hands; the
+    // hands cover the end as they grip it.
+    draw_silk_line(&mut canvas, (32, 11), (32, hand_y - 1));
+    for hand in [left_hand, right_hand] {
+        canvas.fill_circle(hand.0, hand.1, 3, OUTLINE);
+    }
+    for hand in [left_hand, right_hand] {
+        canvas.fill_circle(hand.0, hand.1, 2, SUIT_RED);
+    }
+    for hand in [left_hand, right_hand] {
+        canvas.set(hand.0 - 1, hand.1 - 1, SUIT_RED_LIGHT);
+        canvas.set(hand.0 + 1, hand.1 + 1, SUIT_RED_DARK);
+    }
+
+    draw_spider_emblem(&mut details, torso_x, 38);
+    finish_layered(canvas, None, Some((details, torso_x)), |_| {})
 }
 
-fn draw_upside_boot(canvas: &mut Canvas, cx: i32, top_y: i32) {
+/// Red bent arm with a dark halo so the forearm and hand read clearly in front
+/// of the red chest.
+fn draw_hang_arm(canvas: &mut Canvas, shoulder: (i32, i32), elbow: (i32, i32), hand: (i32, i32)) {
+    canvas.capsule(shoulder, elbow, 3, OUTLINE);
+    canvas.capsule(elbow, hand, 3, OUTLINE);
+    canvas.capsule_shaded(shoulder, elbow, 2, SUIT_RED, SUIT_RED_LIGHT, SUIT_RED_DARK);
+    canvas.capsule_shaded(elbow, hand, 2, SUIT_RED, SUIT_RED_LIGHT, SUIT_RED_DARK);
+}
+
+/// Upside-down red boot with its sole up and its red shaft covering the top of
+/// the shin.
+fn draw_hang_boot(canvas: &mut Canvas, cx: i32, top_y: i32, shaft_end: (i32, i32)) {
+    canvas.capsule_shaded(
+        (cx, top_y + 5),
+        shaft_end,
+        2,
+        BOOT_RED,
+        BOOT_RED_LIGHT,
+        BOOT_RED_DARK,
+    );
     canvas.fill_rect(cx - 2, top_y, cx + 2, top_y + 5, BOOT_RED);
     canvas.fill_rect(cx - 2, top_y, cx + 2, top_y, BOOT_RED_LIGHT);
     canvas.fill_rect(cx - 2, top_y + 5, cx + 2, top_y + 5, BOOT_RED_DARK);
@@ -1268,6 +1322,151 @@ mod tests {
                 lenses_down >= 16,
                 "HangUpsideDown frame {index} must hang his mask upside down, got {lenses_down} lens pixels low"
             );
+            let boot_top = (0..24)
+                .find(|&y| {
+                    (0..frame.width()).any(|x| {
+                        matches!(frame.pixel(x, y), BOOT_RED | BOOT_RED_LIGHT | BOOT_RED_DARK)
+                    })
+                })
+                .expect("boots at the top");
+            assert!(
+                boot_top <= 10,
+                "HangUpsideDown frame {index} feet must be together at the top, boots start at y={boot_top}"
+            );
+            let boots_left = (0..24)
+                .flat_map(|y| (0..32).map(move |x| (x, y)))
+                .filter(|&(x, y)| {
+                    matches!(frame.pixel(x, y), BOOT_RED | BOOT_RED_LIGHT | BOOT_RED_DARK)
+                })
+                .count();
+            let boots_right = (0..24)
+                .flat_map(|y| (33..frame.width()).map(move |x| (x, y)))
+                .filter(|&(x, y)| {
+                    matches!(frame.pixel(x, y), BOOT_RED | BOOT_RED_LIGHT | BOOT_RED_DARK)
+                })
+                .count();
+            assert!(
+                boots_left >= 8 && boots_right >= 8,
+                "HangUpsideDown frame {index} needs both feet at the top, got {boots_left} left and {boots_right} right boot pixels"
+            );
+            for y in [14, 18, 22, 26, 28] {
+                assert!(
+                    matches!(frame.pixel(32, y), SILK | SILK_SHADE),
+                    "HangUpsideDown frame {index} web line must run from feet to hands at y={y}, got {:?}",
+                    frame.pixel(32, y)
+                );
+            }
+            assert_eq!(
+                frame.pixel(29, 31),
+                SUIT_RED_LIGHT,
+                "HangUpsideDown frame {index} left hand must grip the line"
+            );
+            assert_eq!(
+                frame.pixel(33, 31),
+                SUIT_RED_LIGHT,
+                "HangUpsideDown frame {index} right hand must grip the line"
+            );
+            assert!(
+                matches!(
+                    frame.pixel(32, 32),
+                    SUIT_RED | SUIT_RED_LIGHT | SUIT_RED_DARK
+                ),
+                "HangUpsideDown frame {index} both hands must meet on the web line"
+            );
         }
+    }
+
+    #[test]
+    fn mask_reads_clearly_red_with_sparse_web_lines() {
+        for state in [BehaviorState::Idle, BehaviorState::Walk] {
+            for (index, frame) in frames(state).iter().enumerate() {
+                let mut red = 0usize;
+                let mut web = 0usize;
+                for y in 14..=36 {
+                    for x in 20..=44 {
+                        match frame.pixel(x, y) {
+                            SUIT_RED | SUIT_RED_LIGHT | SUIT_RED_DARK => red += 1,
+                            WEB_LINE => web += 1,
+                            _ => {}
+                        }
+                    }
+                }
+                assert!(
+                    web >= 12,
+                    "{state:?} frame {index} must keep some black web lines on the mask, got {web}"
+                );
+                assert!(
+                    red >= web * 2,
+                    "{state:?} frame {index} mask must read clearly red, got {red} red vs {web} web-line pixels"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn climb_wall_is_a_vertical_wall_climb_with_alternating_limbs() {
+        let climb = frames(BehaviorState::ClimbWall);
+        assert_eq!(climb.len(), 4, "ClimbWall needs a 4-frame cycle");
+        let mut wall_rows = Vec::new();
+        for (index, frame) in climb.iter().enumerate() {
+            let mut min_x = u32::MAX;
+            let mut max_x = 0u32;
+            let mut min_y = u32::MAX;
+            let mut max_y = 0u32;
+            for y in 0..frame.height() {
+                for x in 0..frame.width() {
+                    if frame.pixel(x, y).a == 255 {
+                        min_x = min_x.min(x);
+                        max_x = max_x.max(x);
+                        min_y = min_y.min(y);
+                        max_y = max_y.max(y);
+                    }
+                }
+            }
+            let width = max_x - min_x + 1;
+            let height = max_y - min_y + 1;
+            assert!(
+                height >= width + 10,
+                "ClimbWall frame {index} body must be vertical along the wall: bbox {width}x{height}"
+            );
+            let lens_top = (0..frame.height() / 2)
+                .flat_map(|y| (0..frame.width()).map(move |x| (x, y)))
+                .filter(|&(x, y)| frame.pixel(x, y) == LENS)
+                .count();
+            let lens_bottom = (frame.height() / 2..frame.height())
+                .flat_map(|y| (0..frame.width()).map(move |x| (x, y)))
+                .filter(|&(x, y)| frame.pixel(x, y) == LENS)
+                .count();
+            assert!(
+                lens_top >= 4,
+                "ClimbWall frame {index} must keep his head up with a visible lens, got {lens_top}"
+            );
+            assert_eq!(
+                lens_bottom, 0,
+                "ClimbWall frame {index} must not point the lens down"
+            );
+            let mut rows: Vec<u32> = (0..frame.height())
+                .filter(|&y| (56..frame.width()).any(|x| frame.pixel(x, y).a == 255))
+                .collect();
+            rows.sort_unstable();
+            rows.dedup();
+            assert!(
+                rows.iter().any(|&y| y <= 26),
+                "ClimbWall frame {index} needs a hand high on the wall: {rows:?}"
+            );
+            assert!(
+                rows.iter().any(|&y| y >= 40),
+                "ClimbWall frame {index} needs a foot low on the wall: {rows:?}"
+            );
+            wall_rows.push(rows);
+        }
+        assert_ne!(wall_rows[0], wall_rows[1], "limbs alternate every frame");
+        assert_ne!(
+            wall_rows[0], wall_rows[2],
+            "opposite frames swap the climbing limbs"
+        );
+        assert_ne!(wall_rows[1], wall_rows[2], "limbs keep alternating");
+        assert_ne!(wall_rows[2], wall_rows[3], "limbs keep alternating");
+        assert_ne!(wall_rows[3], wall_rows[0], "the cycle closes");
     }
 }

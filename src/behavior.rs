@@ -304,9 +304,9 @@ impl BehaviorState {
     ];
 
     /// Spiderman walks and rests like the other characters and never sits or
-    /// sleeps. ClimbWall, WebSwing and HangUpsideDown are drawn and classified
-    /// here; the movement loop that drives them is wired in a later step, so
-    /// for now only Pose and WebShoot are in his gesture pool.
+    /// sleeps. His gesture pool includes the in-place Pose/WebShoot and the
+    /// movement moves ClimbWall, WebSwing and HangUpsideDown, which the pet
+    /// drives as scripted sequences.
     pub const SPIDERMAN_STATES: [BehaviorState; 9] = [
         BehaviorState::Idle,
         BehaviorState::Walk,
@@ -573,6 +573,15 @@ impl Behavior {
         self.ticks_left = pick_duration(self.species, next, &mut self.rng);
     }
 
+    /// Forces a scripted state change (Spiderman's approach, movement phases
+    /// and return to walking) without marking it as a timer gesture. The
+    /// gesture timer keeps the interval already picked when the move began.
+    pub fn force_scripted_state(&mut self, next: BehaviorState) {
+        self.state = next;
+        self.in_gesture = false;
+        self.ticks_left = pick_duration(self.species, next, &mut self.rng);
+    }
+
     /// Draws a deterministic random number from the behavior's own generator,
     /// used by pet-level rules (Law's Shambles relocation).
     pub fn random_u64(&mut self) -> u64 {
@@ -682,7 +691,7 @@ fn gesture_states(species: Species) -> &'static [BehaviorState] {
         Species::Leclerc => &[Celebrate],
         Species::Duck => &[HeadTilt, Nod, Preen, Quack, DuckThink],
         Species::Ace => &[Hiken, MeraMera, HatBow],
-        Species::Spiderman => &[Pose, WebShoot],
+        Species::Spiderman => &[Pose, WebShoot, ClimbWall, WebSwing, HangUpsideDown],
     }
 }
 
@@ -1145,18 +1154,6 @@ mod tests {
                     // species-agnostic behavior loop.
                     continue;
                 }
-                if species == Species::Spiderman
-                    && matches!(
-                        state,
-                        BehaviorState::ClimbWall
-                            | BehaviorState::WebSwing
-                            | BehaviorState::HangUpsideDown
-                    )
-                {
-                    // Spiderman's wall/swing/hang movement is driven by the
-                    // pet's movement loop until a later step wires it in.
-                    continue;
-                }
                 assert!(
                     counts[state.index()] > 0,
                     "{species:?} never reached {state:?}: {counts:?}"
@@ -1292,7 +1289,7 @@ mod tests {
             Species::Leclerc => &[Celebrate],
             Species::Duck => &[HeadTilt, Nod, Preen, Quack, DuckThink],
             Species::Ace => &[Hiken, MeraMera, HatBow],
-            Species::Spiderman => &[Pose, WebShoot],
+            Species::Spiderman => &[Pose, WebShoot, ClimbWall, WebSwing, HangUpsideDown],
         }
     }
 
@@ -1760,35 +1757,18 @@ mod tests {
     }
 
     #[test]
-    fn spiderman_gesture_set_is_exactly_pose_and_webshoot_for_now() {
+    fn spiderman_gesture_set_is_exactly_pose_webshoot_and_the_three_moves() {
         use BehaviorState::*;
+        let expected = [Pose, WebShoot, ClimbWall, WebSwing, HangUpsideDown];
         assert_eq!(
             gesture_states(Species::Spiderman),
-            &[Pose, WebShoot],
-            "Spiderman's gesture pool must be exactly Pose and WebShoot for now"
+            &expected,
+            "Spiderman's gesture pool must be exactly Pose, WebShoot, ClimbWall, WebSwing and HangUpsideDown"
         );
-        assert_eq!(
-            expected_gesture_states(Species::Spiderman),
-            &[Pose, WebShoot]
-        );
-        assert_eq!(
-            expected_gesture_starts(Species::Spiderman),
-            &[Pose, WebShoot]
-        );
+        assert_eq!(expected_gesture_states(Species::Spiderman), &expected);
+        assert_eq!(expected_gesture_starts(Species::Spiderman), &expected);
         for unexpected in [
-            Idle,
-            Walk,
-            Sit,
-            Sleep,
-            Dragged,
-            Falling,
-            ClimbWall,
-            WebSwing,
-            HangUpsideDown,
-            Hiken,
-            GomuPistol,
-            Room,
-            Squash,
+            Idle, Walk, Sit, Sleep, Dragged, Falling, Hiken, GomuPistol, Room, Squash,
         ] {
             assert!(
                 !gesture_states(Species::Spiderman).contains(&unexpected),
@@ -1810,17 +1790,13 @@ mod tests {
                     !matches!(state, Sit | Sleep),
                     "Spiderman must never sit or sleep like an animal"
                 );
-                assert!(
-                    !matches!(state, ClimbWall | WebSwing | HangUpsideDown),
-                    "the movement states are not driven by the behavior loop yet: {state:?}"
-                );
                 if gesture_states(Species::Spiderman).contains(&state) && !observed.contains(&state)
                 {
                     observed.push(state);
                 }
             }
         }
-        for gesture in [Pose, WebShoot] {
+        for gesture in expected {
             assert!(
                 observed.contains(&gesture),
                 "Spiderman never performed {gesture:?}; observed {observed:?}"
@@ -1832,13 +1808,42 @@ mod tests {
                 "Spiderman performed unexpected gesture {gesture:?}"
             );
         }
-        for gesture in [Pose, WebShoot] {
+        for gesture in expected {
             let (min, max) = duration_range_for(Species::Spiderman, gesture);
             assert!(min >= 1, "{gesture:?} needs a positive duration");
             assert!(
                 max <= 4 * tps,
                 "{gesture:?} must stay within 4 seconds, got {max}"
             );
+        }
+    }
+
+    #[test]
+    fn spiderman_movement_states_belong_only_to_spiderman() {
+        use BehaviorState::*;
+        for species in all_species() {
+            if species == Species::Spiderman {
+                continue;
+            }
+            for state in [ClimbWall, WebSwing, HangUpsideDown] {
+                assert!(
+                    !species.states().contains(&state),
+                    "{species:?} must not own Spiderman's {state:?}"
+                );
+                assert!(
+                    !gesture_states(species).contains(&state),
+                    "{species:?} must not gesture {state:?}"
+                );
+            }
+            let mut behavior = Behavior::new(species, 7919);
+            for _ in 0..600 * TICKS_PER_SECOND {
+                behavior.tick();
+                assert!(
+                    !matches!(behavior.state(), ClimbWall | WebSwing | HangUpsideDown),
+                    "{species:?} entered Spiderman's {:?}",
+                    behavior.state()
+                );
+            }
         }
     }
 }

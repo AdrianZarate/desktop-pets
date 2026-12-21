@@ -139,6 +139,11 @@ struct PetInstance {
     window: PetWindow,
     images: PetImages,
     rendered: LayeredFrame,
+    /// Scratch bitmap for Spiderman's runtime web frames (pet + full web line).
+    web_image: Image,
+    /// Bumped on every web composite so LayeredFrame repaints even when the
+    /// enlarged box position, state and frame index stay the same.
+    web_revision: u32,
 }
 
 fn main() {
@@ -591,22 +596,59 @@ fn run(
             instance.pet.update_frame(frame_count);
             let facing_left = instance.pet.facing_left;
             let frame = instance.pet.frame;
-            let (raw_x, y) =
-                instance
-                    .images
-                    .origin(instance.pet.x, instance.pet.y, state, facing_left, frame);
-            let image = instance.images.image(state, facing_left, frame);
-            let x = monitors::clamp_frame_x(
-                &available,
-                instance.pet.x + pet_width / 2,
-                raw_x,
-                image.width as i32,
-            );
-            let key = LayeredFrame::new(x, y, state, facing_left, frame, image)
-                .with_revision(instance.images.revision);
-            if key.needs_update(&instance.rendered) {
-                instance.window.update(key, image)?;
-                instance.rendered = key;
+            if let Some(web) = instance.pet.web_frame() {
+                let sprite_image = instance.images.image(state, facing_left, frame);
+                let (grip_dx, grip_dy) =
+                    sprite::spiderman_web_grip_offset(state, facing_left, frame)
+                        .unwrap_or((pet_width / 2, 0));
+                let grip = (instance.pet.x + grip_dx, instance.pet.y + grip_dy);
+                let anchor = (web.anchor.0 - web.left, web.anchor.1 - web.top);
+                let grip_in_frame = (grip.0 - web.left, grip.1 - web.top);
+                let sprite_position = (instance.pet.x - web.left, instance.pet.y - web.top);
+                sprite::compose_web_frame(
+                    &mut instance.web_image,
+                    web.width,
+                    web.height,
+                    sprite_image,
+                    sprite_position,
+                    anchor,
+                    grip_in_frame,
+                );
+                instance.web_revision = instance.web_revision.wrapping_add(1);
+                let key = LayeredFrame::new(
+                    web.left,
+                    web.top,
+                    state,
+                    facing_left,
+                    frame,
+                    &instance.web_image,
+                )
+                .with_revision(instance.images.revision ^ instance.web_revision);
+                if key.needs_update(&instance.rendered) {
+                    instance.window.update(key, &instance.web_image)?;
+                    instance.rendered = key;
+                }
+            } else {
+                let (raw_x, y) = instance.images.origin(
+                    instance.pet.x,
+                    instance.pet.y,
+                    state,
+                    facing_left,
+                    frame,
+                );
+                let image = instance.images.image(state, facing_left, frame);
+                let x = monitors::clamp_frame_x(
+                    &available,
+                    instance.pet.x + pet_width / 2,
+                    raw_x,
+                    image.width as i32,
+                );
+                let key = LayeredFrame::new(x, y, state, facing_left, frame, image)
+                    .with_revision(instance.images.revision);
+                if key.needs_update(&instance.rendered) {
+                    instance.window.update(key, image)?;
+                    instance.rendered = key;
+                }
             }
             if just_landed
                 && should_reassert_topmost(
@@ -775,6 +817,12 @@ fn spawn_pet(
         window: pet_window,
         images,
         rendered,
+        web_image: Image {
+            width: 0,
+            height: 0,
+            bgra: Vec::new(),
+        },
+        web_revision: 0,
     })
 }
 

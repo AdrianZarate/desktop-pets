@@ -240,10 +240,12 @@ escalados ×2.
 **Spiderman** (`--pet spiderman`, alias `spidey`)
 
 El héroe arácnido con su traje clásico rojo y azul: máscara roja con líneas de
-telara negras y grandes lentes blancos con borde negro, torso rojo con telaraña
-negra y el emblema de la araña en el pecho, costados y piernas azules y botas
-rojas. Se dibuja en 64×64 píxeles lógicos escalados ×2, y el emblema del pecho
-queda siempre del mismo lado cuando mira hacia la izquierda.
+telara negras finas y espaciadas (se lee claramente roja, con las líneas
+radiantes desde entre los lentes y un par de arcos concéntricos), grandes
+lentes blancos con borde negro, torso rojo con telaraña negra y el emblema de la
+araña en el pecho, costados y piernas azules y botas rojas. Se dibuja en 64×64
+píxeles lógicos escalados ×2, y el emblema del pecho queda siempre del mismo
+lado cuando mira hacia la izquierda.
 
 - Reposo y caminata como el resto de los personajes.
 - Pose de Spiderman: se agacha en la pose clásica de cuclillas con una mano
@@ -251,9 +253,26 @@ queda siempre del mismo lado cuando mira hacia la izquierda.
 - Tirar telaraña: extiende el brazo y dispara un hilo de telaraña hacia
   adelante con fotogramas anchos, mantiene la telaraña extendida un instante y
   la recoge; el cuerpo visible queda siempre dentro de la pantalla.
-- Próximamente: sus movimientos especiales de trepar por el borde de la
-  pantalla, columpiarse con la telaraña y colgarse de cabeza; los fotogramas de
-  esas animaciones ya están dibujados.
+- Trepar por el borde de la pantalla: camina hasta el borde izquierdo o derecho
+  más cercano de su monitor (si ya está en el borde arranca ahí mismo), sube por
+  la pared con el cuerpo vertical, la cabeza arriba y la panza contra la pared,
+  con manos y pies alternando; al llegar cerca de arriba se queda un momento y
+  baja por el mismo borde hasta el piso para seguir caminando. El sprite se
+  voltea según la pared quede a la izquierda o a la derecha, y el ciclo de
+  trepado se invierte al bajar.
+- Columpiarse con la telaraña: dispara la telaraña hacia un punto anclado cerca
+  de arriba del área de trabajo y se columpia describiendo un arco suave hasta
+  otro punto del piso del mismo monitor, donde aterriza y retoma la caminata.
+- Colgarse de cabeza: dispara la telaraña hacia arriba, sube, queda colgado de
+  cabeza meciéndose un rato y baja suavemente hasta el piso para seguir
+  caminando. La línea completa de la telaraña, desde su mano o pies hasta el
+  ancla, se dibuja en tiempo real dentro de la ventana de la mascota.
+- Todos sus gestos (Pose, Tirar telaraña, Trepar, Columpiarse y Colgarse de
+  cabeza) se eligen con el mismo temporizador de 25-40 s del resto de los
+  personajes. Si lo agarrás con el mouse en medio de un movimiento, se cancela
+  y al soltarlo cae al piso como las demás mascotas; si cambian los monitores a
+  mitad de un movimiento, también se cancela y cae al piso nuevo. Todas las
+  posiciones quedan siempre dentro del área de trabajo del monitor.
 
 **Pato** (`--pet pato`, alias `duck`)
 

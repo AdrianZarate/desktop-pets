@@ -119,6 +119,16 @@ pub fn spawn_position(work: Rect, pet_w: i32, pet_h: i32, t: f64) -> (i32, i32) 
     (x, y)
 }
 
+/// Work area of the monitor whose horizontal span contains `center_x`, the
+/// same monitor `floor_at_x` selects. Returns `None` in a gap or past the
+/// desktop.
+pub fn work_area_at_x(monitors: &[MonitorInfo], center_x: i32) -> Option<Rect> {
+    monitors
+        .iter()
+        .find(|m| center_x >= m.monitor.left && center_x < m.monitor.right)
+        .map(|m| m.work)
+}
+
 /// Bottom edge of the work area of the monitor whose horizontal span contains
 /// `center_x`. Returns `None` when the point falls in a gap or past the desktop.
 pub fn floor_at_x(monitors: &[MonitorInfo], center_x: i32) -> Option<i32> {
