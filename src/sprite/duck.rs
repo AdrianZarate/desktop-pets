@@ -1,4 +1,4 @@
-//! Classic yellow rubber duck (Pato) pixel art, drawn facing the viewer.
+//! Classic yellow rubber duck (Pato) pixel art, drawn in side profile.
 //!
 //! Contract for the art writer:
 //! - States and frame counts: Idle 4 (gentle bob + blink), Dragged 3,
@@ -6,16 +6,16 @@
 //!   Preen 4, Quack 4 (with "¡Cuac!"), DuckThink 4 (one short Spanish
 //!   thinking phrase per frame). `frames` returns `Vec::new()` for states the
 //!   duck does not own: it never Walks, Sits, Sleeps or Falls.
-//! - Front view: both eyes visible, beak centred pointing at the viewer and a
-//!   symmetric body, drawn as centred shapes and mirror pairs so a flipped
-//!   frame shows the same duck. The only intentional one-sided detail is the
-//!   small white plastic gleam on the upper-left of the head (a 4 px arc, like
-//!   light hitting the plastic from one side): the body silhouette, eyes and
-//!   bill stay exactly symmetric and the flip test only allows that gleam to
-//!   move. The body is kept small (~29 logical px tall, about 58 screen px at
-//!   scale 2) inside the padded 64x64 box so it reads about the size of the
-//!   animals while bubbles, hit-testing, saved positions and edge clamping
-//!   keep their box.
+//! - Side view: classic rubber-duck profile looking right, with the orange
+//!   bill in profile on the facing side, a raised tail on the back-left, one
+//!   dark eye with a white glint, cheek blush and a white plastic highlight.
+//!   Proportions follow the big c1083b4 duck as a miniature: a chubby round
+//!   body about as tall as wide, a big round head in front, a short rounded
+//!   bill and a small raised tail. The body is hand-placed small (~29 logical
+//!   px tall, about 58 screen px at scale 2) inside the padded 64x64 box so it
+//!   reads about the size of the animals while bubbles, hit-testing, saved
+//!   positions and edge clamping keep their box. Frames are asymmetric and
+//!   flip cleanly as a side view.
 //! - Canvas: base 64x64 logical px at scale 2, bottom anchored (`feet_y` is
 //!   the last row). Bubble frames add headroom (64x80) and DuckThink is 80x80
 //!   wide so even the longest phrase bubble fits with a margin.
@@ -86,9 +86,9 @@ enum Eye {
 
 #[derive(Clone, Copy)]
 struct DuckPose {
-    /// Right-hand centre of the duck's vertical axis (`cx - 1` is the left
-    /// one): the front-facing body is symmetric about the half pixel between
-    /// them. All states keep the same `cx` so the duck stays anchored in place.
+    /// Horizontal centre of the body (the head sits to its right and the
+    /// raised tail to its left). All states keep the same anchor so the duck
+    /// stays in place.
     cx: i32,
     feet_y: i32,
     /// Gentle bob: raises the whole body/head while the base stays on the
@@ -102,7 +102,7 @@ struct DuckPose {
     beak_open: i32,
     wing_lift: i32,
     wing_dx: i32,
-    /// Preen step (1..4) lifts the wing on the screen-left side to the cheek.
+    /// Preen step lifts the visible wing toward the cheek.
     preen: i32,
     /// Preen feather fleck animation step, negative for none.
     feather_phase: i32,
@@ -127,221 +127,193 @@ impl DuckPose {
     }
 }
 
-/// Mirror of `x` across the duck's vertical axis (for `cx = 32`, x + mirror =
-/// 63), so paired front-view features stay exactly symmetric.
-fn mirror_x(cx: i32, x: i32) -> i32 {
-    2 * cx - 1 - x
-}
-
-/// Half width (in pixels) of a `front_ellipse` row at vertical offset `dy`.
-fn front_half_width(rx: i32, ry: i32, dy: i32) -> i32 {
-    if rx <= 0 || ry <= 0 || dy.abs() >= ry {
-        return 0;
+/// Soft rounded ellipse with wide rounded caps so the head, body and tail
+/// curve smoothly instead of pinching to a 1 px stem at the top and bottom.
+fn soft_ellipse(canvas: &mut Canvas, cx: i32, cy: i32, rx: i32, ry: i32, color: Rgba) {
+    if rx <= 0 || ry <= 0 {
+        return;
     }
-    let limit = rx as f64 * (1.0 - (dy as f64 * dy as f64) / (ry as f64 * ry as f64)).sqrt();
-    ((limit - 0.5).floor() as i32) + 1
-}
-
-/// Centred front-view ellipse on the duck's half-pixel axis: total width is
-/// `2 * rx` pixels and the row profile is rounded with wide caps, so the
-/// outline follows a smooth curve instead of pinching to a 2 px stem at the
-/// top and bottom. Every row is mirror-symmetric about the axis.
-fn front_ellipse(canvas: &mut Canvas, cx_hi: i32, cy: i32, rx: i32, ry: i32, color: Rgba) {
     for dy in -(ry - 1)..=(ry - 1) {
-        let count = front_half_width(rx, ry, dy);
+        let limit = rx as f64 * (1.0 - (dy as f64 * dy as f64) / (ry as f64 * ry as f64)).sqrt();
+        let count = ((limit - 0.5).floor() as i32) + 1;
         if count <= 0 {
             continue;
         }
-        canvas.fill_rect(cx_hi - count, cy + dy, cx_hi - 1 + count, cy + dy, color);
+        let half = count - 1;
+        canvas.fill_rect(cx - half, cy + dy, cx + half, cy + dy, color);
     }
 }
 
-/// Draws the same circle at `x` and its mirror across the duck axis.
-fn mirrored_circle(canvas: &mut Canvas, cx: i32, x: i32, cy: i32, r: i32, color: Rgba) {
-    canvas.fill_circle(x, cy, r, color);
-    canvas.fill_circle(mirror_x(cx, x), cy, r, color);
-}
-
-fn draw_wing(canvas: &mut Canvas, cx: i32, cy: i32, rx: i32, ry: i32, outer: i32) {
-    canvas.fill_ellipse(cx, cy, rx, ry, DUCK_YELLOW_SHADE);
-    canvas.fill_ellipse(
-        cx,
+fn draw_wing(canvas: &mut Canvas, cx: i32, cy: i32, rx: i32, ry: i32) {
+    soft_ellipse(canvas, cx, cy, rx, ry, DUCK_YELLOW_SHADE);
+    soft_ellipse(
+        canvas,
+        cx - 1,
         cy - 1,
-        (rx - 1).max(1),
+        (rx - 2).max(2),
         (ry - 2).max(1),
         DUCK_YELLOW_LIGHT,
     );
-    canvas.set(cx + outer * (rx - 1), cy, DUCK_YELLOW_DARK);
-    canvas.set(cx + outer * (rx - 1), cy + 1, DUCK_YELLOW_DARK);
+    canvas.set(cx + rx - 2, cy, DUCK_YELLOW_DARK);
+    canvas.set(cx + rx - 3, cy + 1, DUCK_YELLOW_DARK);
 }
 
-/// Front-view eye: a compact rounded dark oval (3 px wide) with a 1 px white
-/// glint at the top, or a short curved lid line for blinks. Never a plus or
-/// sparkle shape. `eye` is the eye column centre, `head_cy` the face centre
-/// row.
-fn draw_eye(canvas: &mut Canvas, eye: i32, head_cy: i32, eye_kind: Eye) {
-    match eye_kind {
+/// Side-view eye on the facing side: a compact dark oval with a white glint
+/// at the top, a taller startled version, or a short closed lid line.
+fn draw_eye(canvas: &mut Canvas, eye_x: i32, eye_y: i32, eye: Eye) {
+    match eye {
         Eye::Open => {
-            let top = head_cy - 3;
-            canvas.set(eye, top, EYE);
-            canvas.fill_rect(eye - 1, top + 1, eye + 1, top + 2, EYE);
-            canvas.set(eye, top + 3, EYE);
-            canvas.set(eye, top + 1, HIGHLIGHT);
+            canvas.fill_rect(eye_x - 1, eye_y - 1, eye_x, eye_y + 1, EYE);
+            canvas.set(eye_x - 1, eye_y - 1, HIGHLIGHT);
         }
         Eye::Wide => {
-            let top = head_cy - 4;
-            canvas.set(eye, top, EYE);
-            canvas.fill_rect(eye - 1, top + 1, eye + 1, top + 3, EYE);
-            canvas.set(eye, top + 4, EYE);
-            canvas.set(eye, top + 2, HIGHLIGHT);
+            canvas.fill_rect(eye_x - 1, eye_y - 2, eye_x, eye_y + 1, EYE);
+            canvas.set(eye_x - 1, eye_y - 2, HIGHLIGHT);
+            canvas.set(eye_x - 1, eye_y - 1, HIGHLIGHT);
         }
         Eye::Closed => {
-            let top = head_cy - 3;
-            canvas.set(eye - 1, top + 1, EYE);
-            canvas.set(eye, top + 2, EYE);
-            canvas.set(eye + 1, top + 1, EYE);
+            canvas.fill_rect(eye_x - 1, eye_y, eye_x + 1, eye_y, EYE);
         }
     }
 }
 
-/// Wide rounded front bill centred on the face: lighter upper mandible, a
-/// slightly darker lower edge and, when `open` > 0, a dark mouth gap between
-/// the upper mandible and the dropped lower mandible. `head_cy + 2` is the
-/// first bill row.
-fn draw_bill(canvas: &mut Canvas, head_hi: i32, head_cy: i32, open: i32) {
-    // Upper mandible: rows head_cy+2..head_cy+4, lighter on top.
-    front_ellipse(canvas, head_hi, head_cy + 3, 6, 2, BEAK_ORANGE_LIGHT);
-    front_ellipse(canvas, head_hi, head_cy + 4, 5, 1, BEAK_ORANGE);
-    if open <= 0 {
-        // Closed bill: the rounded lower mandible tucks under the upper one.
-        front_ellipse(canvas, head_hi, head_cy + 5, 6, 2, BEAK_ORANGE);
-        front_ellipse(canvas, head_hi, head_cy + 6, 5, 1, BEAK_ORANGE_DARK);
-        return;
+/// Orange duck bill in profile pointing right: rounded upper mandible with a
+/// glossy top edge over a darker lower mandible; the lower one drops and a
+/// dark mouth opens between them for quacks.
+fn draw_beak(canvas: &mut Canvas, bx: i32, by: i32, open: i32) {
+    if open > 0 {
+        soft_ellipse(
+            canvas,
+            bx - 3,
+            by + open / 2,
+            3,
+            1 + (open + 1) / 2,
+            BEAK_MOUTH,
+        );
     }
-    // Open bill: dark mouth between the mandibles, lower one dropped by `open`.
-    let mouth_cy = head_cy + 5 + open / 2;
-    let mouth_ry = open / 2 + 1;
-    front_ellipse(canvas, head_hi, mouth_cy, 5, mouth_ry, BEAK_MOUTH);
-    let lower_cy = head_cy + 6 + open;
-    front_ellipse(canvas, head_hi, lower_cy, 5, 2, BEAK_ORANGE);
-    front_ellipse(canvas, head_hi, lower_cy + 1, 4, 1, BEAK_ORANGE_DARK);
+    soft_ellipse(canvas, bx - 1, by + 2 + open, 3, 2, BEAK_ORANGE_DARK);
+    soft_ellipse(canvas, bx, by, 4, 2, BEAK_ORANGE);
+    canvas.fill_rect(bx - 1, by - 1, bx + 1, by - 1, BEAK_ORANGE_LIGHT);
 }
 
 fn draw_duck(canvas: &mut Canvas, pose: &DuckPose) {
-    let axis = pose.cx;
+    let cx = pose.cx;
     let feet = pose.feet_y;
+    let base_y = feet - 1;
     let lift = pose.lift;
     let squash = pose.squash;
-    let head_dx = pose.head_dx;
-    let head_dy = pose.head_dy;
-
-    // Front-facing rubber duck: a round head ball sitting on a pear-shaped
-    // body with a rounded sitting base, two round eyes and a wide bill
-    // pointing at the viewer. Everything is centred on the duck's half-pixel
-    // axis (mirror-symmetric silhouettes); the only one-sided detail is the
-    // white plastic gleam on the upper-left of the head.
-    let base_rx = 13 + squash;
-    let base_ry = (7 - squash / 2).max(4);
-    let base_cy = feet - base_ry;
 
     let body_rx = (11 + squash).max(7);
-    let body_ry = (9 - squash / 2).max(5);
-    let body_cy = base_cy - 6 - lift;
+    let body_ry = (10 - squash + lift).max(5);
+    let body_cy = base_y - body_ry + 1;
+    let body_top = body_cy - (body_ry - 1);
 
-    // Sitting base resting on the floor row (its outline fills the last row).
-    front_ellipse(canvas, axis, base_cy, base_rx, base_ry, DUCK_YELLOW);
-    let base_shade_dy = 3;
-    let base_shade_rx = (base_rx - 3).min(front_half_width(base_rx, base_ry, base_shade_dy));
-    front_ellipse(
-        canvas,
-        axis,
-        base_cy + base_shade_dy,
-        base_shade_rx,
-        3,
-        DUCK_YELLOW_SHADE,
-    );
-
-    // Pear-shaped body with a soft light chest patch and a darker belly.
-    front_ellipse(canvas, axis, body_cy, body_rx, body_ry, DUCK_YELLOW);
-    let chest_rx = (body_rx - 6)
-        .max(2)
-        .min(front_half_width(body_rx, body_ry, 1));
-    front_ellipse(canvas, axis, body_cy + 1, chest_rx, 2, DUCK_YELLOW_LIGHT);
-    let belly_ry = (body_ry / 3).max(2);
-    let belly_dy = belly_ry + 2;
-    let belly_rx = (body_rx - 4)
-        .max(3)
-        .min(front_half_width(body_rx, body_ry, belly_dy));
-    front_ellipse(
-        canvas,
-        axis,
-        body_cy + belly_dy,
-        belly_rx,
-        belly_ry,
-        DUCK_YELLOW_SHADE,
-    );
-
-    // Small rounded wings painted on both sides of the body; the screen-left
-    // one lifts to the cheek while preening.
-    let wing_rx = (3 + squash / 2).max(2);
-    let wing_ry = (4 - squash / 3).max(2);
-    let wing_cy = body_cy + squash / 2 + pose.wing_lift;
-    let wing_left_x = axis - 7 - pose.wing_dx;
-    let left_wing_cy = wing_cy - pose.preen * 2;
-    draw_wing(canvas, wing_left_x, left_wing_cy, wing_rx, wing_ry, -1);
-    draw_wing(
-        canvas,
-        mirror_x(axis, wing_left_x),
-        wing_cy,
-        wing_rx,
-        wing_ry,
-        1,
-    );
-
-    // Round head ball sitting on the body's shoulders, with a lighter top rim.
-    let head_rx = (9 + squash / 2).max(6);
-    let head_ry = (7 - squash / 3).max(5);
-    let head_hi = axis + head_dx;
-    let head_cy = body_cy - 8 + head_dy;
-    front_ellipse(canvas, head_hi, head_cy, head_rx, head_ry, DUCK_YELLOW);
-    let rim_rx = front_half_width(head_rx, head_ry, -(head_ry - 1)).min(head_rx - 2);
-    front_ellipse(
-        canvas,
-        head_hi,
-        head_cy - head_ry + 1,
-        rim_rx,
-        1,
+    // Small upturned tail on the back-left, merged into the rubber body.
+    let tail_tip_x = cx - 9;
+    let tail_tip_y = body_cy - 8;
+    soft_ellipse(canvas, tail_tip_x, tail_tip_y, 3, 3, DUCK_YELLOW);
+    canvas.fill_rect(
+        tail_tip_x - 1,
+        tail_tip_y - 2,
+        tail_tip_x,
+        tail_tip_y - 2,
         DUCK_YELLOW_LIGHT,
     );
+    let tail_low_x = cx - 5;
+    let tail_low_y = body_cy - 5;
+    soft_ellipse(canvas, tail_low_x, tail_low_y, 4, 3, DUCK_YELLOW);
+    canvas.set(tail_low_x - 1, tail_low_y + 2, DUCK_YELLOW_DARK);
 
-    // Cheek blush on both sides of the bill.
-    mirrored_circle(canvas, head_hi, head_hi - 7, head_cy + 1, 1, BLUSH);
+    // Rounded sitting base on the floor row plus a chubby, tall body roughly
+    // as tall as it is wide.
+    soft_ellipse(canvas, cx, base_y - 2, 8, 3, DUCK_YELLOW);
+    soft_ellipse(canvas, cx, body_cy, body_rx, body_ry, DUCK_YELLOW);
 
-    // Two round dark eyes with a white glint on top of each one.
-    let eye_left_x = head_hi - 4;
-    let eye_right_x = mirror_x(head_hi, eye_left_x);
-    draw_eye(canvas, eye_left_x, head_cy, pose.eye);
-    draw_eye(canvas, eye_right_x, head_cy, pose.eye);
+    // Soft plastic shading: darker belly and a broad light band up top.
+    soft_ellipse(
+        canvas,
+        cx + 1,
+        body_cy + body_ry / 2,
+        (body_rx * 3 / 5).max(3),
+        (body_ry / 2).max(3),
+        DUCK_YELLOW_SHADE,
+    );
+    soft_ellipse(
+        canvas,
+        cx - body_rx / 3,
+        body_cy - body_ry / 3,
+        (body_rx / 3).max(3),
+        (body_ry / 4).max(2),
+        DUCK_YELLOW_LIGHT,
+    );
+    // White plastic highlight on the back.
+    let shine_x = cx - body_rx / 2;
+    let shine_y = body_top + 3;
+    canvas.set(shine_x, shine_y, HIGHLIGHT);
+    canvas.set(shine_x + 1, shine_y, HIGHLIGHT);
 
-    // Wide rounded bill centred on the face, pointing at the viewer.
-    draw_bill(canvas, head_hi, head_cy, pose.beak_open);
+    // Wing patch on the visible side of the body.
+    let wing_x = cx - 3 + pose.wing_dx;
+    let wing_y = body_cy - 1 + pose.wing_lift - pose.preen * 2 + squash / 2;
+    let wing_rx = (5 + squash / 2).max(3);
+    let wing_ry = (3 - squash / 3 - lift / 2).max(2);
+    draw_wing(canvas, wing_x, wing_y, wing_rx, wing_ry);
 
-    // Small curved plastic gleam on the upper-left of the head (the only
-    // one-sided detail of the front view: light comes from the upper left).
-    for (dx, dy) in [(-6, -5), (-7, -4), (-7, -3), (-6, -2)] {
-        canvas.set(head_hi + dx, head_cy + dy, HIGHLIGHT);
-    }
+    // Neck/shoulder joins the head and body into one smooth S-shaped
+    // silhouette even when the head leans.
+    let head_rx = (7 + squash / 2).max(5);
+    let head_ry = (7 - squash / 2).clamp(5, 7);
+    let head_cx = cx + 6 + pose.head_dx;
+    let head_cy = body_top - 2 + pose.head_dy;
+    soft_ellipse(
+        canvas,
+        cx + 3 + pose.head_dx / 2,
+        body_top + 2 + pose.head_dy / 2,
+        5,
+        4,
+        DUCK_YELLOW,
+    );
 
-    // Tiny preening feather flecks floating up from the raised wing.
+    // Big round head with its own light band and white plastic shine.
+    soft_ellipse(canvas, head_cx, head_cy, head_rx, head_ry, DUCK_YELLOW);
+    soft_ellipse(
+        canvas,
+        head_cx - head_rx / 3,
+        head_cy - head_ry / 3,
+        (head_rx / 2).max(3),
+        (head_ry / 4).max(2),
+        DUCK_YELLOW_LIGHT,
+    );
+    canvas.fill_rect(
+        head_cx - 4,
+        head_cy - 5,
+        head_cx - 3,
+        head_cy - 4,
+        HIGHLIGHT,
+    );
+
+    // Eye on the facing side with a cheek blush just before the bill.
+    let eye_x = head_cx + 3;
+    let eye_y = head_cy - 2;
+    canvas.fill_rect(eye_x - 1, eye_y + 4, eye_x, eye_y + 4, BLUSH);
+    draw_eye(canvas, eye_x, eye_y, pose.eye);
+
+    // Short rounded orange bill in profile pointing right.
+    let beak_x = head_cx + head_rx;
+    let beak_y = head_cy + 2;
+    draw_beak(canvas, beak_x, beak_y, pose.beak_open);
+
+    // Tiny preening feather flecks moving near the wing.
     if pose.feather_phase >= 0 {
         let phase = pose.feather_phase;
-        let fx = (wing_left_x - 4 - phase).clamp(3, canvas.width as i32 - 4);
-        let fy = (left_wing_cy - 4 - phase).clamp(3, canvas.height as i32 - 4);
+        let fx = (wing_x - 7 - phase).clamp(3, canvas.width as i32 - 4);
+        let fy = (wing_y - 5 - phase).clamp(3, canvas.height as i32 - 4);
         canvas.fill_ellipse(fx, fy, 2, 1, DUCK_YELLOW_LIGHT);
         canvas.set(fx, fy, HIGHLIGHT);
-        let fx2 = (wing_left_x - 8 + phase / 2).clamp(3, canvas.width as i32 - 4);
-        let fy2 = (left_wing_cy - 1 - phase % 2).clamp(3, canvas.height as i32 - 4);
-        canvas.fill_ellipse(fx2, fy2, 1, 1, DUCK_YELLOW_LIGHT);
+        let fx2 = (wing_x + 3 - phase / 2).clamp(3, canvas.width as i32 - 4);
+        let fy2 = (wing_y - 7 - phase % 2).clamp(3, canvas.height as i32 - 4);
+        canvas.fill_ellipse(fx2, fy2, 1, 2, DUCK_YELLOW_LIGHT);
+        canvas.set(fx2, fy2, HIGHLIGHT);
     }
 }
 
@@ -360,7 +332,7 @@ fn idle(index: usize) -> Sprite {
     let lifts = [0, 1, 2, 1];
     let eyes = [Eye::Open, Eye::Open, Eye::Open, Eye::Closed];
     let mut canvas = character_canvas();
-    let mut pose = DuckPose::new(32, 63);
+    let mut pose = DuckPose::new(30, 63);
     pose.lift = lifts[index % 4];
     pose.eye = eyes[index % 4];
     draw_duck(&mut canvas, &pose);
@@ -369,23 +341,29 @@ fn idle(index: usize) -> Sprite {
 
 fn dragged(index: usize) -> Sprite {
     let mut canvas = character_canvas();
-    let mut pose = DuckPose::new(32, 63);
+    let mut pose = DuckPose::new(30, 63);
     pose.eye = Eye::Wide;
     match index % 3 {
         0 => {
-            pose.lift = 1;
-            pose.wing_lift = -6;
-            pose.head_dy = -1;
+            pose.cx = 28;
+            pose.wing_lift = -2;
+            pose.wing_dx = -1;
+            pose.head_dx = -1;
             pose.beak_open = 1;
         }
         1 => {
-            pose.wing_lift = -8;
+            pose.cx = 30;
+            pose.lift = 1;
+            pose.wing_lift = -3;
+            pose.head_dy = -1;
             pose.beak_open = 2;
         }
         _ => {
-            pose.lift = 1;
-            pose.wing_lift = -6;
-            pose.head_dy = 1;
+            pose.cx = 32;
+            pose.wing_lift = -2;
+            pose.wing_dx = 1;
+            pose.head_dx = 1;
+            pose.beak_open = 1;
         }
     }
     draw_duck(&mut canvas, &pose);
@@ -394,7 +372,7 @@ fn dragged(index: usize) -> Sprite {
 
 fn squash(index: usize) -> Sprite {
     let mut canvas = Canvas::new(64, 80);
-    let mut pose = DuckPose::new(32, 79);
+    let mut pose = DuckPose::new(30, 79);
     match index % 4 {
         0 => {
             pose.squash = 3;
@@ -420,7 +398,7 @@ fn squash(index: usize) -> Sprite {
 
 fn head_tilt(index: usize) -> Sprite {
     let mut canvas = character_canvas();
-    let mut pose = DuckPose::new(32, 63);
+    let mut pose = DuckPose::new(30, 63);
     match index % 4 {
         0 => {}
         1 => {
@@ -446,7 +424,7 @@ fn head_tilt(index: usize) -> Sprite {
 
 fn nod(index: usize) -> Sprite {
     let mut canvas = character_canvas();
-    let mut pose = DuckPose::new(32, 63);
+    let mut pose = DuckPose::new(30, 63);
     match index % 4 {
         0 => {}
         1 => {
@@ -470,7 +448,7 @@ fn nod(index: usize) -> Sprite {
 
 fn preen(index: usize) -> Sprite {
     let mut canvas = character_canvas();
-    let mut pose = DuckPose::new(32, 63);
+    let mut pose = DuckPose::new(30, 63);
     let seq = index % 4;
     pose.head_dx = -2 - seq as i32;
     pose.head_dy = 3 + seq as i32;
@@ -483,7 +461,7 @@ fn preen(index: usize) -> Sprite {
 
 fn quack(index: usize) -> Sprite {
     let mut canvas = Canvas::new(64, 80);
-    let mut pose = DuckPose::new(32, 79);
+    let mut pose = DuckPose::new(30, 79);
     match index % 4 {
         0 => {}
         1 => {
@@ -510,7 +488,7 @@ fn quack(index: usize) -> Sprite {
 
 fn duck_think(index: usize, phrase: &str) -> Sprite {
     let mut canvas = Canvas::new(80, 80);
-    let mut pose = DuckPose::new(32, 79);
+    let mut pose = DuckPose::new(30, 79);
     match index % 4 {
         0 => {
             pose.head_dy = -1;
@@ -546,25 +524,25 @@ pub(super) fn reminder_frames(text: &str) -> Vec<Sprite> {
 
 pub(super) fn reminder_frame(width: u32, index: usize, text: Option<&str>) -> Sprite {
     let mut canvas = Canvas::new(width, 80);
-    let mut pose = DuckPose::new(32, 79);
+    let mut pose = DuckPose::new(30, 79);
     pose.eye = Eye::Wide;
     match index % 4 {
         0 => {}
         1 => {
-            pose.lift = 2;
-            pose.wing_lift = -4;
+            pose.lift = 1;
+            pose.wing_lift = -2;
             pose.wing_dx = 1;
             pose.beak_open = 1;
         }
         2 => {
-            pose.lift = 3;
-            pose.wing_lift = -6;
+            pose.lift = 2;
+            pose.wing_lift = -3;
             pose.wing_dx = 1;
             pose.beak_open = 3;
         }
         _ => {
             pose.lift = 1;
-            pose.wing_lift = -2;
+            pose.wing_lift = -1;
             pose.head_dx = 1;
         }
     }
@@ -642,23 +620,8 @@ mod tests {
         all
     }
 
-    /// Column groups of dark eye pixels in the base art (the speech bubble
-    /// glyphs live on the overlay layer, so they are not counted).
-    fn eye_column_groups(frame: &Sprite) -> Vec<Vec<u32>> {
-        let mut groups: Vec<Vec<u32>> = Vec::new();
-        for x in 0..frame.width() {
-            if (0..frame.height()).any(|y| frame.base_pixel(x, y) == EYE) {
-                match groups.last_mut() {
-                    Some(group) if x == *group.last().unwrap() + 1 => group.push(x),
-                    _ => groups.push(vec![x]),
-                }
-            }
-        }
-        groups
-    }
-
     #[test]
-    fn front_view_duck_is_about_sixty_percent_of_the_previous_height() {
+    fn side_view_duck_is_about_sixty_percent_of_the_previous_height() {
         let idle = frames(BehaviorState::Idle);
         let idle_frame0 = body_height(&idle[0]);
         assert!(
@@ -683,158 +646,187 @@ mod tests {
         );
     }
 
+    fn is_beak(pixel: Rgba) -> bool {
+        pixel == BEAK_ORANGE || pixel == BEAK_ORANGE_DARK || pixel == BEAK_ORANGE_LIGHT
+    }
+
+    fn is_yellow(pixel: Rgba) -> bool {
+        pixel == DUCK_YELLOW
+            || pixel == DUCK_YELLOW_LIGHT
+            || pixel == DUCK_YELLOW_SHADE
+            || pixel == DUCK_YELLOW_DARK
+    }
+
     #[test]
-    fn front_view_is_symmetric_with_two_eyes_and_centred_beak() {
-        // The resting front view is left/right symmetric in silhouette, eyes
-        // and bill. The only intentional one-sided detail is the small white
-        // plastic gleam on the upper-left of the head: outside the HIGHLIGHT
-        // colour every pixel mirrors exactly, and flipping only moves that
-        // gleam (a flipped front-facing duck is still the same duck).
+    fn side_view_duck_is_an_asymmetric_profile_with_beak_and_raised_tail() {
+        // The duck looks to the right: its bill sits on the facing side and
+        // sticks out past the yellow head, the eye is on the same side, and
+        // the raised tail is on the opposite (left) upper back.
         for (index, frame) in frames(BehaviorState::Idle).iter().enumerate() {
-            let mut left_gleam = 0;
-            let mut right_gleam = 0;
-            for y in 0..frame.height() {
-                for x in 0..frame.width() {
-                    let pixel = frame.base_pixel(x, y);
-                    let mirrored = frame.base_pixel(frame.width() - 1 - x, y);
-                    assert_eq!(
-                        pixel.a, mirrored.a,
-                        "Idle frame {index} silhouette must be left/right symmetric at ({x},{y})"
-                    );
-                    if pixel == HIGHLIGHT || mirrored == HIGHLIGHT {
-                        if pixel == HIGHLIGHT && x < frame.width() / 2 {
-                            left_gleam += 1;
-                        }
-                        if pixel == HIGHLIGHT && x >= frame.width() / 2 {
-                            right_gleam += 1;
-                        }
-                        continue;
-                    }
-                    assert_eq!(
-                        pixel, mirrored,
-                        "Idle frame {index} body/eyes/bill must mirror at ({x},{y})"
-                    );
-                }
-            }
-            // The plastic gleam is on the upper-left of the head only (the
-            // eye glints are mirrored, so both halves still have HIGHLIGHT).
-            assert!(
-                left_gleam > right_gleam,
-                "Idle frame {index} gleam must sit on the upper-left: left {left_gleam}, right {right_gleam}"
-            );
-            let flipped = frame.flip_horizontal();
-            for y in 0..frame.height() {
-                for x in 0..frame.width() {
-                    let original = frame.base_pixel(x, y);
-                    let flipped_pixel = flipped.base_pixel(x, y);
-                    if original == HIGHLIGHT || flipped_pixel == HIGHLIGHT {
-                        continue;
-                    }
-                    assert_eq!(
-                        flipped_pixel, original,
-                        "Idle frame {index} must look the same when flipped at ({x},{y}) outside the gleam"
-                    );
-                }
-            }
-        }
-        // Every frame is a front view: two compact rounded eye clusters, one
-        // on each side of the face, and the orange beak centred between/below.
-        for (label, frame) in all_duck_frames() {
-            let groups = eye_column_groups(&frame);
-            assert_eq!(
-                groups.len(),
-                2,
-                "{label} must show two separate eye clusters, got {groups:?}"
-            );
-            let (left, right) = (&groups[0], &groups[1]);
-            assert!(
-                left.len() >= 3 && right.len() >= 3,
-                "{label} eyes too small: {groups:?}"
-            );
-            let gap = right[0] - *left.last().unwrap() - 1;
-            assert!(gap >= 2, "{label} eyes must be separated, gap {gap}");
-            // Compact eyes: each cluster is a small vertical oval, never a
-            // plus-shaped sparkle with wide arms or a tall spike.
-            for (side, group) in [("left", left), ("right", right)] {
-                let mut min_y = frame.height();
-                let mut max_y = 0;
-                let mut widest_row = 0u32;
-                let mut eye_count = 0u32;
-                for &x in group.iter() {
-                    for y in 0..frame.height() {
-                        if frame.base_pixel(x, y) == EYE {
-                            min_y = min_y.min(y);
-                            max_y = max_y.max(y);
-                            eye_count += 1;
-                        }
-                    }
-                }
-                for y in min_y..=max_y {
-                    let run = group
-                        .iter()
-                        .filter(|&&x| frame.base_pixel(x, y) == EYE)
-                        .count() as u32;
-                    widest_row = widest_row.max(run);
-                }
-                let width = group.len() as u32;
-                let height = max_y - min_y + 1;
-                assert!(
-                    width <= 4,
-                    "{label} {side} eye cluster is {width} px wide, expected a compact oval"
-                );
-                assert!(
-                    height <= 5,
-                    "{label} {side} eye cluster is {height} px tall, expected a compact oval"
-                );
-                assert!(
-                    widest_row <= 3,
-                    "{label} {side} eye has a {widest_row} px wide arm (plus shape)"
-                );
-                assert!(
-                    eye_count <= 16,
-                    "{label} {side} eye has {eye_count} dark pixels, expected a compact oval"
-                );
-            }
+            let (min_x, min_y, max_x, max_y) = body_box(frame);
+            let center_x = (min_x + max_x) / 2;
+            let center_y = (min_y + max_y) / 2;
             let mut beak_min_x = frame.width();
             let mut beak_max_x = 0;
-            let mut beak_pixels = 0u32;
-            let mut beak_sum_y = 0u32;
-            let mut eye_sum_y = 0u32;
-            let mut eye_pixels = 0u32;
+            let mut beak_count = 0u32;
+            let mut yellow_max_x = 0;
+            let mut eye_sum_x = 0u32;
+            let mut eye_count = 0u32;
             for y in 0..frame.height() {
                 for x in 0..frame.width() {
                     let pixel = frame.base_pixel(x, y);
-                    if pixel == BEAK_ORANGE
-                        || pixel == BEAK_ORANGE_DARK
-                        || pixel == BEAK_ORANGE_LIGHT
-                    {
+                    if is_beak(pixel) {
                         beak_min_x = beak_min_x.min(x);
                         beak_max_x = beak_max_x.max(x);
-                        beak_pixels += 1;
-                        beak_sum_y += y;
+                        beak_count += 1;
+                    }
+                    if is_yellow(pixel) {
+                        yellow_max_x = yellow_max_x.max(x);
                     }
                     if pixel == EYE {
-                        eye_sum_y += y;
-                        eye_pixels += 1;
+                        eye_sum_x += x;
+                        eye_count += 1;
                     }
                 }
             }
-            assert!(beak_pixels >= 12, "{label} needs a visible beak");
-            let beak_center = (beak_min_x + beak_max_x) / 2;
-            let face_center = (left[0] + *right.last().unwrap()) / 2;
+            assert!(beak_count >= 12, "Idle frame {index} needs a visible bill");
             assert!(
-                (beak_center as i32 - face_center as i32).abs() <= 2,
-                "{label} beak centre {beak_center} must sit between the eyes (face centre {face_center})"
+                beak_min_x > center_x,
+                "Idle frame {index} bill {beak_min_x}..{beak_max_x} must sit on the facing right side (centre {center_x})"
             );
             assert!(
-                beak_min_x < face_center && face_center < beak_max_x,
-                "{label} beak {beak_min_x}..{beak_max_x} must span the face centre {face_center}"
+                beak_max_x > yellow_max_x,
+                "Idle frame {index} bill must protrude past the face ({beak_max_x} vs {yellow_max_x})"
             );
-            let beak_mean_y = beak_sum_y as f64 / beak_pixels as f64;
-            let eye_mean_y = eye_sum_y as f64 / eye_pixels as f64;
+            assert!(eye_count > 0, "Idle frame {index} needs an eye");
+            let eye_mean_x = eye_sum_x as f64 / eye_count as f64;
             assert!(
-                beak_mean_y > eye_mean_y + 2.0,
-                "{label} beak (mean row {beak_mean_y:.1}) must sit below the eyes (mean row {eye_mean_y:.1})"
+                eye_mean_x > center_x as f64,
+                "Idle frame {index} eye mean x {eye_mean_x:.1} must be on the facing side"
+            );
+            // Leftmost silhouette column is the raised tail, above the widest
+            // part of the body and on the back (opposite) side.
+            let silhouette_x = (0..frame.width())
+                .find(|&x| {
+                    (0..frame.height()).any(|y| {
+                        let pixel = frame.base_pixel(x, y);
+                        pixel.a != 0 && pixel != OUTLINE
+                    })
+                })
+                .expect("silhouette min x");
+            let mut tail_rows = Vec::new();
+            for y in 0..frame.height() {
+                let pixel = frame.base_pixel(silhouette_x, y);
+                if pixel.a != 0 && pixel != OUTLINE {
+                    tail_rows.push(y);
+                }
+            }
+            let tail_mean_y = tail_rows.iter().sum::<u32>() as f64 / tail_rows.len() as f64;
+            assert!(
+                tail_mean_y < center_y as f64,
+                "Idle frame {index} tail at x={silhouette_x} must be raised on the upper back (row {tail_mean_y:.1} vs centre {center_y})"
+            );
+            assert!(
+                is_yellow(frame.base_pixel(silhouette_x, tail_rows[0])),
+                "Idle frame {index} tail tip must be yellow body plastic"
+            );
+            let mut has_blush = false;
+            let mut has_glossy_bill = false;
+            let mut has_lower_bill = false;
+            for y in 0..frame.height() {
+                for x in 0..frame.width() {
+                    let pixel = frame.base_pixel(x, y);
+                    has_blush |= pixel == BLUSH;
+                    has_glossy_bill |= pixel == BEAK_ORANGE_LIGHT;
+                    has_lower_bill |= pixel == BEAK_ORANGE_DARK;
+                }
+            }
+            assert!(has_blush, "Idle frame {index} needs the cheek blush");
+            assert!(
+                has_glossy_bill && has_lower_bill,
+                "Idle frame {index} bill needs both mandibles and its glossy edge"
+            );
+            // Chubby, tall rubber-duck proportions (not a long flat boat):
+            // the Idle bounding box stays at most 1.3 times wider than tall.
+            let box_width = max_x - min_x + 1;
+            let box_height = max_y - min_y + 1;
+            assert!(
+                box_width * 10 <= box_height * 13,
+                "Idle frame {index} bbox is {box_width}x{box_height}, expected width <= 1.3 x height"
+            );
+            // The bill is a short rounded stub: its protrusion past the head
+            // is at most one third of the head width (measured on the eye row).
+            let eye_row = {
+                let mut sum_y = 0u32;
+                let mut count = 0u32;
+                for y in 0..frame.height() {
+                    for x in 0..frame.width() {
+                        if frame.base_pixel(x, y) == EYE {
+                            sum_y += y;
+                            count += 1;
+                        }
+                    }
+                }
+                (sum_y as f64 / count as f64).round() as u32
+            };
+            let eye_xs: Vec<u32> = (0..frame.width())
+                .filter(|&x| frame.base_pixel(x, eye_row) == EYE)
+                .collect();
+            let is_sil = |x: u32, y: u32| {
+                let pixel = frame.base_pixel(x, y);
+                pixel.a != 0 && pixel != OUTLINE
+            };
+            let (head_min_x, head_max_x) = {
+                let mut start = *eye_xs.first().expect("eye pixels on eye row");
+                while start > 0 && is_sil(start - 1, eye_row) {
+                    start -= 1;
+                }
+                let mut end = *eye_xs.last().expect("eye pixels on eye row");
+                while end + 1 < frame.width() && is_sil(end + 1, eye_row) {
+                    end += 1;
+                }
+                (start, end)
+            };
+            let head_width = head_max_x - head_min_x + 1;
+            let bill_max_x = (0..frame.width())
+                .rev()
+                .find(|&x| (0..frame.height()).any(|y| is_beak(frame.base_pixel(x, y))))
+                .expect("bill pixels");
+            let bill_length = bill_max_x.saturating_sub(head_max_x);
+            assert!(
+                bill_length >= 2 && bill_length * 3 <= head_width,
+                "Idle frame {index} bill protrudes {bill_length} px from head width {head_width}, expected a short bill of about a third of the head"
+            );
+            let flipped = frame.flip_horizontal();
+            assert_ne!(
+                flipped, *frame,
+                "Idle frame {index} side view must be asymmetric when flipped"
+            );
+        }
+        // Every state keeps the profile: the bill stays on the right of the
+        // body box and every frame is asymmetric.
+        for (label, frame) in all_duck_frames() {
+            let (min_x, _, max_x, _) = body_box(&frame);
+            let center_x = (min_x + max_x) / 2;
+            let mut beak_min_x = frame.width();
+            let mut beak_count = 0u32;
+            for y in 0..frame.height() {
+                for x in 0..frame.width() {
+                    if is_beak(frame.base_pixel(x, y)) {
+                        beak_min_x = beak_min_x.min(x);
+                        beak_count += 1;
+                    }
+                }
+            }
+            assert!(beak_count >= 12, "{label} needs a visible bill");
+            assert!(
+                beak_min_x > center_x,
+                "{label} bill must stay on the facing right side"
+            );
+            assert_ne!(
+                frame.flip_horizontal(),
+                frame,
+                "{label} must be an asymmetric side view"
             );
         }
     }
@@ -926,28 +918,66 @@ mod tests {
                 outline.len(),
                 "Idle frame {index} outline must be one connected ring"
             );
-            // No row pinches into a neck notch or jumps more than 2 px a side.
+            // The side silhouette is one 4-connected piece (raised tail
+            // attached to the body, head joined through the neck).
+            let silhouette: Vec<(u32, u32)> = (0..height)
+                .flat_map(|y| (0..width).map(move |x| (x, y)))
+                .filter(|&(x, y)| is_silhouette(x, y))
+                .collect();
+            assert!(
+                !silhouette.is_empty(),
+                "Idle frame {index} has no silhouette"
+            );
+            let mut seen_silhouette = std::collections::HashSet::new();
+            let mut stack = vec![silhouette[0]];
+            seen_silhouette.insert(silhouette[0]);
+            while let Some((x, y)) = stack.pop() {
+                for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    let nx = x as i32 + dx;
+                    let ny = y as i32 + dy;
+                    if nx < 0 || ny < 0 || nx as u32 >= width || ny as u32 >= height {
+                        continue;
+                    }
+                    let next = (nx as u32, ny as u32);
+                    if is_silhouette(next.0, next.1) && seen_silhouette.insert(next) {
+                        stack.push(next);
+                    }
+                }
+            }
+            assert_eq!(
+                seen_silhouette.len(),
+                silhouette.len(),
+                "Idle frame {index} silhouette must be one connected piece"
+            );
+            // Each row is one run (head/tail/body overlap) or at most two runs
+            // (head plus the raised tail above the shoulders), and the width
+            // changes smoothly row to row without a pinched neck notch. The
+            // bill and tail lobes start/end a few pixels at once, so allow a
+            // bounded jump there.
             let mut previous: Option<u32> = None;
             for y in 0..height {
-                let opaque: Vec<u32> = (0..width)
-                    .filter(|&x| frame.base_pixel(x, y).a != 0)
-                    .collect();
+                let opaque: Vec<u32> = (0..width).filter(|&x| is_silhouette(x, y)).collect();
                 if opaque.is_empty() {
                     continue;
                 }
-                let run = opaque.last().unwrap() - opaque[0] + 1;
-                assert_eq!(
-                    run,
-                    opaque.len() as u32,
-                    "Idle frame {index} row {y} silhouette must be one contiguous span"
+                let mut runs = 1usize;
+                for pair in opaque.windows(2) {
+                    if pair[1] != pair[0] + 1 {
+                        runs += 1;
+                    }
+                }
+                assert!(
+                    runs <= 2,
+                    "Idle frame {index} row {y} has {runs} silhouette spans, expected head + tail at most"
                 );
+                let total = opaque.len() as u32;
                 if let Some(before) = previous {
                     assert!(
-                        (run as i32 - before as i32).abs() <= 4,
-                        "Idle frame {index} silhouette jumps from {before} to {run} px at row {y}"
+                        (total as i32 - before as i32).abs() <= 12,
+                        "Idle frame {index} silhouette jumps from {before} to {total} px at row {y}"
                     );
                 }
-                previous = Some(run);
+                previous = Some(total);
             }
         }
     }
@@ -1161,6 +1191,19 @@ mod tests {
                         && max_y + 1 < frame.height(),
                     "{state:?} frame {index} bubble must fit inside the canvas with a margin"
                 );
+                let (_, body_min_y, _, _) = body_box(frame);
+                assert!(
+                    body_min_y > max_y,
+                    "{state:?} frame {index} bubble (bottom {max_y}) must stay above the duck head (top {body_min_y})"
+                );
+                // The flattened squash frames pull the head down; the other
+                // bubble states keep the bubble right above the head.
+                if state != BehaviorState::Squash {
+                    assert!(
+                        body_min_y - max_y <= 9,
+                        "{state:?} frame {index} bubble (bottom {max_y}) must sit just above the duck head (top {body_min_y})"
+                    );
+                }
                 let flipped = frame.flip_horizontal();
                 let flipped_overlay = flipped.overlay.as_ref().expect("flipped overlay");
                 let target_min_x = frame.width() - 1 - max_x;
