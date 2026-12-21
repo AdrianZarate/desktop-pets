@@ -632,7 +632,14 @@ impl Pet {
                 self.duck_phrase % frame_count
             }
         } else {
-            animation_frame(state, self.tick, frame_count)
+            // Ace's one-shot gestures count from the tick their state was
+            // entered, so they always start on frame 0 instead of wherever the
+            // pet's global animation tick happens to be.
+            let clock = match state {
+                BehaviorState::Hiken | BehaviorState::HatBow => self.state_ticks,
+                _ => self.tick,
+            };
+            animation_frame(state, clock, frame_count)
         };
     }
 }
@@ -650,6 +657,8 @@ pub fn shambles_frame(state_ticks: u32, frame_count: usize) -> usize {
 
 /// Picks the animation frame for a tick. Blinking states mostly show frame 0
 /// and briefly blink to frame 1; walking and sleeping cycle their frames.
+/// One-shot states (`Hiken`, `HatBow`) expect the tick spent in their own
+/// state (see `Pet::advance`), which `Pet::update_frame` supplies.
 pub fn animation_frame(state: BehaviorState, tick: u32, frame_count: usize) -> usize {
     if frame_count <= 1 {
         return 0;
@@ -705,9 +714,14 @@ pub fn animation_frame(state: BehaviorState, tick: u32, frame_count: usize) -> u
         | BehaviorState::DuckThink
         | BehaviorState::DuckReminder
         | BehaviorState::Squash
-        | BehaviorState::Hiken
-        | BehaviorState::MeraMera
-        | BehaviorState::HatBow => ((tick / ANIMATION_INTERVAL_TICKS) as usize) % frame_count,
+        | BehaviorState::MeraMera => ((tick / ANIMATION_INTERVAL_TICKS) as usize) % frame_count,
+        // Ace's fire fist is a one-shot: ten 8-tick frames, holding the last one.
+        BehaviorState::Hiken => ((tick / ANIMATION_INTERVAL_TICKS) as usize).min(frame_count - 1),
+        // Ace's hat bow is a one-shot: four 16-tick poses that hold the
+        // hat-back-on frame instead of looping back to the hat-on pose.
+        BehaviorState::HatBow => {
+            ((tick / (ANIMATION_INTERVAL_TICKS * 2)) as usize).min(frame_count - 1)
+        }
     }
 }
 
@@ -757,6 +771,123 @@ mod tests {
         assert_eq!(animation_frame(BehaviorState::Sleep, 0, 2), 0);
         assert_eq!(animation_frame(BehaviorState::Sleep, 24, 2), 1);
         assert_eq!(animation_frame(BehaviorState::Sleep, 48, 2), 0);
+    }
+
+    /// Plays the first `target` gesture that starts after `min_global_tick`
+    /// through a real `Pet` and returns the state clock and displayed frame of
+    /// every tick the gesture was on screen.
+    fn record_gesture_frames(
+        species: Species,
+        target: BehaviorState,
+        frame_count: usize,
+        min_global_tick: u32,
+    ) -> Vec<(u32, usize)> {
+        let monitors = [monitor(0, 1920, 1040)];
+        let scale = species.scale();
+        let (base_w, base_h) = species.canvas_size();
+        let pet_w = (base_w * scale) as i32;
+        let pet_h = (base_h * scale) as i32;
+        let seed = seed_reaching(species, target);
+        let mut pet = Pet::new(400, 1040 - pet_h, species, seed, false);
+        let mut recording = false;
+        let mut records = Vec::new();
+        let mut previous = pet.state();
+        for _ in 0..40_000 {
+            pet.advance(&monitors, pet_w, pet_h);
+            let entered = previous != pet.state() && pet.state() == target;
+            pet.update_frame(frame_count);
+            if entered && pet.tick >= min_global_tick {
+                recording = true;
+            }
+            if recording {
+                if pet.state() == target {
+                    records.push((pet.state_ticks, pet.frame));
+                } else {
+                    break;
+                }
+            }
+            previous = pet.state();
+        }
+        assert!(
+            recording,
+            "{species:?} never started {target:?} after global tick {min_global_tick}"
+        );
+        records
+    }
+
+    #[test]
+    fn ace_hat_bow_plays_four_frames_once_from_the_hat_on_pose() {
+        let frame_count = crate::sprite::frames_for(Species::Ace, BehaviorState::HatBow).len();
+        assert_eq!(frame_count, 4, "HatBow must keep its four poses");
+        let records = record_gesture_frames(Species::Ace, BehaviorState::HatBow, frame_count, 1000);
+        let frames: Vec<usize> = records.iter().map(|&(_, frame)| frame).collect();
+        assert_eq!(
+            records.first().map(|&(state_tick, _)| state_tick),
+            Some(0),
+            "HatBow must start at its own state clock"
+        );
+        assert_eq!(
+            frames.first().copied(),
+            Some(0),
+            "HatBow must open on the hat-on pose, never mid-bow: {frames:?}"
+        );
+        assert!(
+            frames.windows(2).all(|pair| pair[0] <= pair[1]),
+            "HatBow must not loop back to earlier poses: {frames:?}"
+        );
+        let mut distinct = frames.clone();
+        distinct.dedup();
+        assert_eq!(
+            distinct,
+            vec![0, 1, 2, 3],
+            "HatBow must show all four poses in order: {frames:?}"
+        );
+        assert_eq!(
+            frames.last().copied(),
+            Some(3),
+            "HatBow must end on the hat-back-on pose"
+        );
+        assert_eq!(frames.len(), 64, "HatBow lasts a fixed 64-tick bow");
+    }
+
+    #[test]
+    fn ace_hiken_plays_ten_frames_once_from_the_wind_up() {
+        let frame_count = crate::sprite::frames_for(Species::Ace, BehaviorState::Hiken).len();
+        assert_eq!(frame_count, 10, "Hiken must keep its ten frames");
+        let records = record_gesture_frames(Species::Ace, BehaviorState::Hiken, frame_count, 1000);
+        let frames: Vec<usize> = records.iter().map(|&(_, frame)| frame).collect();
+        assert_eq!(
+            records.first().map(|&(state_tick, _)| state_tick),
+            Some(0),
+            "Hiken must start at its own state clock"
+        );
+        assert_eq!(
+            frames.first().copied(),
+            Some(0),
+            "Hiken must open on its wind-up frame, never mid-throw: {frames:?}"
+        );
+        assert!(
+            frames.windows(2).all(|pair| pair[0] <= pair[1]),
+            "Hiken must not loop back to earlier frames: {frames:?}"
+        );
+        let expected: Vec<usize> = (0..frame_count)
+            .flat_map(|frame| std::iter::repeat_n(frame, ANIMATION_INTERVAL_TICKS as usize))
+            .collect();
+        assert_eq!(frames, expected, "Hiken must play its 10 frames once");
+        assert_eq!(frames.len(), 80, "Hiken lasts a fixed 80-tick throw");
+    }
+
+    #[test]
+    fn meramera_keeps_looping_its_flames() {
+        assert_eq!(animation_frame(BehaviorState::MeraMera, 0, 4), 0);
+        assert_eq!(
+            animation_frame(BehaviorState::MeraMera, ANIMATION_INTERVAL_TICKS * 4, 4),
+            0
+        );
+        assert_eq!(
+            animation_frame(BehaviorState::MeraMera, ANIMATION_INTERVAL_TICKS * 5, 4),
+            1
+        );
     }
 
     #[test]

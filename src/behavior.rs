@@ -386,7 +386,8 @@ impl BehaviorState {
             // Long fire-fist throw with a hold at full extension.
             BehaviorState::Hiken => (80, 80),
             BehaviorState::MeraMera => (56, 72),
-            BehaviorState::HatBow => (56, 72),
+            // Fixed one-shot: four 16-tick poses, ending on the hat-back-on frame.
+            BehaviorState::HatBow => (64, 64),
         }
     }
 }
