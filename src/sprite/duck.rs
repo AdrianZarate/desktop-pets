@@ -51,7 +51,9 @@ pub(super) const QUACK_TEXT: &str = "¡Cuac!";
 
 /// First row of a speech bubble in the tall (80 px) frames. The smaller duck
 /// leaves the top of the canvas empty, so the bubble sits just above its head.
-const BUBBLE_TOP: i32 = 30;
+/// Duck bubbles have no tail, so this is four rows lower than the old tailed
+/// bubble to keep the same gap between the bubble's bottom edge and the head.
+const BUBBLE_TOP: i32 = 34;
 
 pub(super) fn frames(state: BehaviorState) -> Vec<Sprite> {
     match state {
@@ -322,8 +324,8 @@ fn finish_with_bubble(canvas: Canvas, text: &str) -> Sprite {
     let mut bubble = Canvas::new(width, height);
     let x0 = (width as i32 - text::bubble_width(text)) / 2;
     // The bubble sits just above the smaller duck's head so it reads as
-    // coming from the duck.
-    text::draw_bubble(&mut bubble, x0, BUBBLE_TOP, text);
+    // coming from the duck. Duck bubbles are tail-less plain rounded bubbles.
+    text::draw_bubble_without_tail(&mut bubble, x0, BUBBLE_TOP, text);
     finish_layered(canvas, Some(bubble), None, |_| {})
 }
 
@@ -551,7 +553,7 @@ pub(super) fn reminder_frame(width: u32, index: usize, text: Option<&str>) -> Sp
             let height = canvas.height;
             let mut bubble = Canvas::new(width, height);
             let x0 = (width as i32 - text::bubble_width(text)) / 2;
-            text::draw_bubble(&mut bubble, x0, BUBBLE_TOP, text);
+            text::draw_bubble_without_tail(&mut bubble, x0, BUBBLE_TOP, text);
             finish_layered(canvas, Some(bubble), None, |_| {})
         }
         None => finish(canvas),

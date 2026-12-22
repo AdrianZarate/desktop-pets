@@ -143,18 +143,39 @@ fn fill_rounded(canvas: &mut Canvas, x0: i32, y0: i32, x1: i32, y1: i32, color: 
     canvas.fill_ellipse(x1 - radius, y0 + radius, radius, radius, color);
 }
 
-fn draw_bubble_shell(canvas: &mut Canvas, x0: i32, y0: i32, width: i32) -> (i32, i32) {
+fn draw_bubble_shell(
+    canvas: &mut Canvas,
+    x0: i32,
+    y0: i32,
+    width: i32,
+    with_tail: bool,
+) -> (i32, i32) {
     let (_, height) = bubble_size(width - BUBBLE_PAD_X);
     let x1 = x0 + width - 1;
     let y1 = y0 + height - 1;
     fill_rounded(canvas, x0, y0, x1, y1, OUTLINE);
     fill_rounded(canvas, x0 + 1, y0 + 1, x1 - 1, y1 - 1, HIGHLIGHT);
-    // Small tail pointing down from the lower-left part of the bubble.
-    for step in 1..=4 {
-        let x = x0 + 7 - step;
-        canvas.fill_rect(x, y1 + step, x + 1, y1 + step, OUTLINE);
+    if with_tail {
+        // Small tail pointing down from the lower-left part of the bubble.
+        for step in 1..=4 {
+            let x = x0 + 7 - step;
+            canvas.fill_rect(x, y1 + step, x + 1, y1 + step, OUTLINE);
+        }
     }
     (x1, y1)
+}
+
+fn draw_bubble_body(
+    canvas: &mut Canvas,
+    x0: i32,
+    y0: i32,
+    text: &str,
+    with_tail: bool,
+) -> (i32, i32, i32, i32) {
+    let (width, _) = bubble_size(text_width(text));
+    let (x1, y1) = draw_bubble_shell(canvas, x0, y0, width, with_tail);
+    draw_text(canvas, x0 + 5, y0 + 2, text, EYE);
+    (x0, y0, x1, y1)
 }
 
 /// Draws a rounded speech bubble with `text` and returns its bounding box
@@ -165,10 +186,19 @@ pub(super) fn draw_bubble(
     y0: i32,
     text: &str,
 ) -> (i32, i32, i32, i32) {
-    let (width, _) = bubble_size(text_width(text));
-    let (x1, y1) = draw_bubble_shell(canvas, x0, y0, width);
-    draw_text(canvas, x0 + 5, y0 + 2, text, EYE);
-    (x0, y0, x1, y1)
+    draw_bubble_body(canvas, x0, y0, text, true)
+}
+
+/// Draws the same rounded speech bubble without the pointing tail. The duck
+/// uses it because its side-view body makes a fixed lower-left tail point
+/// away from the duck instead of at it.
+pub(super) fn draw_bubble_without_tail(
+    canvas: &mut Canvas,
+    x0: i32,
+    y0: i32,
+    text: &str,
+) -> (i32, i32, i32, i32) {
+    draw_bubble_body(canvas, x0, y0, text, false)
 }
 
 /// Fixed-size "..." bubble that shows `shown` dots (out of three), used by
@@ -176,7 +206,7 @@ pub(super) fn draw_bubble(
 pub(super) fn draw_dots_bubble(canvas: &mut Canvas, x0: i32, y0: i32, shown: usize) {
     let text_width = text_width("...");
     let (width, _) = bubble_size(text_width);
-    let _ = draw_bubble_shell(canvas, x0, y0, width);
+    let _ = draw_bubble_shell(canvas, x0, y0, width, true);
     let dots: String = "...".chars().take(shown.min(3)).collect();
     draw_text(canvas, x0 + 5, y0 + 2, &dots, EYE);
 }

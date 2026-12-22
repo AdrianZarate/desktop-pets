@@ -2503,6 +2503,111 @@ mod tests {
         assert!(frames_for(Species::Dog, BehaviorState::Bark)[0].has_overlay());
     }
 
+    fn overlay_bounds(frame: &Sprite) -> (u32, u32, u32, u32) {
+        let overlay = frame.overlay.as_ref().expect("overlay layer");
+        let mut min_x = frame.width();
+        let mut max_x = 0;
+        let mut min_y = frame.height();
+        let mut max_y = 0;
+        let mut any = false;
+        for y in 0..frame.height() {
+            for x in 0..frame.width() {
+                if overlay[(y * frame.width() + x) as usize].a != 0 {
+                    any = true;
+                    min_x = min_x.min(x);
+                    max_x = max_x.max(x);
+                    min_y = min_y.min(y);
+                    max_y = max_y.max(y);
+                }
+            }
+        }
+        assert!(any, "overlay must draw a bubble");
+        (min_x, min_y, max_x, max_y)
+    }
+
+    fn bottom_row_span(frame: &Sprite, min_x: u32, max_x: u32, y: u32) -> u32 {
+        let overlay = frame.overlay.as_ref().expect("overlay layer");
+        (min_x..=max_x)
+            .filter(|&x| overlay[(y * frame.width() + x) as usize].a != 0)
+            .count() as u32
+    }
+
+    #[test]
+    fn duck_speech_bubbles_have_no_tail() {
+        let mut checked = 0;
+        for state in [
+            BehaviorState::Squash,
+            BehaviorState::Quack,
+            BehaviorState::DuckThink,
+        ] {
+            for (index, frame) in frames_for(Species::Duck, state).iter().enumerate() {
+                let (min_x, min_y, max_x, max_y) = overlay_bounds(frame);
+                let bubble_width = max_x - min_x + 1;
+                let bottom_span = bottom_row_span(frame, min_x, max_x, max_y);
+                assert!(
+                    bottom_span * 2 >= bubble_width,
+                    "duck {state:?} frame {index}: bottom row at y={max_y} is only {bottom_span}px wide in a {bubble_width}px bubble; a tail hangs below the rounded outline"
+                );
+                assert_eq!(
+                    max_y - min_y + 1,
+                    11,
+                    "duck {state:?} frame {index} must draw only the rounded bubble body, with no tail rows"
+                );
+                checked += 1;
+            }
+        }
+        for text in [
+            "TOMATE UN AGUA",
+            "MIRÁ LEJOS 20 S",
+            "AGUA + ESTIRATE + VISTA + POSTURA",
+        ] {
+            for (index, frame) in duck_reminder_frames(text).iter().enumerate() {
+                let (min_x, min_y, max_x, max_y) = overlay_bounds(frame);
+                let bubble_width = max_x - min_x + 1;
+                let bottom_span = bottom_row_span(frame, min_x, max_x, max_y);
+                assert!(
+                    bottom_span * 2 >= bubble_width,
+                    "duck reminder {text:?} frame {index}: bottom row at y={max_y} is only {bottom_span}px wide in a {bubble_width}px bubble; a tail hangs below the rounded outline"
+                );
+                assert_eq!(
+                    max_y - min_y + 1,
+                    11,
+                    "duck reminder {text:?} frame {index} must draw only the rounded bubble body, with no tail rows"
+                );
+                checked += 1;
+            }
+        }
+        assert!(checked > 0, "no duck bubble frames were checked");
+    }
+
+    #[test]
+    fn non_duck_speech_bubbles_keep_their_tail() {
+        for (species, state) in [
+            (Species::Luffy, BehaviorState::Laugh),
+            (Species::Zoro, BehaviorState::Lost),
+            (Species::Zoro, BehaviorState::Meditate),
+            (Species::Dog, BehaviorState::Bark),
+            (Species::Tomoe, BehaviorState::Pout),
+            (Species::Law, BehaviorState::Room),
+            (Species::Cristiano, BehaviorState::Siuuu),
+        ] {
+            for (index, frame) in frames_for(species, state).iter().enumerate() {
+                let (min_x, min_y, max_x, max_y) = overlay_bounds(frame);
+                let bubble_width = max_x - min_x + 1;
+                let bottom_span = bottom_row_span(frame, min_x, max_x, max_y);
+                assert!(
+                    bottom_span * 2 < bubble_width,
+                    "{species:?} {state:?} frame {index} must keep its narrow bubble tail below the rounded outline"
+                );
+                assert_eq!(
+                    max_y - min_y + 1,
+                    15,
+                    "{species:?} {state:?} frame {index} bubble tail must stay unchanged"
+                );
+            }
+        }
+    }
+
     #[test]
     fn laugh_frames_include_legible_shishishi_bubble() {
         let frames = frames_for(Species::Luffy, BehaviorState::Laugh);
