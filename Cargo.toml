@@ -1,6 +1,6 @@
 [package]
 name = "mascota-virtual"
-version = "0.7.4"
+version = "0.7.5"
 edition = "2021"
 description = "Mascotas virtuales de pixel art para el escritorio de Windows"
 repository = "https://github.com/AdrianZarate/desktop-pets"
