@@ -348,20 +348,22 @@ fn run(
             open_selector_flag,
             update_handshake_ok,
         );
-    let persist_duck_moves = selection_comes_from_saved(count, pets.as_deref());
+    let persist_moves = selection_comes_from_saved(count, pets.as_deref());
     let initial_species = match (count, pets) {
         (_, Some(pets)) => pets,
         (Some(count), None) => (0..count).map(|_| random_species(&mut rng)).collect(),
         (None, None) => saved_selection.species_list(),
     };
 
-    // Only the duck persists its dropped position. Arbolito is stationary
-    // too, but deliberately does not keep its x: it always spawns on the
-    // floor via spawn_position and falls back to the floor when dropped.
+    // Duck and Arbolito persist their dropped positions; the other species
+    // keep roaming and ignore saved positions.
     let mut pets = Vec::with_capacity(initial_species.len());
     let (duck_w, duck_h) = species_pixel_size(Species::Duck);
     let mut duck_occupied: Vec<(i32, i32)> = Vec::new();
     let mut duck_index = 0usize;
+    let (arbolito_w, arbolito_h) = species_pixel_size(Species::Arbolito);
+    let mut arbolito_occupied: Vec<(i32, i32)> = Vec::new();
+    let mut arbolito_index = 0usize;
     for (index, species) in initial_species.into_iter().enumerate() {
         let forced_position = if species == Species::Duck {
             let saved = saved_selection
@@ -373,6 +375,22 @@ fn run(
                     .unwrap_or((0, 0));
             duck_occupied.push(position);
             duck_index += 1;
+            Some(position)
+        } else if species == Species::Arbolito {
+            let saved = saved_selection
+                .arbolito_positions
+                .get(arbolito_index)
+                .map(|position| (position.x, position.y));
+            let position = monitors::restore_arbolito_position(
+                &available,
+                saved,
+                arbolito_w,
+                arbolito_h,
+                &arbolito_occupied,
+            )
+            .unwrap_or((0, 0));
+            arbolito_occupied.push(position);
+            arbolito_index += 1;
             Some(position)
         } else {
             None
@@ -477,6 +495,7 @@ fn run(
                 ipc::BridgeMessage::Apply { mut selection } => {
                     apply_selection(&mut pets, &available, &mut rng, &selection)?;
                     selection.duck_positions = duck_positions_of(&pets);
+                    selection.arbolito_positions = arbolito_positions_of(&pets);
                     if let Err(error) = config::save_selection(&selection) {
                         report_error(&format!(
                             "No se pudo guardar la selección de mascotas: {error}"
@@ -561,33 +580,47 @@ fn run(
                     cursor_x,
                     cursor_y,
                 } => {
-                    let mut duck_released = false;
+                    let mut position_persisted = false;
                     if let Some(index) = pets.iter().position(|i| i.window.id() == hwnd) {
                         let instance = &mut pets[index];
                         instance.pet.drag_to(cursor_x, cursor_y);
                         let pet_width = instance.images.width as i32;
                         let pet_height = instance.images.height as i32;
                         let clicked = instance.pet.release_drag(&available, pet_width, pet_height);
-                        duck_released = instance.pet.species == Species::Duck;
+                        position_persisted = matches!(
+                            instance.pet.species,
+                            Species::Duck | Species::Arbolito
+                        );
                         if clicked {
                             duck_ack_click = Some(index);
                         }
                     }
-                    if duck_released {
-                        persist_duck_positions(duck_positions_of(&pets), persist_duck_moves);
+                    if position_persisted {
+                        persist_positions(
+                            duck_positions_of(&pets),
+                            arbolito_positions_of(&pets),
+                            persist_moves,
+                        );
                     }
                 }
                 window::PetInputEvent::Cancel { hwnd } => {
-                    let mut duck_released = false;
+                    let mut position_persisted = false;
                     if let Some(index) = pets.iter().position(|i| i.window.id() == hwnd) {
                         let instance = &mut pets[index];
                         let pet_width = instance.images.width as i32;
                         let pet_height = instance.images.height as i32;
                         instance.pet.cancel_drag(&available, pet_width, pet_height);
-                        duck_released = instance.pet.species == Species::Duck;
+                        position_persisted = matches!(
+                            instance.pet.species,
+                            Species::Duck | Species::Arbolito
+                        );
                     }
-                    if duck_released {
-                        persist_duck_positions(duck_positions_of(&pets), persist_duck_moves);
+                    if position_persisted {
+                        persist_positions(
+                            duck_positions_of(&pets),
+                            arbolito_positions_of(&pets),
+                            persist_moves,
+                        );
                     }
                 }
             }
@@ -602,6 +635,7 @@ fn run(
             pending = reminders.pending(now);
         }
         let reminder_text = reminder::bubble_text(&pending);
+        let mut arbolito_landed = false;
         for (index, instance) in pets.iter_mut().enumerate() {
             if instance.pet.species == Species::Duck {
                 let shows = Some(index) == display_duck;
@@ -619,6 +653,9 @@ fn run(
             let pet_height = instance.images.height as i32;
             instance.pet.advance(&available, pet_width, pet_height);
             let just_landed = was_falling && instance.pet.state() != BehaviorState::Falling;
+            if just_landed && instance.pet.species == Species::Arbolito {
+                arbolito_landed = true;
+            }
             let state = instance.pet.state();
             let frame_count = instance.images.frame_count(state);
             instance.pet.update_frame(frame_count);
@@ -712,6 +749,13 @@ fn run(
                 raised_this_tick = true;
             }
         }
+        if arbolito_landed {
+            persist_positions(
+                duck_positions_of(&pets),
+                arbolito_positions_of(&pets),
+                persist_moves,
+            );
+        }
         if raised_this_tick {
             topmost_ticks_since = 0;
         } else {
@@ -769,9 +813,9 @@ fn species_pixel_size(species: Species) -> (i32, i32) {
     ((width * scale) as i32, (height * scale) as i32)
 }
 
-fn duck_positions_of(pets: &[PetInstance]) -> Vec<config::DuckPosition> {
+fn positions_of_species(pets: &[PetInstance], species: Species) -> Vec<config::DuckPosition> {
     pets.iter()
-        .filter(|instance| instance.pet.species == Species::Duck)
+        .filter(|instance| instance.pet.species == species)
         .map(|instance| config::DuckPosition {
             x: instance.pet.x,
             y: instance.pet.y,
@@ -779,14 +823,29 @@ fn duck_positions_of(pets: &[PetInstance]) -> Vec<config::DuckPosition> {
         .collect()
 }
 
-fn persist_duck_positions(positions: Vec<config::DuckPosition>, from_saved_selection: bool) {
+fn duck_positions_of(pets: &[PetInstance]) -> Vec<config::DuckPosition> {
+    positions_of_species(pets, Species::Duck)
+}
+
+fn arbolito_positions_of(pets: &[PetInstance]) -> Vec<config::DuckPosition> {
+    positions_of_species(pets, Species::Arbolito)
+}
+
+fn persist_positions(
+    duck_positions: Vec<config::DuckPosition>,
+    arbolito_positions: Vec<config::DuckPosition>,
+    from_saved_selection: bool,
+) {
     if !from_saved_selection {
         return;
     }
     let mut selection = config::load_selection();
-    selection.duck_positions = positions;
+    selection.duck_positions = duck_positions;
+    selection.arbolito_positions = arbolito_positions;
     if let Err(error) = config::save_selection(&selection) {
-        report_error(&format!("No se pudo guardar la posición del pato: {error}"));
+        report_error(&format!(
+            "No se pudo guardar la posición de las mascotas: {error}"
+        ));
     }
 }
 
@@ -907,6 +966,13 @@ fn apply_selection(
         .map(|instance| (instance.pet.x, instance.pet.y))
         .collect();
     let mut duck_index = duck_occupied.len();
+    let (arbolito_w, arbolito_h) = species_pixel_size(Species::Arbolito);
+    let mut arbolito_occupied: Vec<(i32, i32)> = pets
+        .iter()
+        .filter(|instance| instance.pet.species == Species::Arbolito)
+        .map(|instance| (instance.pet.x, instance.pet.y))
+        .collect();
+    let mut arbolito_index = arbolito_occupied.len();
     let mut next_spawn_index = pets.len();
     for species in Species::ALL {
         for _ in 0..diff.spawn[species.index()] {
@@ -925,6 +991,22 @@ fn apply_selection(
                 .unwrap_or((0, 0));
                 duck_occupied.push(position);
                 duck_index += 1;
+                Some(position)
+            } else if species == Species::Arbolito {
+                let saved = saved_selection
+                    .arbolito_positions
+                    .get(arbolito_index)
+                    .map(|position| (position.x, position.y));
+                let position = monitors::restore_arbolito_position(
+                    available,
+                    saved,
+                    arbolito_w,
+                    arbolito_h,
+                    &arbolito_occupied,
+                )
+                .unwrap_or((0, 0));
+                arbolito_occupied.push(position);
+                arbolito_index += 1;
                 Some(position)
             } else {
                 None
@@ -1091,6 +1173,7 @@ fn request_install(
         selection.install_prompt_declined_for =
             config::load_selection().install_prompt_declined_for;
         selection.duck_positions = duck_positions_of(pets);
+        selection.arbolito_positions = arbolito_positions_of(pets);
         if let Err(error) = config::save_selection(&selection) {
             tray.balloon(
                 &update::install_error_balloon(&format!(
@@ -1387,9 +1470,14 @@ mod tests {
         // An explicit `--count`/`--pets` run that drops a duck must leave the
         // user's saved duck positions untouched.
         let cli_spot = vec![config::DuckPosition { x: 999, y: 888 }];
-        persist_duck_positions(cli_spot, selection_comes_from_saved(Some(2), None));
-        persist_duck_positions(
+        persist_positions(
+            cli_spot,
+            Vec::new(),
+            selection_comes_from_saved(Some(2), None),
+        );
+        persist_positions(
             vec![config::DuckPosition { x: 777, y: 666 }],
+            Vec::new(),
             selection_comes_from_saved(None, Some(&[Species::Duck])),
         );
         assert_eq!(
@@ -1400,14 +1488,68 @@ mod tests {
 
         // A run restored from the saved selection does persist where the duck
         // was dropped.
-        persist_duck_positions(
+        persist_positions(
             vec![config::DuckPosition { x: 999, y: 888 }],
+            Vec::new(),
             selection_comes_from_saved(None, None),
         );
         assert_eq!(
             config::load_selection().duck_positions,
             vec![config::DuckPosition { x: 999, y: 888 }]
         );
+    }
+
+    #[test]
+    fn arbolito_positions_persist_with_ducks_and_cli_runs_never_overwrite_them() {
+        let _lock = CONFIG_ENV_LOCK.lock().unwrap();
+        let temp = TempDir::new("arbolitopersist");
+        let _guard = EnvGuard::set(config::CONFIG_DIR_ENV, temp.path().as_os_str());
+        let seeded = config::Selection {
+            pato: 1,
+            arbolito: 2,
+            duck_positions: vec![config::DuckPosition { x: 10, y: 20 }],
+            arbolito_positions: vec![
+                config::DuckPosition { x: 300, y: 912 },
+                config::DuckPosition { x: 500, y: 912 },
+            ],
+            ..Default::default()
+        };
+        config::save_selection(&seeded).unwrap();
+
+        persist_positions(
+            vec![config::DuckPosition { x: 999, y: 888 }],
+            vec![config::DuckPosition { x: 777, y: 666 }],
+            selection_comes_from_saved(Some(2), None),
+        );
+        persist_positions(
+            vec![config::DuckPosition { x: 888, y: 777 }],
+            vec![config::DuckPosition { x: 555, y: 444 }],
+            selection_comes_from_saved(None, Some(&[Species::Arbolito])),
+        );
+        assert_eq!(
+            config::load_selection().arbolito_positions,
+            seeded.arbolito_positions,
+            "an ad-hoc CLI run must not overwrite saved Arbolito positions"
+        );
+        assert_eq!(
+            config::load_selection().duck_positions,
+            seeded.duck_positions,
+            "an ad-hoc CLI run must not overwrite saved duck positions"
+        );
+
+        persist_positions(
+            vec![config::DuckPosition { x: 40, y: 50 }],
+            vec![config::DuckPosition { x: 640, y: 912 }],
+            selection_comes_from_saved(None, None),
+        );
+        let loaded = config::load_selection();
+        assert_eq!(loaded.duck_positions, vec![config::DuckPosition { x: 40, y: 50 }]);
+        assert_eq!(
+            loaded.arbolito_positions,
+            vec![config::DuckPosition { x: 640, y: 912 }]
+        );
+        assert_eq!(loaded.count(Species::Duck), 1);
+        assert_eq!(loaded.count(Species::Arbolito), 2);
     }
 
     #[test]

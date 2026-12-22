@@ -288,6 +288,7 @@ mod tests {
                 arbolito: 0,
                 asta: 0,
                 duck_positions: Vec::new(),
+                arbolito_positions: Vec::new(),
                 install_prompt_declined_for: None,
             },
         };

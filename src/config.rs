@@ -60,6 +60,9 @@ pub struct Selection {
     pub asta: usize,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub duck_positions: Vec<DuckPosition>,
+    /// One saved position per Arbolito, so it stays where it was left.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub arbolito_positions: Vec<DuckPosition>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub install_prompt_declined_for: Option<String>,
 }
@@ -92,6 +95,7 @@ impl Default for Selection {
             arbolito: 0,
             asta: 0,
             duck_positions: Vec::new(),
+            arbolito_positions: Vec::new(),
             install_prompt_declined_for: None,
         }
     }
@@ -197,6 +201,7 @@ impl Selection {
             arbolito: 0,
             asta: 0,
             duck_positions: Vec::new(),
+            arbolito_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
         for species in species {
@@ -524,6 +529,7 @@ mod tests {
             arbolito: 0,
             asta: 0,
             duck_positions: Vec::new(),
+            arbolito_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
         let json = serde_json::to_string(&selection).unwrap();
@@ -581,6 +587,7 @@ mod tests {
                 arbolito: 0,
                 asta: 0,
                 duck_positions: Vec::new(),
+                arbolito_positions: Vec::new(),
                 install_prompt_declined_for: None,
             }
         );
@@ -610,6 +617,7 @@ mod tests {
             arbolito: 0,
             asta: 0,
             duck_positions: Vec::new(),
+            arbolito_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
         save_to_dir(&dir, &first).unwrap();
@@ -637,6 +645,7 @@ mod tests {
             arbolito: 0,
             asta: 0,
             duck_positions: Vec::new(),
+            arbolito_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
         save_to_dir(&dir, &second).unwrap();
@@ -674,6 +683,7 @@ mod tests {
             arbolito: 0,
             asta: 0,
             duck_positions: Vec::new(),
+            arbolito_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
         for _ in 0..10 {
@@ -725,6 +735,7 @@ mod tests {
             arbolito: 0,
             asta: 0,
             duck_positions: Vec::new(),
+            arbolito_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
         assert!(!empty.remove(Species::Cat));
@@ -753,6 +764,7 @@ mod tests {
             arbolito: 0,
             asta: 0,
             duck_positions: Vec::new(),
+            arbolito_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
         assert_eq!(
@@ -814,6 +826,7 @@ mod tests {
             arbolito: 0,
             asta: 0,
             duck_positions: Vec::new(),
+            arbolito_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
         assert_eq!(
@@ -845,6 +858,7 @@ mod tests {
                 arbolito: 0,
                 asta: 0,
                 duck_positions: Vec::new(),
+                arbolito_positions: Vec::new(),
                 install_prompt_declined_for: None,
             },
         );
@@ -871,6 +885,7 @@ mod tests {
                 arbolito: 0,
                 asta: 0,
                 duck_positions: Vec::new(),
+                arbolito_positions: Vec::new(),
                 install_prompt_declined_for: None,
             },
         );
@@ -910,6 +925,7 @@ mod tests {
             arbolito: 0,
             asta: 0,
             duck_positions: Vec::new(),
+            arbolito_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
         assert_eq!(removal_indices(&current, &desired), vec![2, 3, 4]);
@@ -1256,6 +1272,55 @@ mod tests {
                 "config alias {alias} must load Arbolito"
             );
         }
+    }
+
+    #[test]
+    fn old_config_without_arbolito_positions_keeps_loading() {
+        let temp = TempDir::new("oldarbolito");
+        fs::write(
+            temp.path().join(CONFIG_FILE_NAME),
+            r#"{"cat":2,"dog":1,"arbolito":3,"pato":1,"duck_positions":[{"x":10,"y":20}]}"#,
+        )
+        .unwrap();
+        let loaded = load_from_dir(temp.path());
+        assert_eq!(loaded.count(Species::Arbolito), 3);
+        assert_eq!(loaded.count(Species::Duck), 1);
+        assert_eq!(
+            loaded.duck_positions,
+            vec![DuckPosition { x: 10, y: 20 }]
+        );
+        assert!(loaded.arbolito_positions.is_empty());
+        assert_eq!(loaded.total(), 7);
+    }
+
+    #[test]
+    fn arbolito_positions_round_trip_through_json_with_duck_positions() {
+        let temp = TempDir::new("arbolitopositions");
+        let mut selection =
+            Selection::from_species([Species::Arbolito, Species::Arbolito, Species::Duck]);
+        selection.arbolito_positions = vec![
+            DuckPosition { x: 150, y: 912 },
+            DuckPosition { x: -900, y: 896 },
+        ];
+        selection.duck_positions = vec![DuckPosition { x: 120, y: 340 }];
+        save_to_dir(temp.path(), &selection).unwrap();
+        let text = fs::read_to_string(temp.path().join(CONFIG_FILE_NAME)).unwrap();
+        assert!(text.contains("\"arbolito\": 2"), "json: {text}");
+        assert!(text.contains("\"arbolito_positions\""), "json: {text}");
+        assert!(text.contains("\"duck_positions\""), "json: {text}");
+        let loaded = load_from_dir(temp.path());
+        assert_eq!(loaded, selection);
+        assert_eq!(loaded.count(Species::Arbolito), 2);
+        assert_eq!(loaded.duck_positions, selection.duck_positions);
+        assert_eq!(loaded.arbolito_positions, selection.arbolito_positions);
+
+        let empty = Selection::from_species([Species::Cat]);
+        save_to_dir(temp.path(), &empty).unwrap();
+        let text = fs::read_to_string(temp.path().join(CONFIG_FILE_NAME)).unwrap();
+        assert!(
+            !text.contains("arbolito_positions"),
+            "empty arbolito positions must not be serialized: {text}"
+        );
     }
 
 }

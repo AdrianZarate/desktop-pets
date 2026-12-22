@@ -351,6 +351,49 @@ pub fn restore_duck_position(
     Some(candidate)
 }
 
+/// Position for a stationary Arbolito: a saved position is clamped to the
+/// nearest monitor and grounded on that monitor's floor; without a saved
+/// position it falls back to the same bottom-right primary placement as a
+/// duck. Duplicate positions are offset horizontally on the floor so several
+/// trees never overlap exactly and stay grounded.
+pub fn restore_arbolito_position(
+    monitors: &[MonitorInfo],
+    saved: Option<(i32, i32)>,
+    pet_w: i32,
+    pet_h: i32,
+    occupied: &[(i32, i32)],
+) -> Option<(i32, i32)> {
+    if monitors.is_empty() {
+        return None;
+    }
+    let base = match saved {
+        Some((x, _y)) => {
+            let (clamped_x, floor) = crate::pet::resolve_floor(monitors, x, pet_w)?;
+            (clamped_x, floor - pet_h)
+        }
+        None => {
+            let primary = monitors.iter().find(|m| m.primary).unwrap_or(&monitors[0]);
+            let max_x = (primary.work.right - pet_w).max(primary.work.left);
+            let max_y = (primary.work.bottom - pet_h).max(primary.work.top);
+            (max_x, max_y)
+        }
+    };
+    if !occupied.contains(&base) {
+        return Some(base);
+    }
+    let step_x = (pet_w / 2).max(16);
+    let mut candidate = base;
+    for attempt in 1..=64i32 {
+        let (clamped_x, floor) =
+            crate::pet::resolve_floor(monitors, base.0 - step_x * attempt, pet_w)?;
+        candidate = (clamped_x, floor - pet_h);
+        if !occupied.contains(&candidate) {
+            break;
+        }
+    }
+    Some(candidate)
+}
+
 /// Whether a stationary duck whose box is `[x, x + w)` faces left so it looks
 /// toward the centre of the work area of the monitor it sits on. A centre in
 /// the right half faces left; a centre in the left half faces right. A centre
@@ -608,6 +651,63 @@ mod tests {
         assert_eq!(first, (400, 400));
         assert_ne!(second, first);
         assert!(is_inside_work_area(&monitors, second.0, second.1, pet, pet));
+    }
+
+    #[test]
+    fn restore_arbolito_keeps_saved_spot_grounded_on_its_monitor_floor() {
+        let monitors = [
+            full_monitor(0, 0, 1920, 1040, true),
+            full_monitor(-1280, 0, 0, 1024, false),
+        ];
+        let pet = 128;
+        assert_eq!(
+            restore_arbolito_position(&monitors, Some((300, 400)), pet, pet, &[]),
+            Some((300, 912)),
+            "a saved spot is grounded on the floor of its monitor"
+        );
+        assert_eq!(
+            restore_arbolito_position(&monitors, Some((-900, 200)), pet, pet, &[]),
+            Some((-900, 896)),
+            "a saved spot on a secondary monitor stays grounded there"
+        );
+    }
+
+    #[test]
+    fn restore_arbolito_clamps_saved_spot_when_saved_monitor_is_gone() {
+        let monitors = [full_monitor(0, 0, 1920, 1040, true)];
+        let pet = 128;
+        assert_eq!(
+            restore_arbolito_position(&monitors, Some((5000, 5000)), pet, pet, &[]),
+            Some((1792, 912)),
+            "a spot past the right edge clamps inside the nearest monitor floor"
+        );
+        assert_eq!(
+            restore_arbolito_position(&monitors, Some((-500, 200)), pet, pet, &[]),
+            Some((0, 912)),
+            "a spot past the left edge clamps inside the nearest monitor floor"
+        );
+    }
+
+    #[test]
+    fn restore_arbolito_falls_back_to_default_placement_and_offsets_duplicates() {
+        let monitors = [
+            full_monitor(0, 0, 1920, 1040, true),
+            full_monitor(-1280, 0, 0, 1024, false),
+        ];
+        let pet = 128;
+        let fallback = restore_arbolito_position(&monitors, None, pet, pet, &[]).unwrap();
+        assert_eq!(fallback, (1920 - pet, 1040 - pet));
+        assert_eq!(
+            fallback,
+            restore_duck_position(&monitors, None, pet, pet, &[]).unwrap(),
+            "Arbolito shares the default bottom-right primary placement"
+        );
+        let duplicate =
+            restore_arbolito_position(&monitors, Some((1792, 400)), pet, pet, &[fallback]).unwrap();
+        assert_ne!(duplicate, fallback, "several trees must not overlap exactly");
+        assert!(is_inside_work_area(&monitors, duplicate.0, duplicate.1, pet, pet));
+        assert_eq!(duplicate.1 + pet, 1040, "offset duplicate stays grounded");
+        assert_eq!(restore_arbolito_position(&[], None, pet, pet, &[]), None);
     }
 
     #[test]

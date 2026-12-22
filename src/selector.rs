@@ -1339,6 +1339,7 @@ mod tests {
             arbolito: 0,
             asta: 0,
             duck_positions: Vec::new(),
+            arbolito_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
 
@@ -1371,6 +1372,7 @@ mod tests {
             arbolito: 0,
             asta: 0,
             duck_positions: Vec::new(),
+            arbolito_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
         assert_eq!(selection.total(), config::MAX_TOTAL);
@@ -1410,6 +1412,7 @@ mod tests {
             arbolito: 0,
             asta: 0,
             duck_positions: Vec::new(),
+            arbolito_positions: Vec::new(),
             install_prompt_declined_for: None,
         };
         let (_, output) = harness.frame(&mut selection, Vec::new());
@@ -1437,6 +1440,7 @@ mod tests {
                 arbolito: 0,
                 asta: 0,
                 duck_positions: Vec::new(),
+                arbolito_positions: Vec::new(),
                 install_prompt_declined_for: None,
             }
         );

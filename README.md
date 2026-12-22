@@ -322,10 +322,11 @@ píxeles lógicos escalados ×2, igual que los personajes.
 - Se puede arrastrar con el mouse como las demás, pero al soltarlo **queda
   exactamente donde lo soltaste**, siempre dentro del área de trabajo de algún
   monitor (no cae con gravedad).
-- Su **posición se recuerda en la configuración** y se restaura al volver a
-  abrir la app; si ese lugar ya no está en la pantalla, aparece abajo a la
-  derecha del área de trabajo principal. Si hay varios patos, se acomodan con
-  un pequeño desfase para no superponerse exactamente.
+- Su **posición se recuerda en la configuración** (igual que la del Arbolito)
+  y se restaura al volver a abrir la app; si ese lugar ya no está en la
+  pantalla, aparece abajo a la derecha del área de trabajo principal. Si hay
+  varios patos, se acomodan con un pequeño desfase para no superponerse
+  exactamente.
 - Un **clic sin arrastrar** lo aplasta un instante con un globo de “¡Cuac!”.
 - **Mira hacia el centro del monitor** donde está: en la mitad derecha mira
   hacia la izquierda y en la mitad izquierda mira hacia la derecha (en el
@@ -382,8 +383,12 @@ variantes por fecha).
 - Un **clic sin arrastrar** lo hace temblar un instante: se balancea, las
   esferas se hamacan y todas las luces brillan fuerte un momento, y después
   vuelve al reposo.
-- **No guarda su posición entre sesiones** (a diferencia del Pato): cada vez
-  que arranca vuelve a aparecer en el piso, en una posición nueva.
+- Su **posición se recuerda en la configuración** (igual que el Pato) y se
+  restaura al volver a abrir la app, al iniciar con Windows o después de una
+  actualización, siempre apoyado en el piso de su monitor; si ese monitor ya no
+  está, se acomoda en el más cercano. Si hay varios arbolitos, se acomodan con
+  un pequeño desfase para no superponerse exactamente. Sin posición guardada,
+  aparece en el piso, abajo a la derecha del área de trabajo principal.
 
 ## Ícono de la aplicación
 
@@ -437,14 +442,13 @@ pide a esa copia que muestre el selector.
 
 La selección se guarda en `%APPDATA%\mascota-virtual\config.json` cada vez que
 se aplica (se escribe de forma atómica con un archivo temporal). Ahí también se
-guarda la posición de los patos; si el archivo viene de una versión anterior y
-no tiene ese campo, se carga igual y el pato se ubica abajo a la derecha del
-área de trabajo principal. La posición de los patos solo se actualiza cuando
+guarda la posición de los patos y de los arbolitos; si el archivo viene de una
+versión anterior y no tiene alguno de esos campos, se carga igual y la mascota
+se ubica abajo a la derecha del área de trabajo principal (el Arbolito, además,
+apoyado en el piso). La posición de patos y arbolitos solo se actualiza cuando
 las mascotas vienen de la selección guardada o cuando aplicás el selector: una
-ejecución suelta con `--count` o `--pets` no pisa las posiciones guardadas. La
-selección guarda la cantidad de arbolitos, pero **no** su posición: el Arbolito
-siempre aparece en el piso al arrancar. Si el archivo no existe o está
-corrupto, se usa un Gato por defecto. Para pruebas o ejecuciones de humo, la
+ejecución suelta con `--count` o `--pets` no pisa las posiciones guardadas. Si
+el archivo no existe o está corrupto, se usa un Gato por defecto. Para pruebas o ejecuciones de humo, la
 variable de entorno `MASCOTA_VIRTUAL_CONFIG_DIR` reemplaza el directorio de
 configuración.
 
@@ -457,7 +461,7 @@ configuración.
   de trabajo del monitor que tenga debajo. La excepción es el Pato: queda
   exactamente donde lo soltaste, siempre dentro del área de trabajo de algún
   monitor, y recuerda ese lugar para la próxima vez. El Arbolito sí cae al piso
-  del monitor y se queda ahí, pero no recuerda su posición.
+  del monitor, se queda ahí y también recuerda su posición para la próxima vez.
 - Por su cuenta, todas las mascotas alternan caminatas largas (hasta 20 s,
   normalmente entre 8 y 20 s) con pausas cortas (2-5 s; reposo, o sentarse en
   los animales). Cada mascota tiene su propio reloj y cada 25-40 s (al azar,
