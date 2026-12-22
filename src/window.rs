@@ -16,15 +16,16 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW,
-    GetWindowLongPtrW, LoadCursorW, RegisterClassExW, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    TranslateMessage, UpdateLayeredWindow, GWL_EXSTYLE, HWND_TOPMOST, IDC_HAND, MSG,
+    GetWindowLongPtrW, RegisterClassExW, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    TranslateMessage, UpdateLayeredWindow, GWL_EXSTYLE, HCURSOR, HTCLIENT, HWND_TOPMOST, MSG,
     SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
     SW_SHOWNOACTIVATE, ULW_ALPHA, WM_CAPTURECHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
-    WS_POPUP,
+    WM_SETCURSOR, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 use crate::behavior::BehaviorState;
+use crate::cursor;
 use crate::sprite::Image;
 
 /// Everything that must be applied to a pet window in one step: screen
@@ -240,13 +241,12 @@ pub fn register_window_class() -> Result<(), String> {
     unsafe {
         let module = GetModuleHandleW(None::<&PCWSTR>)
             .map_err(|e| format!("GetModuleHandleW failed: {e}"))?;
-        let hand_cursor =
-            LoadCursorW(None, IDC_HAND).map_err(|e| format!("LoadCursorW failed: {e}"))?;
         let wc = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(def_window_proc),
             hInstance: HINSTANCE(module.0),
-            hCursor: hand_cursor,
+            // No class cursor: WM_SETCURSOR picks the open/closed hand.
+            hCursor: HCURSOR::default(),
             lpszClassName: w!("MascotaVirtualPet"),
             ..Default::default()
         };
@@ -265,10 +265,23 @@ unsafe extern "system" fn def_window_proc(
 ) -> LRESULT {
     let id = hwnd.0 as usize;
     match msg {
+        WM_SETCURSOR => {
+            // While captured the pet is pressed/dragged: keep the closed
+            // hand even when the hit test falls outside the client area.
+            let pressed = GetCapture() == hwnd;
+            let over_client = (lparam.0 & 0xFFFF) == HTCLIENT as isize;
+            if pressed || over_client {
+                cursor::apply_cursor(true, pressed);
+                LRESULT(1)
+            } else {
+                DefWindowProcW(hwnd, msg, wparam, lparam)
+            }
+        }
         WM_LBUTTONDOWN => {
             // Layered windows with per-pixel alpha only receive this on an
             // opaque pixel, so transparent clicks keep passing through.
             let _ = SetCapture(hwnd);
+            cursor::apply_cursor(true, true);
             if let Some((cursor_x, cursor_y)) = cursor_position() {
                 push_input_event(PetInputEvent::Start {
                     hwnd: id,
@@ -280,6 +293,7 @@ unsafe extern "system" fn def_window_proc(
         }
         WM_MOUSEMOVE => {
             if GetCapture() == hwnd {
+                cursor::apply_cursor(true, true);
                 if let Some((cursor_x, cursor_y)) = cursor_position() {
                     push_input_event(PetInputEvent::Move {
                         hwnd: id,
@@ -300,11 +314,13 @@ unsafe extern "system" fn def_window_proc(
                     });
                 }
                 let _ = ReleaseCapture();
+                cursor::apply_cursor(true, false);
             }
             LRESULT(0)
         }
         WM_CAPTURECHANGED => {
             if lparam.0 == 0 {
+                cursor::apply_cursor(true, false);
                 push_input_event(PetInputEvent::Cancel { hwnd: id });
             }
             LRESULT(0)
@@ -773,12 +789,29 @@ mod tests {
     }
 
     #[test]
-    fn pet_window_class_uses_hand_cursor() {
+    fn pet_window_class_defers_cursor_to_window_proc() {
         register_window_class().expect("register pet window class");
         let window = PetWindow::new(0, 0, 4, 4).expect("create pet window");
-        let expected = unsafe { LoadCursorW(None, IDC_HAND) }.expect("load hand cursor");
-        let actual = unsafe { GetClassLongPtrW(window.hwnd, GCLP_HCURSOR) };
-        assert_eq!(actual, expected.0 as usize);
+        let class_cursor = unsafe { GetClassLongPtrW(window.hwnd, GCLP_HCURSOR) };
+        assert_eq!(
+            class_cursor, 0,
+            "pet class has no fixed cursor; WM_SETCURSOR chooses open/closed hand"
+        );
+        let result = unsafe {
+            def_window_proc(
+                window.hwnd,
+                windows::Win32::UI::WindowsAndMessaging::WM_SETCURSOR,
+                WPARAM(window.hwnd.0 as usize),
+                LPARAM(windows::Win32::UI::WindowsAndMessaging::HTCLIENT as isize),
+            )
+        };
+        assert_eq!(result.0, 1, "pet window handles WM_SETCURSOR itself");
+        let open = crate::cursor::hand_cursor_handles().0;
+        let actual = unsafe {
+            windows::Win32::UI::WindowsAndMessaging::GetCursor()
+        }
+        .0 as usize;
+        assert_eq!(actual, open, "hovering a pet shows the open-hand cursor");
     }
 
     #[test]

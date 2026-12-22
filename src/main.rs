@@ -4,6 +4,7 @@ mod autostart;
 mod behavior;
 mod cli;
 mod config;
+mod cursor;
 mod icon;
 mod install;
 mod ipc;
