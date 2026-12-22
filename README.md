@@ -335,7 +335,7 @@ píxeles lógicos escalados ×2, igual que los personajes.
 - En reposo se balancea suavemente y parpadea; cada 25-40 s hace uno de sus
   gestos en el lugar: inclina la cabeza como escuchando, asiente, se acicala
   las plumas, hace “¡Cuac!” o muestra una frase para pensar: “Contame…”,
-  “¿Y eso por qué?”, “Paso a paso” o “Tomate un agua”.
+  “¿Y eso por qué?” o “Paso a paso”.
 - **Recordatorios de salud**, siempre activos (no hay nada que prender ni
   apagar) y solo mientras haya al menos un pato en pantalla:
   - **Agua** cada 1 h: “TOMATE UN AGUA”.

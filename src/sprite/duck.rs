@@ -3,7 +3,7 @@
 //! Contract for the art writer:
 //! - States and frame counts: Idle 4 (gentle bob + blink), Dragged 3,
 //!   Squash 4 (click reaction with "¡Cuac!"), HeadTilt 4 (listening), Nod 4,
-//!   Preen 4, Quack 4 (with "¡Cuac!"), DuckThink 4 (one short Spanish
+//!   Preen 4, Quack 4 (with "¡Cuac!"), DuckThink 3 (one short Spanish
 //!   thinking phrase per frame). `frames` returns `Vec::new()` for states the
 //!   duck does not own: it never Walks, Sits, Sleeps or Falls.
 //! - Side view: classic rubber-duck profile looking right, with the orange
@@ -41,11 +41,10 @@ pub(super) const BEAK_MOUTH: Rgba = Rgba::new(122, 54, 26, 255);
 
 /// Short Spanish thinking phrases shown by the DuckThink gesture, one per
 /// animation frame. Kept short so every bubble fits inside the 80x80 frame.
-pub(super) const THINK_PHRASES: [&str; 4] = [
+pub(super) const THINK_PHRASES: [&str; 3] = [
     "CONTAME…",
     "¿Y ESO POR QUÉ?",
     "PASO A PASO",
-    "TOMATE UN AGUA",
 ];
 
 pub(super) const QUACK_TEXT: &str = "¡Cuac!";
@@ -1050,7 +1049,7 @@ mod tests {
         (BehaviorState::Nod, 4, (64, 64)),
         (BehaviorState::Preen, 4, (64, 64)),
         (BehaviorState::Quack, 4, (64, 80)),
-        (BehaviorState::DuckThink, 4, (80, 80)),
+        (BehaviorState::DuckThink, 3, (80, 80)),
     ];
 
     fn overlay_box(frame: &Sprite) -> (u32, u32, u32, u32) {
@@ -1346,13 +1345,12 @@ mod tests {
             );
         }
         assert_eq!(
-            THINK_PHRASES,
-            [
-                "CONTAME…",
-                "¿Y ESO POR QUÉ?",
-                "PASO A PASO",
-                "TOMATE UN AGUA"
-            ]
+            THINK_PHRASES.as_slice(),
+            ["CONTAME…", "¿Y ESO POR QUÉ?", "PASO A PASO"].as_slice()
+        );
+        assert!(
+            !THINK_PHRASES.contains(&"TOMATE UN AGUA"),
+            "DuckThink must not repeat the water reminder phrase"
         );
         let mut unique = THINK_PHRASES.to_vec();
         unique.sort_unstable();

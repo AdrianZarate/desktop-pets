@@ -994,6 +994,9 @@ pub fn frames_for(species: Species, state: BehaviorState) -> Vec<Sprite> {
     }
 }
 
+/// Number of thinking phrases shown by the duck's DuckThink gesture.
+pub(crate) const DUCK_THINK_PHRASE_COUNT: usize = duck::THINK_PHRASES.len();
+
 /// Frames for the duck's pending health reminder: an attention animation
 /// under an unmirrored bubble sized so `text` fits inside the frame.
 pub fn duck_reminder_frames(text: &str) -> Vec<Sprite> {

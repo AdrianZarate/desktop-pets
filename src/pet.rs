@@ -642,7 +642,12 @@ impl Pet {
             let previous_state = self.behavior.state();
             if let Some(next_state) = self.behavior.tick() {
                 if next_state == BehaviorState::DuckThink {
-                    self.duck_phrase = (self.behavior.random_u64() % 4) as usize;
+                    let phrase_count = crate::sprite::DUCK_THINK_PHRASE_COUNT;
+                    self.duck_phrase = if phrase_count == 0 {
+                        0
+                    } else {
+                        (self.behavior.random_u64() % phrase_count as u64) as usize
+                    };
                 }
             }
             if self.behavior.state() == previous_state {
@@ -3261,6 +3266,46 @@ mod tests {
         assert!(
             records.iter().all(|&(_, frame)| frame == phrase),
             "DuckThink must hold one chosen phrase frame: {records:?}"
+        );
+    }
+
+    #[test]
+    fn duck_think_selects_each_remaining_phrase_equally() {
+        let phrase_count = crate::sprite::DUCK_THINK_PHRASE_COUNT;
+        assert_eq!(
+            phrase_count,
+            crate::sprite::frames_for(Species::Duck, BehaviorState::DuckThink).len(),
+            "DuckThink phrase count must match its frame count"
+        );
+        let monitors = [monitor(0, 6000, 1040)];
+        let scale = Species::Duck.scale();
+        let (base_w, base_h) = Species::Duck.canvas_size();
+        let pet_w = (base_w * scale) as i32;
+        let pet_h = (base_h * scale) as i32;
+        let mut seen = vec![0usize; phrase_count];
+        for seed in 1..=300u64 {
+            let mut pet = Pet::new(2500, 1040 - pet_h, Species::Duck, seed, false);
+            let mut previous = pet.state();
+            for _ in 0..120_000 {
+                pet.advance(&monitors, pet_w, pet_h);
+                if previous != pet.state() && pet.state() == BehaviorState::DuckThink {
+                    assert!(
+                        pet.duck_phrase < phrase_count,
+                        "seed {seed} chose DuckThink phrase {} outside 0..{phrase_count}",
+                        pet.duck_phrase
+                    );
+                    seen[pet.duck_phrase] += 1;
+                    break;
+                }
+                previous = pet.state();
+            }
+        }
+        let total: usize = seen.iter().sum();
+        assert_eq!(total, 300, "every seed must reach DuckThink: {seen:?}");
+        let expected = total / phrase_count;
+        assert!(
+            seen.iter().all(|&count| count.abs_diff(expected) <= expected / 4),
+            "each DuckThink phrase must be equally likely: {seen:?}"
         );
     }
 
