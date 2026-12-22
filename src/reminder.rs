@@ -1,6 +1,6 @@
 //! Duck health reminders: wall-clock schedule and merged bubble texts.
 //!
-//! The duck is always on: water every hour, stretch every two hours, eyes
+//! The duck is always on: water every hour, stretch every hour, eyes
 //! every 20 minutes (20-20-20 rule) and posture every 30 minutes. The timers
 //! are measured in wall-clock time (an elapsed `Duration` supplied by the
 //! caller), not in simulation ticks, so a stalled loop or a sleeping PC does
@@ -11,7 +11,7 @@
 use std::time::Duration;
 
 pub const WATER_INTERVAL: Duration = Duration::from_secs(60 * 60);
-pub const STRETCH_INTERVAL: Duration = Duration::from_secs(2 * 60 * 60);
+pub const STRETCH_INTERVAL: Duration = Duration::from_secs(60 * 60);
 pub const EYES_INTERVAL: Duration = Duration::from_secs(20 * 60);
 pub const POSTURE_INTERVAL: Duration = Duration::from_secs(30 * 60);
 /// A gap between two observations longer than this means the loop was
@@ -59,7 +59,7 @@ impl ReminderKind {
     pub fn text(self) -> &'static str {
         match self {
             ReminderKind::Water => "TOMATE UN AGUA",
-            ReminderKind::Stretch => "ESTIRATE",
+            ReminderKind::Stretch => "PARATE Y ESTIRATE",
             ReminderKind::Eyes => "MIRÁ LEJOS 20 S",
             ReminderKind::Posture => "SENTATE BIEN",
         }
@@ -219,7 +219,7 @@ mod tests {
     fn due_times_per_reminder_match_the_configured_intervals() {
         use ReminderKind::*;
         assert_eq!(WATER_INTERVAL, Duration::from_secs(60 * 60));
-        assert_eq!(STRETCH_INTERVAL, Duration::from_secs(2 * 60 * 60));
+        assert_eq!(STRETCH_INTERVAL, Duration::from_secs(60 * 60));
         assert_eq!(EYES_INTERVAL, Duration::from_secs(20 * 60));
         assert_eq!(POSTURE_INTERVAL, Duration::from_secs(30 * 60));
         assert_eq!(Water.interval(), WATER_INTERVAL);
@@ -243,8 +243,13 @@ mod tests {
         );
         let mut r = fresh();
         assert_eq!(
+            drive(&mut r, Duration::ZERO, t(60) - Duration::from_secs(1), true),
+            vec![Eyes, Posture]
+        );
+        let mut r = fresh();
+        assert_eq!(
             drive(&mut r, Duration::ZERO, t(60), true),
-            vec![Water, Eyes, Posture]
+            vec![Water, Stretch, Eyes, Posture]
         );
         let mut r = fresh();
         assert_eq!(
@@ -257,12 +262,16 @@ mod tests {
     fn bubble_text_merges_coincident_reminders_with_short_labels() {
         use ReminderKind::*;
         assert_eq!(Water.text(), "TOMATE UN AGUA");
-        assert_eq!(Stretch.text(), "ESTIRATE");
+        assert_eq!(Stretch.text(), "PARATE Y ESTIRATE");
+        assert_eq!(Stretch.label(), "ESTIRATE");
         assert_eq!(Eyes.text(), "MIRÁ LEJOS 20 S");
         assert_eq!(Posture.text(), "SENTATE BIEN");
         assert_eq!(bubble_text(&[]), None);
         assert_eq!(bubble_text(&[Water]).as_deref(), Some("TOMATE UN AGUA"));
-        assert_eq!(bubble_text(&[Stretch]).as_deref(), Some("ESTIRATE"));
+        assert_eq!(
+            bubble_text(&[Stretch]).as_deref(),
+            Some("PARATE Y ESTIRATE")
+        );
         assert_eq!(bubble_text(&[Eyes]).as_deref(), Some("MIRÁ LEJOS 20 S"));
         assert_eq!(bubble_text(&[Posture]).as_deref(), Some("SENTATE BIEN"));
         assert_eq!(bubble_text(&[Water, Eyes]).as_deref(), Some("AGUA + VISTA"));
@@ -292,11 +301,11 @@ mod tests {
             drive(&mut reminders, t(49) + Duration::from_secs(59), t(50), true),
             vec![Eyes]
         );
-        // Water kept its app-start anchor (due at 60 min); posture was reset
-        // at 30 min (due at 60 min again).
+        // Water and stretch kept their app-start anchors (both due at
+        // 60 min); posture was reset at 30 min (due at 60 min again).
         assert_eq!(
             drive(&mut reminders, t(50), t(60), true),
-            vec![Water, Eyes, Posture]
+            vec![Water, Stretch, Eyes, Posture]
         );
     }
 
@@ -347,32 +356,33 @@ mod tests {
         // The PC sleeps for an hour: one observation a full hour later.
         assert_eq!(
             reminders.sync(t(70), true),
-            vec![Water, Eyes, Posture],
+            vec![Water, Stretch, Eyes, Posture],
             "overdue reminders show once, merged"
         );
         reminders.acknowledge(t(70));
         assert!(reminders.pending(t(70)).is_empty());
-        // Stretch was not due at resume, so its countdown restarted at 70 min:
-        // due at 190 min (70 + 2 h), not at 120 min after app start.
+        // Stretch was due at resume and got acknowledged, so its countdown
+        // restarted at 70 min: due at 130 min (70 + 1 h), not at 60 min
+        // after app start.
         let before = drive(
             &mut reminders,
             t(70),
-            t(189) + Duration::from_secs(59),
+            t(129) + Duration::from_secs(59),
             true,
         );
         assert!(
             !before.contains(&Stretch),
-            "stretch must restart at resume instead of firing at 120 min: {before:?}"
+            "stretch must restart at resume instead of firing at 60 min: {before:?}"
         );
-        let at_resume_plus_two_hours = drive(
+        let at_resume_plus_one_hour = drive(
             &mut reminders,
-            t(189) + Duration::from_secs(59),
-            t(190),
+            t(129) + Duration::from_secs(59),
+            t(130),
             true,
         );
         assert!(
-            at_resume_plus_two_hours.contains(&Stretch),
-            "stretch is due two hours after resume: {at_resume_plus_two_hours:?}"
+            at_resume_plus_one_hour.contains(&Stretch),
+            "stretch is due one hour after resume: {at_resume_plus_one_hour:?}"
         );
     }
 

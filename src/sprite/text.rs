@@ -199,7 +199,7 @@ mod tests {
     fn reminder_texts_have_defined_glyphs_and_n_does_not_read_as_m() {
         for text in [
             "TOMATE UN AGUA",
-            "ESTIRATE",
+            "PARATE Y ESTIRATE",
             "MIRÁ LEJOS 20 S",
             "SENTATE BIEN",
             "AGUA + ESTIRATE + VISTA + POSTURA",

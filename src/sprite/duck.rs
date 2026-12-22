@@ -1000,7 +1000,12 @@ mod tests {
                 "DuckReminder placeholder frame {index} has no bubble"
             );
         }
-        for text in ["TOMATE UN AGUA", "AGUA + VISTA", "SENTATE BIEN"] {
+        for text in [
+            "TOMATE UN AGUA",
+            "AGUA + VISTA",
+            "SENTATE BIEN",
+            "PARATE Y ESTIRATE",
+        ] {
             for (index, frame) in reminder_frames(text).iter().enumerate() {
                 assert!(
                     frame.has_overlay(),

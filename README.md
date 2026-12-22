@@ -341,7 +341,7 @@ píxeles lógicos escalados ×2, igual que los personajes.
   - **Agua** cada 1 h: “TOMATE UN AGUA”.
   - **Vista** cada 20 min (regla 20-20-20): “MIRÁ LEJOS 20 S”.
   - **Postura** cada 30 min: “SENTATE BIEN”.
-  - **Estirarse** cada 2 h: “ESTIRATE”.
+  - **Estirarse** cada 1 h: “PARATE Y ESTIRATE”.
   Los textos van en mayúsculas, como “¡Cuac!”, en un globo que queda en
   pantalla con una animación de atención del pato **hasta que le hacés clic**.
   Ese clic cuenta como acuse de recibo: el pato hace el aplastado con “¡Cuac!”
