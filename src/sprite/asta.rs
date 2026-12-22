@@ -2,12 +2,15 @@
 //!
 //! Chibi Asta: messy spiky ash-blond hair, big determined green eyes, black
 //! headband, Black Bulls short black cape/robe with a gold bull emblem over a
-//! dark sleeveless top, muscular bare arms, dark pants and boots. His huge
-//! black Demon-Slayer greatsword (broad chipped/rusty edge, bandage-wrapped
-//! hilt, gold guard) rides diagonally on his back and is swung with both hands
-//! during AstaSlash. In AstaBlackForm he grows a single black horn, his right
-//! arm blackens with crimson anti-magic cracks, and one ragged black-and-white
-//! demon wing unfurls in a flickering dark aura.
+//! dark sleeveless top, muscular bare arms, dark pants and boots. He carries
+//! his worn five-leaf grimoire in a holster at his hip and draws his huge black
+//! Demon-Slayer greatsword (broad chipped/rusty edge, bandage-wrapped hilt,
+//! gold guard) out of it during AstaSlash, returning it afterwards. In
+//! AstaBlackForm his right arm (screen-left) blackens with crimson anti-magic
+//! cracks, a single black horn grows from the same side, and one ragged
+//! black-and-white demon wing unfurls on that side in a flickering dark aura;
+//! those asymmetric details live on the unmirrored details layer so they never
+//! swap sides when he faces left.
 
 use super::*;
 use crate::behavior::BehaviorState;
@@ -62,6 +65,13 @@ const BLACK_ARM_LIGHT: Rgba = Rgba::new(62, 60, 78, 255);
 const WING_BLACK: Rgba = Rgba::new(22, 20, 28, 255);
 const WING_BONE: Rgba = Rgba::new(240, 240, 246, 255);
 const WING_MEMBRANE: Rgba = Rgba::new(198, 200, 210, 255);
+const GRIMOIRE: Rgba = Rgba::new(72, 56, 50, 255);
+const GRIMOIRE_LIGHT: Rgba = Rgba::new(120, 96, 80, 255);
+const GRIMOIRE_SHADE: Rgba = Rgba::new(42, 30, 34, 255);
+const GRIMOIRE_PAGES: Rgba = Rgba::new(226, 212, 180, 255);
+const GRIMOIRE_PAGES_SHADE: Rgba = Rgba::new(172, 152, 124, 255);
+const GRIMOIRE_CLOVER: Rgba = Rgba::new(210, 184, 92, 255);
+const GRIMOIRE_GLOW: Rgba = Rgba::new(255, 236, 170, 255);
 
 const FEET_Y: i32 = 63;
 const BODY_CX: i32 = 32;
@@ -748,10 +758,131 @@ fn draw_greatsword(
     canvas.set(guard.0, guard.1, GOLD_LIGHT);
 }
 
-fn draw_sword_on_back(canvas: &mut Canvas, cx: i32, oy: i32, sway: i32, chip_phase: i32) {
-    let guard = (cx + 14 + sway, 16 + oy);
-    let tip = (cx - 25 + sway / 2, 47 + oy);
-    draw_greatsword(canvas, guard, tip, 5, chip_phase);
+#[cfg(test)]
+fn is_grimoire_color(pixel: Rgba) -> bool {
+    matches!(
+        pixel,
+        GRIMOIRE
+            | GRIMOIRE_LIGHT
+            | GRIMOIRE_SHADE
+            | GRIMOIRE_PAGES
+            | GRIMOIRE_PAGES_SHADE
+            | GRIMOIRE_CLOVER
+            | GRIMOIRE_GLOW
+    )
+}
+
+/// Closed worn grimoire tucked at his left hip (screen-left), with the
+/// five-leaf clover emblem on its cover.
+fn draw_grimoire_closed(details: &mut Canvas, cx: i32, oy: i32) {
+    let x0 = cx - 11;
+    let y0 = 44 + oy;
+    details.fill_rect(x0, y0, x0 + 6, y0 + 7, GRIMOIRE);
+    details.fill_rect(x0, y0, x0 + 1, y0 + 7, GRIMOIRE_SHADE);
+    details.fill_rect(x0 + 2, y0, x0 + 5, y0, GRIMOIRE_LIGHT);
+    details.fill_rect(x0 + 6, y0 + 1, x0 + 6, y0 + 6, GRIMOIRE_LIGHT);
+    // Worn tattered corners and ragged page block.
+    details.set(x0 + 6, y0 + 7, Rgba::transparent());
+    details.set(x0 + 5, y0 + 7, Rgba::transparent());
+    details.fill_rect(x0 + 1, y0 + 8, x0 + 4, y0 + 8, GRIMOIRE_PAGES);
+    details.set(x0 + 3, y0 + 8, GRIMOIRE_PAGES_SHADE);
+    details.set(x0, y0 + 8, GRIMOIRE_SHADE);
+    // Five-leaf clover emblem.
+    let ex = x0 + 4;
+    let ey = y0 + 3;
+    details.set(ex, ey, GRIMOIRE_SHADE);
+    details.set(ex, ey - 2, GRIMOIRE_CLOVER);
+    details.set(ex - 1, ey - 1, GRIMOIRE_CLOVER);
+    details.set(ex + 1, ey - 1, GRIMOIRE_CLOVER);
+    details.set(ex - 1, ey + 1, GRIMOIRE_CLOVER);
+    details.set(ex + 1, ey + 1, GRIMOIRE_CLOVER);
+    details.set(ex, ey + 2, GRIMOIRE_PAGES_SHADE);
+}
+
+/// Floating open grimoire that the sword is drawn out of or returned into.
+fn draw_grimoire_open(details: &mut Canvas, cx: i32, cy: i32, phase: i32) {
+    // Dark tattered cover.
+    details.fill_rect(cx - 9, cy - 3, cx - 1, cy + 6, GRIMOIRE);
+    details.fill_rect(cx + 1, cy - 3, cx + 9, cy + 6, GRIMOIRE);
+    details.fill_rect(cx, cy - 4, cx, cy + 7, GRIMOIRE_SHADE);
+    details.fill_rect(cx - 9, cy + 6, cx - 1, cy + 6, GRIMOIRE_SHADE);
+    details.fill_rect(cx + 1, cy + 6, cx + 9, cy + 6, GRIMOIRE_SHADE);
+    // Tattered outer corners.
+    details.set(cx - 9, cy - 3, Rgba::transparent());
+    details.set(cx + 9, cy - 3, Rgba::transparent());
+    details.set(cx - 9, cy + 6, Rgba::transparent());
+    details.set(cx + 9, cy + 6, Rgba::transparent());
+    // Open parchment pages.
+    details.fill_rect(cx - 8, cy - 2, cx - 1, cy + 5, GRIMOIRE_PAGES);
+    details.fill_rect(cx + 1, cy - 2, cx + 8, cy + 5, GRIMOIRE_PAGES);
+    details.fill_rect(cx - 8, cy + 5, cx - 1, cy + 5, GRIMOIRE_PAGES_SHADE);
+    details.fill_rect(cx + 1, cy + 5, cx + 8, cy + 5, GRIMOIRE_PAGES_SHADE);
+    // Worn ink lines on the pages.
+    for row in [cy, cy + 2, cy + 4] {
+        details.fill_rect(cx - 6, row, cx - 2, row, GRIMOIRE_PAGES_SHADE);
+        details.fill_rect(cx + 2, row, cx + 6, row, GRIMOIRE_PAGES_SHADE);
+    }
+    // Five-leaf clover on the right page.
+    let ex = cx + 4;
+    let ey = cy + 1;
+    details.set(ex, ey, GRIMOIRE_CLOVER);
+    details.set(ex, ey - 1, GRIMOIRE_CLOVER);
+    details.set(ex - 1, ey, GRIMOIRE_CLOVER);
+    details.set(ex + 1, ey, GRIMOIRE_CLOVER);
+    details.set(ex, ey + 1, GRIMOIRE_CLOVER);
+    // Faint golden glow flickering around the open book.
+    let spark = phase.rem_euclid(2);
+    details.set(cx - 11 + spark, cy - 1, GRIMOIRE_GLOW);
+    details.set(cx + 11 - spark, cy + 2, GRIMOIRE_GLOW);
+    details.set(cx - 4 + spark, cy - 6, GRIMOIRE_GLOW);
+    details.set(cx + 5 - spark, cy - 6, GRIMOIRE_GLOW);
+}
+
+/// Keeps the demon wing behind his body and cape like the original draw order.
+fn mask_wing_behind_body(details: &mut Canvas, base: &Canvas) {
+    for (index, pixel) in details.pixels.iter_mut().enumerate() {
+        if !matches!(*pixel, WING_BLACK | WING_BONE | WING_MEMBRANE) {
+            continue;
+        }
+        if base.pixels[index].a != 0 {
+            *pixel = Rgba::transparent();
+        }
+    }
+}
+
+/// Gives unmirrored detail art a dark outline wherever the base silhouette
+/// leaves a gap.
+fn outline_details(details: &mut Canvas, base: &Canvas) {
+    let source = details.pixels.clone();
+    let width = details.width as i32;
+    let height = details.height as i32;
+    for y in 0..height {
+        for x in 0..width {
+            let index = (y * width + x) as usize;
+            if source[index].a != 0 || base.pixels[index].a != 0 {
+                continue;
+            }
+            let touches = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|&(dx, dy)| {
+                let nx = x + dx;
+                let ny = y + dy;
+                if nx < 0 || ny < 0 || nx >= width || ny >= height {
+                    return false;
+                }
+                source[(ny * width + nx) as usize].a != 0
+            });
+            if touches {
+                details.pixels[index] = OUTLINE;
+            }
+        }
+    }
+}
+
+/// Finalizes an Asta frame with his unmirrored details layer (grimoire and the
+/// asymmetric Black Form arm, horn and wing) anchored to the body centre.
+fn finish_asta(canvas: Canvas, mut details: Canvas, effects: impl FnOnce(&mut Canvas)) -> Sprite {
+    mask_wing_behind_body(&mut details, &canvas);
+    outline_details(&mut details, &canvas);
+    finish_layered(canvas, None, Some((details, BODY_CX)), effects)
 }
 
 fn lerp_i(a: i32, b: i32, t: f64) -> i32 {
@@ -1062,8 +1193,8 @@ fn idle(index: usize) -> Sprite {
     };
     let oy = bob;
     let mut canvas = character_canvas();
+    let mut details = character_canvas();
     draw_cape(&mut canvas, cx, oy, cape);
-    draw_sword_on_back(&mut canvas, cx, oy, 0, index as i32);
     draw_legs(&mut canvas, cx, oy, [Leg::plant(-5), Leg::plant(5)]);
     draw_hips(&mut canvas, cx, oy);
     draw_torso(&mut canvas, cx, 37 + oy);
@@ -1075,7 +1206,8 @@ fn idle(index: usize) -> Sprite {
         0,
     );
     arms_relaxed(&mut canvas, cx, oy, swing, -swing);
-    finish(canvas)
+    draw_grimoire_closed(&mut details, cx, oy);
+    finish_asta(canvas, details, |_| {})
 }
 
 fn walk(index: usize) -> Sprite {
@@ -1118,20 +1250,15 @@ fn walk(index: usize) -> Sprite {
     let oy = bob;
     let face = Face::new(Eyes::Open, Mouth::Smile).hair(lean);
     let mut canvas = character_canvas();
+    let mut details = character_canvas();
     draw_cape(&mut canvas, cx, oy, cape);
-    draw_sword_on_back(
-        &mut canvas,
-        cx,
-        oy,
-        if index % 2 == 0 { -1 } else { 1 },
-        index as i32,
-    );
     draw_legs(&mut canvas, cx, oy, legs);
     draw_hips(&mut canvas, cx, oy);
     draw_torso(&mut canvas, cx, 37 + oy);
     draw_head(&mut canvas, cx, 24 + oy, &face, 0);
     arms_relaxed(&mut canvas, cx, oy, swing_l, swing_r);
-    finish(canvas)
+    draw_grimoire_closed(&mut details, cx, oy);
+    finish_asta(canvas, details, |_| {})
 }
 
 struct SlashPose {
@@ -1150,34 +1277,82 @@ struct SlashPose {
 
 fn slash(index: usize) -> Sprite {
     let index = index % 8;
-    let cx = BODY_CX;
-    if index == 7 {
-        let oy = 0;
-        let face = Face::new(Eyes::Open, Mouth::Smile);
-        let mut canvas = character_canvas();
-        draw_cape(&mut canvas, cx, oy, Cape::still());
-        draw_sword_on_back(&mut canvas, cx, oy, 0, 7);
-        draw_legs(&mut canvas, cx, oy, [Leg::plant(-5), Leg::plant(5)]);
-        draw_hips(&mut canvas, cx, oy);
-        draw_torso(&mut canvas, cx, 37 + oy);
-        draw_head(&mut canvas, cx, 24 + oy, &face, 0);
-        arms_relaxed(&mut canvas, cx, oy, 0, 0);
-        return finish(canvas);
+    match index {
+        0 => slash_draw(),
+        7 => slash_return(),
+        _ => slash_swing(index),
     }
+}
+
+fn slash_draw() -> Sprite {
+    let cx = BODY_CX;
+    let oy = 0;
+    let face = Face::new(Eyes::Fierce, Mouth::Grit).hair(-1);
+    let guard = (17, 34);
+    let tip = (12, 6);
+    let mut canvas = character_canvas();
+    let mut details = character_canvas();
+    draw_cape(&mut canvas, cx, oy, Cape { sway: -1, lift: 1 });
+    draw_greatsword(&mut canvas, guard, tip, 4, 0);
+    draw_legs(&mut canvas, cx, oy, [Leg::plant(-5), Leg::plant(5)]);
+    draw_hips(&mut canvas, cx, oy);
+    draw_torso(&mut canvas, cx, 37 + oy);
+    draw_head(&mut canvas, cx, 24 + oy, &face, 0);
+    // His right arm (screen-left) reaches for the hilt emerging from the book.
+    draw_arm(
+        &mut canvas,
+        (cx - 8, 39 + oy),
+        (cx - 12, 36 + oy),
+        (18, 31),
+        ArmStyle::Skin,
+    );
+    draw_arm(
+        &mut canvas,
+        (cx + 8, 39 + oy),
+        (cx + 13, 44 + oy),
+        (cx + 13, 50 + oy),
+        ArmStyle::Skin,
+    );
+    draw_grimoire_open(&mut details, 15, 37, 0);
+    finish_asta(canvas, details, |_| {})
+}
+
+fn slash_return() -> Sprite {
+    let cx = BODY_CX;
+    let oy = 0;
+    let face = Face::new(Eyes::Open, Mouth::Smile);
+    let guard = (22, 31);
+    let tip = (17, 45);
+    let mut canvas = character_canvas();
+    let mut details = character_canvas();
+    draw_cape(&mut canvas, cx, oy, Cape::still());
+    draw_greatsword(&mut canvas, guard, tip, 4, 7);
+    draw_legs(&mut canvas, cx, oy, [Leg::plant(-5), Leg::plant(5)]);
+    draw_hips(&mut canvas, cx, oy);
+    draw_torso(&mut canvas, cx, 37 + oy);
+    draw_head(&mut canvas, cx, 24 + oy, &face, 0);
+    let (hand_a, _) = grip_hands(guard, tip);
+    draw_arm(
+        &mut canvas,
+        (cx - 8, 39 + oy),
+        (cx - 11, 35 + oy),
+        hand_a,
+        ArmStyle::Skin,
+    );
+    draw_arm(
+        &mut canvas,
+        (cx + 8, 39 + oy),
+        (cx + 13, 43 + oy),
+        (cx + 13, 50 + oy),
+        ArmStyle::Skin,
+    );
+    draw_grimoire_open(&mut details, 15, 43, 1);
+    finish_asta(canvas, details, |_| {})
+}
+
+fn slash_swing(index: usize) -> Sprite {
+    let cx = BODY_CX;
     let pose = match index {
-        0 => SlashPose {
-            bob: 1,
-            legs: [Leg::plant(-6), Leg::plant(6)],
-            face: Face::new(Eyes::Fierce, Mouth::Grit).head(-1, 1).hair(-1),
-            cape: Cape { sway: 1, lift: 0 },
-            guard: (40, 33),
-            tip: (14, 6),
-            front: false,
-            two_handed: true,
-            left_hand: (0, 0),
-            smear: None,
-            burst: false,
-        },
         1 => SlashPose {
             bob: 1,
             legs: [Leg::plant(-6), Leg::plant(8)],
@@ -1259,6 +1434,7 @@ fn slash(index: usize) -> Sprite {
     };
     let oy = pose.bob;
     let mut canvas = character_canvas();
+    let mut details = character_canvas();
     if !pose.front {
         draw_greatsword(&mut canvas, pose.guard, pose.tip, 4, index as i32);
     }
@@ -1293,7 +1469,8 @@ fn slash(index: usize) -> Sprite {
             draw_grip_fist(&mut canvas, hand_a);
         }
     }
-    finish_layered(canvas, None, None, |effects| {
+    draw_grimoire_closed(&mut details, cx, oy);
+    finish_asta(canvas, details, |effects| {
         if let Some((radius, a0, a1)) = pose.smear {
             draw_slash_arc(effects, 33, 34, radius, a0, a1, AURA_LIGHT);
             draw_slash_arc(effects, 33, 34, radius - 2.0, a0 + 0.1, a1 - 0.05, AURA);
@@ -1335,7 +1512,7 @@ fn black_form(index: usize) -> Sprite {
         [Leg::plant(-4), Leg::plant(5)]
     };
     let mut canvas = character_canvas();
-    draw_wing(&mut canvas, cx, oy, wing_spread, wing_flap);
+    let mut details = character_canvas();
     draw_cape(
         &mut canvas,
         cx,
@@ -1345,7 +1522,6 @@ fn black_form(index: usize) -> Sprite {
             lift: cape_lift,
         },
     );
-    draw_sword_on_back(&mut canvas, cx, oy, -1 + (index as i32 % 2), index as i32);
     draw_legs(&mut canvas, cx, oy, legs);
     draw_hips(&mut canvas, cx, oy);
     draw_torso(&mut canvas, cx, 37 + oy);
@@ -1354,27 +1530,40 @@ fn black_form(index: usize) -> Sprite {
         cx + face.head_dx,
         24 + oy + face.head_dy,
         &face,
+        0,
+    );
+    // Asymmetric Black Form anatomy lives on the unmirrored details layer so
+    // his right arm (screen-left), horn and wing keep their body side when
+    // facing left.
+    draw_grimoire_closed(&mut details, cx, oy);
+    draw_wing(&mut details, cx, oy, wing_spread, wing_flap);
+    draw_horn(
+        &mut details,
+        cx + face.head_dx,
+        24 + oy + face.head_dy,
         horn_growth,
     );
-    let l_sh = (cx - 8, 39 + oy);
-    draw_arm(
-        &mut canvas,
-        l_sh,
-        (cx - 13, 44 + oy),
-        (cx - 13, 49 + oy - (index as i32 % 2)),
-        ArmStyle::Skin,
-    );
-    let r_style = if index >= 1 {
+    let dark_style = if index >= 1 {
         ArmStyle::Dark
     } else {
         ArmStyle::Skin
     };
     let raise = [0, 2, 4, 6, 8, 7, 8, 7][index];
-    let r_sh = (cx + 8, 39 + oy);
-    let r_elbow = (cx + 13, 38 + oy - raise / 2);
-    let r_hand = (cx + 18, 35 + oy - raise);
-    draw_arm(&mut canvas, r_sh, r_elbow, r_hand, r_style);
-    finish_layered(canvas, None, None, |effects| {
+    // His right arm stays on screen-left and blackens/raises there.
+    let r_sh = (cx - 8, 39 + oy);
+    let r_elbow = (cx - 13, 38 + oy - raise / 2);
+    let r_hand = (cx - 18, 35 + oy - raise);
+    draw_arm(&mut details, r_sh, r_elbow, r_hand, dark_style);
+    // His left arm stays on screen-right.
+    let l_sh = (cx + 8, 39 + oy);
+    draw_arm(
+        &mut details,
+        l_sh,
+        (cx + 13, 44 + oy),
+        (cx + 13, 49 + oy - (index as i32 % 2)),
+        ArmStyle::Skin,
+    );
+    finish_asta(canvas, details, |effects| {
         draw_black_aura(effects, index, intensity);
     })
 }
@@ -1450,7 +1639,6 @@ fn shout(index: usize) -> Sprite {
     let oy = bob;
     let mut canvas = character_canvas();
     draw_cape(&mut canvas, cx, oy, cape);
-    draw_sword_on_back(&mut canvas, cx, oy, 0, index as i32);
     draw_legs(&mut canvas, cx, oy, legs);
     draw_hips(&mut canvas, cx, oy);
     draw_torso(&mut canvas, cx, 37 + oy);
@@ -1478,7 +1666,9 @@ fn shout(index: usize) -> Sprite {
         ArmStyle::Skin,
     );
     let head_cy = 24 + oy + face.head_dy;
-    finish_layered(canvas, None, None, |effects| {
+    let mut details = character_canvas();
+    draw_grimoire_closed(&mut details, cx, oy);
+    finish_asta(canvas, details, |effects| {
         if mark_strength > 0 {
             draw_shout_marks(effects, cx, head_cy, index as i32, mark_strength);
         }
@@ -1529,14 +1719,8 @@ fn dragged(index: usize) -> Sprite {
     let oy = bob;
     let face = face.hair(lean);
     let mut canvas = character_canvas();
+    let mut details = character_canvas();
     draw_cape(&mut canvas, cx, oy, cape);
-    draw_sword_on_back(
-        &mut canvas,
-        cx,
-        oy,
-        if index % 2 == 0 { -1 } else { 1 },
-        index as i32,
-    );
     draw_legs(&mut canvas, cx, oy, legs);
     draw_hips(&mut canvas, cx, oy);
     draw_torso(&mut canvas, cx, 37 + oy);
@@ -1563,7 +1747,8 @@ fn dragged(index: usize) -> Sprite {
         (right_hand.0, right_hand.1 + oy),
         ArmStyle::Skin,
     );
-    finish(canvas)
+    draw_grimoire_closed(&mut details, cx, oy);
+    finish_asta(canvas, details, |_| {})
 }
 
 fn falling(index: usize) -> Sprite {
@@ -1610,14 +1795,8 @@ fn falling(index: usize) -> Sprite {
     let oy = bob;
     let face = face.hair(lean);
     let mut canvas = character_canvas();
+    let mut details = character_canvas();
     draw_cape(&mut canvas, cx, oy, cape);
-    draw_sword_on_back(
-        &mut canvas,
-        cx,
-        oy,
-        if index % 2 == 0 { 1 } else { -1 },
-        index as i32,
-    );
     draw_legs(&mut canvas, cx, oy, legs);
     draw_hips(&mut canvas, cx, oy);
     draw_torso(&mut canvas, cx, 37 + oy);
@@ -1644,7 +1823,8 @@ fn falling(index: usize) -> Sprite {
         (right_hand.0, right_hand.1 + oy),
         ArmStyle::Skin,
     );
-    finish(canvas)
+    draw_grimoire_closed(&mut details, cx, oy);
+    finish_asta(canvas, details, |_| {})
 }
 
 #[cfg(test)]
@@ -1901,6 +2081,141 @@ mod tests {
         assert!(
             top_opaque_row(&shout[0]) > top_opaque_row(&shout[3]),
             "the crouch must sit visibly lower than the fist pump"
+        );
+    }
+
+    fn is_sword_color(pixel: Rgba) -> bool {
+        matches!(
+            pixel,
+            SWORD | SWORD_EDGE | SWORD_LIGHT | SWORD_RUST | SWORD_RUST_LIGHT | WRAP | WRAP_SHADE | WRAP_LINE
+        )
+    }
+
+    #[test]
+    fn asta_carries_grimoire_at_side_without_sword_on_back() {
+        for state in [
+            BehaviorState::Idle,
+            BehaviorState::Walk,
+            BehaviorState::AstaShout,
+            BehaviorState::Dragged,
+            BehaviorState::Falling,
+            BehaviorState::AstaBlackForm,
+        ] {
+            for (index, frame) in frames(state).iter().enumerate() {
+                let sword = count_where(frame, is_sword_color);
+                assert_eq!(
+                    sword, 0,
+                    "{state:?} frame {index} must not carry the sword on his back"
+                );
+                let grimoire = count_in_region(frame, 0, 40, 38, 56, is_grimoire_color);
+                assert!(
+                    grimoire >= 8,
+                    "{state:?} frame {index} needs his grimoire at his side, got {grimoire}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn black_form_blackened_arm_stays_on_screen_left_when_facing_either_way() {
+        let form = frames(BehaviorState::AstaBlackForm);
+        for (index, frame) in form.iter().enumerate() {
+            for (facing, sprite) in [
+                ("right", frame.clone()),
+                ("left", frame.flip_horizontal()),
+            ] {
+                let left = count_in_region(&sprite, 0, 32, 30, 58, |p| {
+                    matches!(p, BLACK_ARM | BLACK_ARM_LIGHT)
+                });
+                let right = count_in_region(&sprite, 32, 64, 30, 58, |p| {
+                    matches!(p, BLACK_ARM | BLACK_ARM_LIGHT)
+                });
+                assert_eq!(
+                    right, 0,
+                    "black form frame {index} {facing} has black arm pixels on screen-right"
+                );
+                if index >= 1 {
+                    assert!(
+                        left >= 10,
+                        "black form frame {index} {facing} needs the blackened right arm on screen-left, got {left}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn black_form_horn_and_wing_stay_on_screen_left_side_in_both_facings() {
+        let form = frames(BehaviorState::AstaBlackForm);
+        for (index, frame) in form.iter().enumerate() {
+            for (facing, sprite) in [
+                ("right", frame.clone()),
+                ("left", frame.flip_horizontal()),
+            ] {
+                let wing_left = count_in_region(&sprite, 0, 32, 6, 50, |p| {
+                    matches!(p, WING_MEMBRANE | WING_BONE)
+                });
+                let wing_right = count_in_region(&sprite, 32, 64, 6, 50, |p| {
+                    matches!(p, WING_MEMBRANE | WING_BONE)
+                });
+                assert_eq!(
+                    wing_right, 0,
+                    "black form frame {index} {facing} mirrors the demon wing to screen-right"
+                );
+                let horn_left = count_in_region(&sprite, 0, 32, 0, 15, |p| {
+                    matches!(p, HORN | HORN_LIGHT)
+                });
+                let horn_right = count_in_region(&sprite, 32, 64, 0, 15, |p| {
+                    matches!(p, HORN | HORN_LIGHT)
+                });
+                assert_eq!(
+                    horn_right, 0,
+                    "black form frame {index} {facing} mirrors the horn to screen-right"
+                );
+                if index == form.len() - 1 {
+                    assert!(wing_left >= 8, "black form needs a visible white wing");
+                    assert!(horn_left >= 2, "black form needs the dark horn on screen-left");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn slash_draws_sword_from_open_grimoire_and_returns_it() {
+        let slash = frames(BehaviorState::AstaSlash);
+        assert_eq!(slash.len(), 8);
+        let near_grimoire = |frame: &Sprite| {
+            let mut grimoire = Vec::new();
+            let mut sword = Vec::new();
+            for y in 0..frame.height() {
+                for x in 0..frame.width() {
+                    let pixel = frame.pixel(x, y);
+                    if is_grimoire_color(pixel) {
+                        grimoire.push((x as i32, y as i32));
+                    }
+                    if matches!(pixel, SWORD_LIGHT | SWORD_EDGE | SWORD_RUST_LIGHT) {
+                        sword.push((x as i32, y as i32));
+                    }
+                }
+            }
+            grimoire.iter().any(|&(gx, gy)| {
+                sword.iter()
+                    .any(|&(sx, sy)| (gx - sx).abs() <= 3 && (gy - sy).abs() <= 3)
+            })
+        };
+        for (index, frame) in slash.iter().enumerate() {
+            assert!(
+                count_where(frame, is_grimoire_color) >= 8,
+                "slash frame {index} needs his grimoire"
+            );
+        }
+        assert!(
+            near_grimoire(&slash[0]),
+            "slash frame 0 must show the sword emerging from the grimoire"
+        );
+        assert!(
+            near_grimoire(&slash[7]),
+            "slash frame 7 must show the sword returning into the grimoire"
         );
     }
 
