@@ -139,7 +139,7 @@ Opciones:
   versión actual y la última (o el enlace a la release si no se puede
   actualizar sola) y sale; no se puede combinar con otras opciones
 - `--version` — muestra la versión instalada (por ejemplo
-  `mascota-virtual 0.7.1`) y sale
+  `mascota-virtual 0.7.2`) y sale
 - `--help` — muestra la ayuda y sale
 
 Especies disponibles: **Gato**, **Perro**, **Vaca**, **Caballo**, **Pollo**,
@@ -422,7 +422,7 @@ el momento (sin necesidad de tocar **Soltar mascotas**), se lee al abrir el
 selector y se vuelve a consultar periódicamente y al recuperar el foco para
 reflejar cambios hechos desde la bandeja. Si falla, se muestra un mensaje en el
 pie y la casilla conserva el estado real del registro. En el pie también se
-muestra discretamente la versión actual (por ejemplo `v0.7.1`). Si hay una
+muestra discretamente la versión actual (por ejemplo `v0.7.2`). Si hay una
 versión nueva disponible, arriba de las tarjetas aparece el aviso **Hay una
 nueva versión: vX.Y.Z** con el botón **Actualizar**: al hacer clic el selector
 le pide a la app principal que descargue, verifique y aplique la actualización
@@ -609,7 +609,9 @@ La app se actualiza sola desde las Releases de
 [github.com/AdrianZarate/desktop-pets](https://github.com/AdrianZarate/desktop-pets/releases):
 
 - Al arrancar (unos 30 segundos después) y cada 24 horas consulta la última
-  Release publicada. Si la etiqueta `vX.Y.Z` es más nueva que la versión de la
+  Release publicada. Al abrir el selector se consulta GitHub en el momento
+  (si falla por falta de conexión o límite de la API, se usa el último
+  resultado guardado). Si la etiqueta `vX.Y.Z` es más nueva que la versión de la
   app, avisa con una notificación en la bandeja, agrega la opción
   **Actualizar a vX.Y.Z** en el menú y muestra el aviso **Hay una nueva versión** con el
   botón **Actualizar** en el selector. Nunca actualiza sin que hagas clic.

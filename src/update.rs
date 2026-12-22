@@ -101,6 +101,27 @@ pub fn check_latest_release_cached() -> Result<CheckOutcome, String> {
     }
     check_latest_release()
 }
+pub fn check_latest_release_fresh_or_cached() -> Result<CheckOutcome, String> {
+    let cached =
+        config::config_dir().and_then(|dir| load_cached_update(&dir, now_unix_secs()));
+    check_latest_release_fresh_or_cached_with(check_latest_release, cached, current_version())
+}
+pub fn check_latest_release_fresh_or_cached_with<F>(
+    fetch: F,
+    cached: Option<CheckOutcome>,
+    current: Version,
+) -> Result<CheckOutcome, String>
+where
+    F: FnOnce() -> Result<CheckOutcome, String>,
+{
+    match fetch() {
+        Ok(outcome) => Ok(outcome),
+        Err(error) => match cached {
+            Some(outcome) => Ok(normalize_cached_outcome(outcome, current)),
+            None => Err(error),
+        },
+    }
+}
 struct DeadlineReader<'a, R> {
     inner: &'a mut R,
     deadline: Instant,
@@ -1762,6 +1783,75 @@ mod tests {
         );
         std::fs::write(temp.path().join(UPDATE_CACHE_FILE), "no json").unwrap();
         assert_eq!(load_cached_update(temp.path(), 1_000), None);
+    }
+
+    fn available_outcome(tag: &str) -> CheckOutcome {
+        let version = Version::parse_tag(tag).expect("valid version");
+        let release_page =
+            format!("https://github.com/AdrianZarate/desktop-pets/releases/tag/{tag}");
+        CheckOutcome::Available {
+            version,
+            release_page: release_page.clone(),
+            installable: Some(InstallableUpdate {
+                version,
+                exe_url: "https://github.com/a/b/mascota-virtual.exe".to_string(),
+                sha_url: "https://github.com/a/b/mascota-virtual.exe.sha256".to_string(),
+                release_page,
+            }),
+        }
+    }
+
+    #[test]
+    fn fresh_check_wins_over_stale_cached_up_to_date() {
+        let current = Version::parse_tag("v0.7.1").unwrap();
+        let cached = Some(CheckOutcome::UpToDate { latest: current });
+        let fresh = available_outcome("v0.7.2");
+        let fetch_calls = std::cell::Cell::new(0usize);
+        let result = check_latest_release_fresh_or_cached_with(
+            || {
+                fetch_calls.set(fetch_calls.get() + 1);
+                Ok(fresh.clone())
+            },
+            cached,
+            current,
+        );
+        assert_eq!(result, Ok(fresh));
+        assert_eq!(fetch_calls.get(), 1);
+    }
+
+    #[test]
+    fn fresh_check_failure_falls_back_to_cached_outcome() {
+        let current = Version::parse_tag("v0.7.1").unwrap();
+        let cached = available_outcome("v0.7.2");
+        let result = check_latest_release_fresh_or_cached_with(
+            || Err("no se pudo consultar GitHub".to_string()),
+            Some(cached.clone()),
+            current,
+        );
+        assert_eq!(result, Ok(cached));
+        let stale = available_outcome("v0.7.0");
+        let result = check_latest_release_fresh_or_cached_with(
+            || Err("no se pudo consultar GitHub".to_string()),
+            Some(stale),
+            current,
+        );
+        assert_eq!(
+            result,
+            Ok(CheckOutcome::UpToDate {
+                latest: Version::parse_tag("v0.7.0").unwrap()
+            })
+        );
+    }
+
+    #[test]
+    fn fresh_check_failure_without_cache_returns_error() {
+        let current = Version::parse_tag("v0.7.1").unwrap();
+        let result = check_latest_release_fresh_or_cached_with(
+            || Err("no se pudo consultar GitHub".to_string()),
+            None,
+            current,
+        );
+        assert_eq!(result, Err("no se pudo consultar GitHub".to_string()));
     }
 
     #[test]
