@@ -382,13 +382,21 @@ pub fn restore_arbolito_position(
         return Some(base);
     }
     let step_x = (pet_w / 2).max(16);
+    let max_span = monitors
+        .iter()
+        .map(|monitor| monitor.work.width())
+        .max()
+        .unwrap_or(0);
+    let reach = ((max_span + step_x - 1) / step_x).max(1) as i32 + 1;
     let mut candidate = base;
-    for attempt in 1..=64i32 {
+    for attempt in 1..=reach * 2 {
+        let distance = step_x * ((attempt + 1) / 2);
+        let direction = if attempt % 2 == 1 { -1 } else { 1 };
         let (clamped_x, floor) =
-            crate::pet::resolve_floor(monitors, base.0 - step_x * attempt, pet_w)?;
+            crate::pet::resolve_floor(monitors, base.0 + direction * distance, pet_w)?;
         candidate = (clamped_x, floor - pet_h);
         if !occupied.contains(&candidate) {
-            break;
+            return Some(candidate);
         }
     }
     Some(candidate)
@@ -708,6 +716,30 @@ mod tests {
         assert!(is_inside_work_area(&monitors, duplicate.0, duplicate.1, pet, pet));
         assert_eq!(duplicate.1 + pet, 1040, "offset duplicate stays grounded");
         assert_eq!(restore_arbolito_position(&[], None, pet, pet, &[]), None);
+    }
+
+    #[test]
+    fn restore_arbolito_offsets_duplicates_at_clamped_left_edge() {
+        let monitors = [full_monitor(0, 0, 1920, 1040, true)];
+        let pet = 128;
+        let first =
+            restore_arbolito_position(&monitors, Some((-900, 200)), pet, pet, &[]).unwrap();
+        assert_eq!(first, (0, 912));
+        let second =
+            restore_arbolito_position(&monitors, Some((-900, 200)), pet, pet, &[first]).unwrap();
+        assert_ne!(second, first, "clamped left-edge duplicates must not overlap");
+        assert!(is_inside_work_area(&monitors, second.0, second.1, pet, pet));
+        assert_eq!(second.1 + pet, 1040, "offset duplicate stays grounded");
+
+        let occupied = [(0, 912), (64, 912)];
+        let restored =
+            restore_arbolito_position(&monitors, Some((-500, 200)), pet, pet, &occupied).unwrap();
+        assert!(
+            !occupied.contains(&restored),
+            "must never return an occupied spot when a free one exists: {restored:?}"
+        );
+        assert!(is_inside_work_area(&monitors, restored.0, restored.1, pet, pet));
+        assert_eq!(restored.1 + pet, 1040, "restored duplicate stays grounded");
     }
 
     #[test]
