@@ -245,7 +245,7 @@ pub fn register_window_class() -> Result<(), String> {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(def_window_proc),
             hInstance: HINSTANCE(module.0),
-            // No class cursor: WM_SETCURSOR picks the open/closed hand.
+            // No class cursor: WM_SETCURSOR picks the hand/move cursor.
             hCursor: HCURSOR::default(),
             lpszClassName: w!("MascotaVirtualPet"),
             ..Default::default()
@@ -266,12 +266,11 @@ unsafe extern "system" fn def_window_proc(
     let id = hwnd.0 as usize;
     match msg {
         WM_SETCURSOR => {
-            // While captured the pet is pressed/dragged: keep the closed
-            // hand even when the hit test falls outside the client area.
+            // While captured the pet is pressed/dragged: keep the move cursor
+            // even when the hit test falls outside the client area.
             let pressed = GetCapture() == hwnd;
             let over_client = (lparam.0 & 0xFFFF) == HTCLIENT as isize;
-            if pressed || over_client {
-                cursor::apply_cursor(true, pressed);
+            if (pressed || over_client) && cursor::apply_cursor(true, pressed) {
                 LRESULT(1)
             } else {
                 DefWindowProcW(hwnd, msg, wparam, lparam)
@@ -639,6 +638,13 @@ mod tests {
     use super::*;
     use windows::Win32::UI::WindowsAndMessaging::{GetClassLongPtrW, GCLP_HCURSOR};
 
+    /// The window class can be registered once per process, so parallel tests
+    /// share one registration.
+    fn ensure_window_class() {
+        static REGISTERED: std::sync::Once = std::sync::Once::new();
+        REGISTERED.call_once(|| register_window_class().expect("register pet window class"));
+    }
+
     #[test]
     fn web_frame_hit_test_only_accepts_sprite_pixels_not_the_silk_line() {
         let mut sprite = Image {
@@ -790,13 +796,14 @@ mod tests {
 
     #[test]
     fn pet_window_class_defers_cursor_to_window_proc() {
-        register_window_class().expect("register pet window class");
+        ensure_window_class();
         let window = PetWindow::new(0, 0, 4, 4).expect("create pet window");
         let class_cursor = unsafe { GetClassLongPtrW(window.hwnd, GCLP_HCURSOR) };
         assert_eq!(
             class_cursor, 0,
-            "pet class has no fixed cursor; WM_SETCURSOR chooses open/closed hand"
+            "pet class has no fixed cursor; WM_SETCURSOR chooses the cursor"
         );
+        let (hand, _) = crate::cursor::cursor_handles();
         let result = unsafe {
             def_window_proc(
                 window.hwnd,
@@ -806,12 +813,98 @@ mod tests {
             )
         };
         assert_eq!(result.0, 1, "pet window handles WM_SETCURSOR itself");
-        let open = crate::cursor::hand_cursor_handles().0;
-        let actual = unsafe {
-            windows::Win32::UI::WindowsAndMessaging::GetCursor()
+        let actual = unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursor() }.0 as usize;
+        assert_eq!(
+            actual, hand,
+            "hovering a pet shows the system IDC_HAND cursor"
+        );
+    }
+
+    #[test]
+    fn pet_window_switches_between_hand_and_move_cursor_while_dragging() {
+        ensure_window_class();
+        let window = PetWindow::new(0, 0, 4, 4).expect("create pet window");
+        let (hand, size_all) = crate::cursor::cursor_handles();
+        let hwnd = window.hwnd.0 as usize;
+        let _ = take_input_events();
+
+        let down = unsafe { def_window_proc(window.hwnd, WM_LBUTTONDOWN, WPARAM(1), LPARAM(0)) };
+        assert_eq!(down.0, 0, "WM_LBUTTONDOWN keeps returning 0");
+        assert_eq!(
+            unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursor() }.0 as usize,
+            size_all,
+            "pressing a pet shows the system IDC_SIZEALL cursor"
+        );
+        let events = take_input_events();
+        assert!(
+            matches!(events.first(), Some(PetInputEvent::Start { hwnd: event_hwnd, .. }) if *event_hwnd == hwnd),
+            "pressing pushes Start: {events:?}"
+        );
+
+        let moved = unsafe { def_window_proc(window.hwnd, WM_MOUSEMOVE, WPARAM(0), LPARAM(0)) };
+        assert_eq!(moved.0, 0, "WM_MOUSEMOVE keeps returning 0");
+        assert_eq!(
+            unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursor() }.0 as usize,
+            size_all,
+            "dragging keeps the system IDC_SIZEALL cursor"
+        );
+        let events = take_input_events();
+        assert!(
+            matches!(events.as_slice(), [PetInputEvent::Move { hwnd: event_hwnd, .. }] if *event_hwnd == hwnd),
+            "dragging pushes Move: {events:?}"
+        );
+
+        let up = unsafe { def_window_proc(window.hwnd, WM_LBUTTONUP, WPARAM(0), LPARAM(0)) };
+        assert_eq!(up.0, 0, "WM_LBUTTONUP keeps returning 0");
+        assert_eq!(
+            unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursor() }.0 as usize,
+            hand,
+            "releasing returns to the system IDC_HAND cursor"
+        );
+        let events = take_input_events();
+        assert!(
+            matches!(events.first(), Some(PetInputEvent::End { hwnd: event_hwnd, .. }) if *event_hwnd == hwnd),
+            "releasing pushes End: {events:?}"
+        );
+        assert!(
+            events.iter().all(|event| matches!(
+                event,
+                PetInputEvent::End { .. } | PetInputEvent::Cancel { .. }
+            )),
+            "releasing only pushes End (plus capture-loss Cancel): {events:?}"
+        );
+    }
+
+    #[test]
+    fn pet_window_capture_loss_cancels_drag_and_restores_hand_cursor() {
+        ensure_window_class();
+        let window = PetWindow::new(0, 0, 4, 4).expect("create pet window");
+        let (hand, size_all) = crate::cursor::cursor_handles();
+        let hwnd = window.hwnd.0 as usize;
+        let _ = take_input_events();
+
+        unsafe {
+            def_window_proc(window.hwnd, WM_LBUTTONDOWN, WPARAM(1), LPARAM(0));
         }
-        .0 as usize;
-        assert_eq!(actual, open, "hovering a pet shows the open-hand cursor");
+        assert_eq!(
+            unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursor() }.0 as usize,
+            size_all,
+            "pressing a pet shows the system IDC_SIZEALL cursor"
+        );
+        let _ = take_input_events();
+
+        let lost = unsafe { def_window_proc(window.hwnd, WM_CAPTURECHANGED, WPARAM(0), LPARAM(0)) };
+        assert_eq!(lost.0, 0, "WM_CAPTURECHANGED keeps returning 0");
+        assert_eq!(
+            unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursor() }.0 as usize,
+            hand,
+            "losing capture returns to the system IDC_HAND cursor"
+        );
+        let events = take_input_events();
+        assert!(
+            matches!(events.as_slice(), [PetInputEvent::Cancel { hwnd: event_hwnd }] if *event_hwnd == hwnd),
+            "losing capture pushes Cancel: {events:?}"
+        );
     }
 
     #[test]
